@@ -78,8 +78,9 @@ O script instala com `-r -t`, liga o log do container e abre o app.
 | `OutOfMemory` no Gradle | `org.gradle.jvmargs=-Xmx4g` em `mc128/gradle.properties` |
 | Dependência faltando (`fmt`, `mcl`, `boost`) | rode `./scripts/fetch-deps.sh` de novo; são submódulos de terceiros |
 
-## Integração contínua
+## Sem CI de build
 
-`.github/workflows/android.yml` baixa as dependências, cria um asset de
-substituição (placeholder) e compila o APK como artefato. O job **não** testa
-execução: isso exige aparelho arm64 e o APK real do jogo.
+O build nativo leva minutos e depende de NDK, CMake e quatro dependências
+grandes; ele roda na máquina de quem desenvolve (`./scripts/build.sh`), não no
+GitHub Actions. O único workflow do repositório publica o changelog no Discord
+([DISCORD.md](DISCORD.md)).
