@@ -1,6 +1,7 @@
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
 #include <android/log.h>
+#include <sys/system_properties.h>
 
 #include "armbat/log.h"
 #include <dlfcn.h>
@@ -1902,9 +1903,15 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         using Function = void* (*)(void*, void*, void*, const int*);
         const auto function = reinterpret_cast<Function>(EglSymbol("eglCreateContext"));
         std::vector<std::int32_t> attribs = ReadInts(call, call.Arg(3), 64);
-        // The container forwards GLES 2.0 only: ask for a 2.0 context even when
-        // the guest would prefer a newer one, so the driver never hands back a
-        // context whose ES3 entry points we cannot serve.
+        // The surface served is ES 3.0: a 3.0 context, the core 3.0 entry
+        // points registered in guest_gles.cpp and version strings that agree.
+        // An engine written against ES 2 keeps working -- asking for a higher
+        // client version only widens what the driver may hand back, and the
+        // 2.0 calls are a subset of the 3.0 ones. debug.armbat.gles3=0 puts the
+        // old clamp back for a driver that refuses a 3.0 context.
+        char setting[PROP_VALUE_MAX] = {};
+        const bool es3 = !(::__system_property_get("debug.armbat.gles3", setting) > 0 &&
+                           setting[0] == '0');
         // The version that is actually requested is remembered too: an ES 1.x
         // context has no shaders and no framebuffer objects, and the pixel pass
         // must never touch it (its ES 2.0 entry points are empty slots and the
@@ -1912,13 +1919,24 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         int client_version = 1;
         for (std::size_t i = 0; i + 1 < attribs.size(); i += 2) {
             if (attribs[i] == 0x3098 /* EGL_CONTEXT_CLIENT_VERSION */) {
-                if (attribs[i + 1] > 2) {
+                if (es3) {
+                    if (attribs[i + 1] < 3) {
+                        attribs[i + 1] = 3;
+                    }
+                } else if (attribs[i + 1] > 2) {
                     attribs[i + 1] = 2;
                 }
                 if (attribs[i + 1] > client_version) {
                     client_version = attribs[i + 1];
                 }
             }
+        }
+        // A guest that never mentions the attribute still gets the 3.0 surface:
+        // the strings and the entry points are the ones advertised either way.
+        if (es3 && client_version < 3) {
+            attribs.push_back(0x3098);
+            attribs.push_back(3);
+            client_version = 3;
         }
         std::string attrib_text;
         for (const std::int32_t value : attribs) {

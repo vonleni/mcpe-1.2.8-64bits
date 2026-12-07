@@ -51,7 +51,7 @@ renderizados pelo driver do aparelho — nenhum pixel passa por software.
 | Boot do `libminecraftpe.so` (ELF32, relocações, TLS, C++ EHABI) | ✅ |
 | Bionic de 32 bits (libc, pthread, dl, matemática) | ✅ |
 | Activity / AssetManager / Looper / JNI (o jogo acha que fala com o Android) | ✅ |
-| EGL + GLES 1.1 e 2.0 na GPU do host | ✅ |
+| EGL + GLES **1.1, 2.0 e 3.0** na GPU do host (contexto 3.0 por padrão) | ✅ |
 | Render completo: menu, diálogos, texto, mundo, entidades, HUD | ✅ |
 | Input (toque, teclado, mouse) e sensores | ✅ |
 | Áudio (OpenSL ES) | 🟡 em avaliação |

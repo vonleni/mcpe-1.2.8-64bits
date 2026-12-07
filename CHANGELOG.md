@@ -4,6 +4,21 @@ Todas as mudanças relevantes deste projeto. O formato segue
 [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento
 [SemVer](https://semver.org/lang/pt-BR/).
 
+## [Não publicado]
+
+### Adicionado
+
+- **OpenGL ES 3.0**: o contexto é criado como 3.0, `GL_VERSION`/`GLSL` e
+  `GL_MAJOR/MINOR_VERSION` dizem 3.0 e a superfície core 3.0 é servida —
+  vertex array objects, instancing, samplers, UBOs, transform feedback,
+  `glTexStorage*`, `glGetProgramResource*`, `glGetBufferSubData` e companhia.
+  `debug.armbat.gles3=0` volta ao caminho 2.0 sem recompilar.
+
+### Corrigido
+
+- Uploads 3D (`glTexImage3D`/`glTexSubImage3D`) recebem a mesma cópia empacotada
+  dos uploads 2D, com os parâmetros de unpack aplicados uma única vez.
+
 ## [0.1.0] — 2026-12-07
 
 Primeiro snapshot público: o Minecraft PE 1.2.8.0 abre, mostra o menu e entra no

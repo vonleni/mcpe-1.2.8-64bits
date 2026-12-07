@@ -125,12 +125,22 @@ com `glGenerateMipmap` logo após a alocação.
 
 ## 8. A versão do contexto
 
-O driver do host é ES 3.x mesmo quando o contexto é ES 2. Se
-`GL_VERSION`/`GL_SHADING_LANGUAGE_VERSION` dizem "3.0", o jogo escolhe os
-caminhos ES 3 (VAOs, `texStorage`, `in/out` no shader) e o HLE precisa cobrir
-isso. Anunciar **ES 2.0 / GLSL ES 1.00**, coerente com o contexto real, mantém o
-renderer no caminho que o HLE domina. Quando o HLE cobrir ES 3 por inteiro, a
-troca é de uma linha.
+O container cria um contexto **ES 3.0** e anuncia `OpenGL ES 3.0` +
+`GLSL ES 3.00`, com `GL_MAJOR_VERSION`/`GL_MINOR_VERSION` coerentes. Um engine
+que lê a versão resolve a superfície 3.0 inteira (`glBindVertexArray`,
+instancing, samplers, UBOs, `glTexStorage*`, `glMapBufferRange`…), e uma função
+faltando nessa tabela é um ponteiro nulo longe da causa — por isso o núcleo 3.0
+inteiro é servido em `guest_gles.cpp`.
+
+Duas armadilhas aprendidas na prática:
+
+1. **A string tem que descrever o contexto que existe.** Anunciar 3.0 sobre um
+   contexto 2.0 faz o engine escolher caminhos ES 3 que o driver recusa: foi
+   assim que o texto do 1.2.8 virou retângulo numa tentativa anterior. Agora
+   contexto e string andam juntos.
+2. **ES 2 continua funcionando** dentro de um contexto 3.0: as chamadas 2.0 são
+   subconjunto das 3.0. Para um driver que recuse o contexto 3.0 existe
+   `debug.armbat.gles3=0`, que volta ao clamp de 2.0 e às strings de 2.0.
 
 ## 9. Buffers de pixel (`PIXEL_UNPACK_BUFFER`)
 

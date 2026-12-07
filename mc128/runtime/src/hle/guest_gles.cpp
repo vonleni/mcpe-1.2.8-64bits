@@ -1826,8 +1826,14 @@ void RegisterGlesFunctions(HleRegistry& registry) {
             // runs it on a 2.0 context: Minecraft PE 1.2.8 drew its whole
             // interface that way and every glyph came out as a flat rectangle.
             // The string has to describe the context that exists.
+            // ES 3.0 is the surface this container now creates and serves: a
+            // 3.0 context, the core 3.0 entry points below, and the strings
+            // that make an engine resolve them. The switch exists because a
+            // device whose driver refuses a 3.0 context can be sent back to the
+            // 2.0 path without rebuilding (debug.armbat.gles3=0).
             value = context_version == 1 ? "OpenGL ES-CM 1.1 (Armbat)"
-                                         : "OpenGL ES 2.0 (Armbat)";
+                    : context_version >= 3 ? "OpenGL ES 3.0 (Armbat)"
+                                           : "OpenGL ES 2.0 (Armbat)";
         } else if (name == 0x8b8c) {  // GL_SHADING_LANGUAGE_VERSION
             // Not a valid query on a GLES 1.x context: the driver answers
             // with an error and a null pointer, and the guest has to see the
@@ -1839,7 +1845,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
             // Must agree with GL_VERSION above, or an engine that reads both
             // concludes the shading language cannot express the API it was told
             // about and falls back to a path the container does not serve.
-            value = "OpenGL ES GLSL ES 1.00";
+            value = context_version >= 3 ? "OpenGL ES GLSL ES 3.00"
+                                         : "OpenGL ES GLSL ES 1.00";
         } else if (name == 0x1f03) {  // GL_EXTENSIONS
             value = FilterExtensions(value);
         }
@@ -1928,7 +1935,7 @@ void RegisterGlesFunctions(HleRegistry& registry) {
                 }
                 return;
             case 0x821b:  // GL_MAJOR_VERSION
-                *out = context_version == 1 ? 1 : 2;
+                *out = context_version == 1 ? 1 : (context_version >= 3 ? 3 : 2);
                 return;
             case 0x821c:  // GL_MINOR_VERSION
                 *out = 0;
@@ -3560,6 +3567,421 @@ void RegisterGlesFunctions(HleRegistry& registry) {
         function(call.Arg(0), count, call.Arg(2), indices);
     });
 
+    // ---- superfície ES 3.0 --------------------------------------------------
+    // O contexto é criado como 3.0 e as strings dizem isso, então o engine
+    // resolve e chama todo este conjunto. Uma função ausente aqui é um ponteiro
+    // nulo na tabela do engine -- um crash longe da causa -- por isso o núcleo
+    // 3.0 é servido mesmo quando o contexto atual é 2.0.
+    registry.Add("glGenVertexArrays", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(int, unsigned int*)>("glGenVertexArrays");
+        if (function == nullptr) return;
+        const std::size_t count = call.Arg(0);
+        auto* arrays = count != 0
+                           ? reinterpret_cast<unsigned int*>(call.Mapped(call.Arg(1), count * 4))
+                           : reinterpret_cast<unsigned int*>(call.Mapped(call.Arg(1), 1));
+        if (arrays == nullptr && count != 0) {
+            RejectBuffer("glGenVertexArrays", call.Arg(1), count * 4);
+            return;
+        }
+        function(static_cast<int>(count), arrays);
+    });
+    registry.Add("glBindVertexArray", [](HleCall& call) {
+        static const auto function = Gl<void (*)(unsigned int)>("glBindVertexArray");
+        if (function != nullptr) function(call.Arg(0));
+    });
+    registry.Add("glDeleteVertexArrays", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(int, const unsigned int*)>("glDeleteVertexArrays");
+        if (function == nullptr) return;
+        const std::size_t count = call.Arg(0);
+        const auto* arrays = count != 0
+                                 ? reinterpret_cast<const unsigned int*>(
+                                       call.Mapped(call.Arg(1), count * 4))
+                                 : reinterpret_cast<const unsigned int*>(
+                                       call.Mapped(call.Arg(1), 1));
+        if (arrays == nullptr && count != 0) {
+            RejectBuffer("glDeleteVertexArrays", call.Arg(1), count * 4);
+            return;
+        }
+        function(static_cast<int>(count), arrays);
+    });
+    registry.Add("glIsVertexArray", [](HleCall& call) {
+        static const auto function = Gl<unsigned char (*)(unsigned int)>("glIsVertexArray");
+        call.Return(function != nullptr ? function(call.Arg(0)) : 0);
+    });
+    registry.Add("glDrawArraysInstanced", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, int, int, int)>("glDrawArraysInstanced");
+        if (function != nullptr) {
+            function(call.Arg(0), static_cast<int>(call.Arg(1)),
+                     static_cast<int>(call.Arg(2)), static_cast<int>(call.Arg(3)));
+        }
+    });
+    registry.Add("glDrawElementsInstanced", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, int, unsigned int, const void*, int)>(
+                "glDrawElementsInstanced");
+        if (function != nullptr) {
+            function(call.Arg(0), static_cast<int>(call.Arg(1)), call.Arg(2),
+                     reinterpret_cast<const void*>(static_cast<std::uintptr_t>(call.Arg(3))),
+                     static_cast<int>(call.Arg(4)));
+        }
+    });
+    registry.Add("glVertexAttribDivisor", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, unsigned int)>("glVertexAttribDivisor");
+        if (function != nullptr) function(call.Arg(0), call.Arg(1));
+    });
+    registry.Add("glBindBufferBase", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, unsigned int, unsigned int)>("glBindBufferBase");
+        if (function != nullptr) function(call.Arg(0), call.Arg(1), call.Arg(2));
+    });
+    registry.Add("glBindBufferRange", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, unsigned int, unsigned int, std::int64_t, std::int64_t)>(
+                "glBindBufferRange");
+        if (function != nullptr) {
+            function(call.Arg(0), call.Arg(1), call.Arg(2), call.Arg(3), call.Arg(4));
+        }
+    });
+    registry.Add("glCopyBufferSubData", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, unsigned int, std::int64_t, std::int64_t, std::int64_t)>(
+                "glCopyBufferSubData");
+        if (function != nullptr) {
+            function(call.Arg(0), call.Arg(1), call.Arg(2), call.Arg(3), call.Arg(4));
+        }
+    });
+    registry.Add("glGetBufferSubData", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, std::int64_t, std::int64_t, void*)>(
+                "glGetBufferSubData");
+        if (function == nullptr) return;
+        const std::size_t size = call.Arg(2);
+        void* out = size != 0 ? call.Mapped(call.Arg(3), size) : call.Mapped(call.Arg(3), 1);
+        if (out == nullptr && size != 0) {
+            RejectBuffer("glGetBufferSubData", call.Arg(3), size);
+            return;
+        }
+        function(call.Arg(0), call.Arg(1), call.Arg(2), out);
+    });
+    registry.Add("glGetIntegeri_v", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, unsigned int, int*)>("glGetIntegeri_v");
+        if (function == nullptr) return;
+        int* out = reinterpret_cast<int*>(call.Mapped(call.Arg(2), sizeof(int)));
+        if (out == nullptr) {
+            RejectBuffer("glGetIntegeri_v", call.Arg(2), sizeof(int));
+            return;
+        }
+        function(call.Arg(0), call.Arg(1), out);
+    });
+    registry.Add("glGetUniformBlockIndex", [](HleCall& call) {
+        static const auto function =
+            Gl<unsigned int (*)(unsigned int, const char*)>("glGetUniformBlockIndex");
+        std::string name;
+        if (function == nullptr || !call.ReadCString(call.Arg(1), name, 1024)) {
+            call.Return(0xffffffffu);
+            return;
+        }
+        call.Return(function(call.Arg(0), name.c_str()));
+    });
+    registry.Add("glUniformBlockBinding", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, unsigned int, unsigned int)>("glUniformBlockBinding");
+        if (function != nullptr) function(call.Arg(0), call.Arg(1), call.Arg(2));
+    });
+    registry.Add("glGetActiveUniformBlockiv", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, unsigned int, unsigned int, int*)>(
+                "glGetActiveUniformBlockiv");
+        if (function == nullptr) return;
+        int* out = reinterpret_cast<int*>(call.Mapped(call.Arg(3), sizeof(int) * 16));
+        if (out == nullptr) {
+            RejectBuffer("glGetActiveUniformBlockiv", call.Arg(3), sizeof(int));
+            return;
+        }
+        function(call.Arg(0), call.Arg(1), call.Arg(2), out);
+    });
+    registry.Add("glGetActiveUniformBlockName", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, unsigned int, int, int*, char*)>(
+                "glGetActiveUniformBlockName");
+        if (function == nullptr) return;
+        const std::size_t size = call.Arg(3);
+        auto* length = reinterpret_cast<int*>(call.Mapped(call.Arg(4), sizeof(int)));
+        char* name = size != 0
+                         ? reinterpret_cast<char*>(call.Mapped(call.Arg(5), size))
+                         : reinterpret_cast<char*>(call.Mapped(call.Arg(5), 1));
+        if (length == nullptr || name == nullptr) {
+            RejectBuffer("glGetActiveUniformBlockName", call.Arg(5), size);
+            return;
+        }
+        function(call.Arg(0), call.Arg(1), static_cast<int>(size), length, name);
+    });
+    registry.Add("glGenSamplers", [](HleCall& call) {
+        static const auto function = Gl<void (*)(int, unsigned int*)>("glGenSamplers");
+        if (function == nullptr) return;
+        const std::size_t count = call.Arg(0);
+        auto* samplers = count != 0
+                             ? reinterpret_cast<unsigned int*>(call.Mapped(call.Arg(1), count * 4))
+                             : reinterpret_cast<unsigned int*>(call.Mapped(call.Arg(1), 1));
+        if (samplers == nullptr && count != 0) {
+            RejectBuffer("glGenSamplers", call.Arg(1), count * 4);
+            return;
+        }
+        function(static_cast<int>(count), samplers);
+    });
+    registry.Add("glDeleteSamplers", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(int, const unsigned int*)>("glDeleteSamplers");
+        if (function == nullptr) return;
+        const std::size_t count = call.Arg(0);
+        const auto* samplers = count != 0
+                                   ? reinterpret_cast<const unsigned int*>(
+                                         call.Mapped(call.Arg(1), count * 4))
+                                   : reinterpret_cast<const unsigned int*>(
+                                         call.Mapped(call.Arg(1), 1));
+        if (samplers == nullptr && count != 0) {
+            RejectBuffer("glDeleteSamplers", call.Arg(1), count * 4);
+            return;
+        }
+        function(static_cast<int>(count), samplers);
+    });
+    registry.Add("glBindSampler", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, unsigned int)>("glBindSampler");
+        if (function != nullptr) function(call.Arg(0), call.Arg(1));
+    });
+    registry.Add("glSamplerParameteri", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, unsigned int, int)>("glSamplerParameteri");
+        if (function != nullptr) function(call.Arg(0), call.Arg(1), static_cast<int>(call.Arg(2)));
+    });
+    registry.Add("glSamplerParameterf", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, unsigned int, float)>("glSamplerParameterf");
+        if (function == nullptr) return;
+        const std::uint32_t bits = call.Arg(2);
+        float value = 0.0f;
+        std::memcpy(&value, &bits, sizeof(value));
+        function(call.Arg(0), call.Arg(1), value);
+    });
+    registry.Add("glGetSamplerParameteriv", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, unsigned int, int*)>("glGetSamplerParameteriv");
+        if (function == nullptr) return;
+        int* out = reinterpret_cast<int*>(call.Mapped(call.Arg(2), sizeof(int) * 4));
+        if (out == nullptr) {
+            RejectBuffer("glGetSamplerParameteriv", call.Arg(2), sizeof(int));
+            return;
+        }
+        function(call.Arg(0), call.Arg(1), out);
+    });
+    registry.Add("glGetVertexAttribIiv", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, unsigned int, int*)>("glGetVertexAttribIiv");
+        if (function == nullptr) return;
+        int* out = reinterpret_cast<int*>(call.Mapped(call.Arg(2), sizeof(int) * 4));
+        if (out == nullptr) {
+            RejectBuffer("glGetVertexAttribIiv", call.Arg(2), sizeof(int));
+            return;
+        }
+        function(call.Arg(0), call.Arg(1), out);
+    });
+    registry.Add("glGetVertexAttribIuiv", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, unsigned int, unsigned int*)>("glGetVertexAttribIuiv");
+        if (function == nullptr) return;
+        auto* out = reinterpret_cast<unsigned int*>(call.Mapped(call.Arg(2), sizeof(int) * 4));
+        if (out == nullptr) {
+            RejectBuffer("glGetVertexAttribIuiv", call.Arg(2), sizeof(int));
+            return;
+        }
+        function(call.Arg(0), call.Arg(1), out);
+    });
+    registry.Add("glVertexAttribI4i", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, int, int, int, int)>("glVertexAttribI4i");
+        if (function != nullptr) {
+            function(call.Arg(0), static_cast<int>(call.Arg(1)), static_cast<int>(call.Arg(2)),
+                     static_cast<int>(call.Arg(3)), static_cast<int>(call.Arg(4)));
+        }
+    });
+    registry.Add("glVertexAttribI4ui", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)>(
+                "glVertexAttribI4ui");
+        if (function != nullptr) function(call.Arg(0), call.Arg(1), call.Arg(2), call.Arg(3), call.Arg(4));
+    });
+    registry.Add("glVertexAttribI4iv", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, const int*)>("glVertexAttribI4iv");
+        if (function == nullptr) return;
+        const auto* values = reinterpret_cast<const int*>(call.Mapped(call.Arg(1), sizeof(int) * 4));
+        if (values == nullptr) {
+            RejectBuffer("glVertexAttribI4iv", call.Arg(1), sizeof(int) * 4);
+            return;
+        }
+        function(call.Arg(0), values);
+    });
+    registry.Add("glVertexAttribI4uiv", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, const unsigned int*)>("glVertexAttribI4uiv");
+        if (function == nullptr) return;
+        const auto* values =
+            reinterpret_cast<const unsigned int*>(call.Mapped(call.Arg(1), sizeof(int) * 4));
+        if (values == nullptr) {
+            RejectBuffer("glVertexAttribI4uiv", call.Arg(1), sizeof(int) * 4);
+            return;
+        }
+        function(call.Arg(0), values);
+    });
+    registry.Add("glGetUniformIndices", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, int, const char* const*, unsigned int*)>(
+                "glGetUniformIndices");
+        if (function == nullptr) return;
+        const std::size_t count = call.Arg(1);
+        auto* out = reinterpret_cast<unsigned int*>(call.Mapped(call.Arg(3), count * 4));
+        if (out == nullptr) {
+            RejectBuffer("glGetUniformIndices", call.Arg(3), count * 4);
+            return;
+        }
+        std::vector<std::string> names(count);
+        std::vector<const char*> pointers(count, nullptr);
+        for (std::size_t i = 0; i < count; ++i) {
+            std::uint32_t address = 0;
+            if (call.Mapped(call.Arg(2) + static_cast<std::uint32_t>(i * 4), 4) == nullptr) {
+                out[i] = 0xffffffffu;
+                continue;
+            }
+            std::memcpy(&address, call.Mapped(call.Arg(2) + static_cast<std::uint32_t>(i * 4), 4),
+                        sizeof(address));
+            if (address == 0 || !call.ReadCString(address, names[i], 1024)) {
+                out[i] = 0xffffffffu;
+                continue;
+            }
+            pointers[i] = names[i].c_str();
+        }
+        function(call.Arg(0), static_cast<int>(count), pointers.data(), out);
+    });
+    registry.Add("glGetActiveUniformsiv", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, int, const unsigned int*, unsigned int, int*)>(
+                "glGetActiveUniformsiv");
+        if (function == nullptr) return;
+        const std::size_t count = call.Arg(1);
+        const auto* indices = count != 0
+                                  ? reinterpret_cast<const unsigned int*>(
+                                        call.Mapped(call.Arg(2), count * 4))
+                                  : reinterpret_cast<const unsigned int*>(
+                                        call.Mapped(call.Arg(2), 1));
+        int* out = reinterpret_cast<int*>(call.Mapped(call.Arg(4), count * 4));
+        if (indices == nullptr || out == nullptr) {
+            RejectBuffer("glGetActiveUniformsiv", call.Arg(4), count * 4);
+            return;
+        }
+        function(call.Arg(0), static_cast<int>(count), indices, call.Arg(3), out);
+    });
+    registry.Add("glGetProgramResourceIndex", [](HleCall& call) {
+        static const auto function =
+            Gl<unsigned int (*)(unsigned int, unsigned int, const char*)>(
+                "glGetProgramResourceIndex");
+        std::string name;
+        if (function == nullptr || !call.ReadCString(call.Arg(2), name, 1024)) {
+            call.Return(0xffffffffu);
+            return;
+        }
+        call.Return(function(call.Arg(0), call.Arg(1), name.c_str()));
+    });
+    registry.Add("glGetProgramResourceName", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, unsigned int, unsigned int, int, int*, char*)>(
+                "glGetProgramResourceName");
+        if (function == nullptr) return;
+        const std::size_t size = call.Arg(4);
+        auto* length = reinterpret_cast<int*>(call.Mapped(call.Arg(5), sizeof(int)));
+        char* name = size != 0
+                         ? reinterpret_cast<char*>(call.Mapped(call.Arg(6), size))
+                         : reinterpret_cast<char*>(call.Mapped(call.Arg(6), 1));
+        if (length == nullptr || name == nullptr) {
+            RejectBuffer("glGetProgramResourceName", call.Arg(6), size);
+            return;
+        }
+        function(call.Arg(0), call.Arg(1), call.Arg(2), static_cast<int>(size), length, name);
+    });
+    registry.Add("glGetProgramResourceiv", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, unsigned int, unsigned int, int, const unsigned int*, int,
+                        int*, int*)>("glGetProgramResourceiv");
+        if (function == nullptr) return;
+        const std::size_t props = call.Arg(4);
+        const std::size_t size = call.Arg(6);
+        const auto* properties =
+            reinterpret_cast<const unsigned int*>(call.Mapped(call.Arg(5), props * 4));
+        auto* length = reinterpret_cast<int*>(call.Mapped(call.Arg(7), sizeof(int)));
+        int* out = reinterpret_cast<int*>(call.Mapped(call.Arg(8), size * 4));
+        if (properties == nullptr || length == nullptr || out == nullptr) {
+            RejectBuffer("glGetProgramResourceiv", call.Arg(8), size * 4);
+            return;
+        }
+        function(call.Arg(0), call.Arg(1), call.Arg(2), static_cast<int>(props), properties,
+                 static_cast<int>(size), length, out);
+    });
+    registry.Add("glBeginTransformFeedback", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int)>("glBeginTransformFeedback");
+        if (function != nullptr) function(call.Arg(0));
+    });
+    registry.Add("glEndTransformFeedback", [](HleCall&) {
+        static const auto function = Gl<void (*)()>("glEndTransformFeedback");
+        if (function != nullptr) function();
+    });
+    registry.Add("glBindTransformFeedback", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(unsigned int, unsigned int)>("glBindTransformFeedback");
+        if (function != nullptr) function(call.Arg(0), call.Arg(1));
+    });
+    registry.Add("glGenTransformFeedbacks", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(int, unsigned int*)>("glGenTransformFeedbacks");
+        if (function == nullptr) return;
+        const std::size_t count = call.Arg(0);
+        auto* ids = reinterpret_cast<unsigned int*>(call.Mapped(call.Arg(1), count * 4));
+        if (ids == nullptr && count != 0) {
+            RejectBuffer("glGenTransformFeedbacks", call.Arg(1), count * 4);
+            return;
+        }
+        function(static_cast<int>(count), ids);
+    });
+    registry.Add("glDeleteTransformFeedbacks", [](HleCall& call) {
+        static const auto function =
+            Gl<void (*)(int, const unsigned int*)>("glDeleteTransformFeedbacks");
+        if (function == nullptr) return;
+        const std::size_t count = call.Arg(0);
+        const auto* ids = reinterpret_cast<const unsigned int*>(call.Mapped(call.Arg(1), count * 4));
+        if (ids == nullptr && count != 0) {
+            RejectBuffer("glDeleteTransformFeedbacks", call.Arg(1), count * 4);
+            return;
+        }
+        function(static_cast<int>(count), ids);
+    });
+    registry.Add("glPauseTransformFeedback", [](HleCall&) {
+        static const auto function = Gl<void (*)()>("glPauseTransformFeedback");
+        if (function != nullptr) function();
+    });
+    registry.Add("glResumeTransformFeedback", [](HleCall&) {
+        static const auto function = Gl<void (*)()>("glResumeTransformFeedback");
+        if (function != nullptr) function();
+    });
+    registry.Add("glIsTransformFeedback", [](HleCall& call) {
+        static const auto function =
+            Gl<unsigned char (*)(unsigned int)>("glIsTransformFeedback");
+        call.Return(function != nullptr ? function(call.Arg(0)) : 0);
+    });
     // ---- fixed-function pipeline (GLES 1.x) --------------------------------
     //
     // The guest may ask EGL for a 1.x context; such an engine draws with client

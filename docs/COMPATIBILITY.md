@@ -9,6 +9,7 @@
 | `targetSdk` / `compileSdk` | 36 |
 | Páginas de 16 KB | ✅ todas as `.so` alinhadas em `0x4000` |
 | `useLegacyPackaging` | `false` |
+| GLES | contexto **3.0**; `debug.armbat.gles3=0` volta para 2.0 |
 | Package | `com.mojang.minecraftpe64bits` |
 | Jogo alvo | Minecraft PE **1.2.8.0**, `armeabi-v7a` |
 
