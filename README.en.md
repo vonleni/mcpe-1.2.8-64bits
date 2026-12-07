@@ -13,7 +13,7 @@ No root, no second Android, no repackaging the game.
 [![CPU](https://img.shields.io/badge/CPU-Dynarmic%20A32%20JIT-8A2BE2)](docs/ARCHITECTURE.md)
 [![Status](https://img.shields.io/badge/status-playable-success)](#status)
 
-[Português](README.md) · [Architecture](docs/ARCHITECTURE.md) · [Building](docs/BUILDING.md) · [Compatibility](docs/COMPATIBILITY.md) · [Performance](docs/PERFORMANCE.md) · [GLES notes](docs/GLES-NOTES.md)
+[Português](README.md) · [Architecture](docs/ARCHITECTURE.md) · [Building](docs/BUILDING.md) · [Compatibility](docs/COMPATIBILITY.md) · [Performance](docs/PERFORMANCE.md) · [GLES notes](docs/GLES-NOTES.md) · [Discord](docs/DISCORD.md)
 
 </div>
 
