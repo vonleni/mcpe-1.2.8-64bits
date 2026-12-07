@@ -14,7 +14,7 @@ Sem root, sem segundo Android, sem repack do jogo.
 [![Status](https://img.shields.io/badge/status-jog%C3%A1vel-success)](#estado-atual)
 [![Versão](https://img.shields.io/badge/vers%C3%A3o-0.1.0-informational)](CHANGELOG.md)
 
-[English](README.en.md) · [Arquitetura](docs/ARCHITECTURE.md) · [Compilar](docs/BUILDING.md) · [Compatibilidade](docs/COMPATIBILITY.md) · [Performance](docs/PERFORMANCE.md) · [Notas de GLES](docs/GLES-NOTES.md) · [Discord](docs/DISCORD.md)
+[English](README.en.md) · [Arquitetura](docs/ARCHITECTURE.md) · [Compilar](docs/BUILDING.md) · [Compatibilidade](docs/COMPATIBILITY.md) · [Performance](docs/PERFORMANCE.md) · [Notas de GLES](docs/GLES-NOTES.md) · [Discord](docs/DISCORD.md) · [Plano de render nativo](docs/PLAN-NATIVE-RENDER.md)
 
 </div>
 
