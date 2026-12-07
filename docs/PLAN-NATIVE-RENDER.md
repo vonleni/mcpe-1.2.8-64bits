@@ -63,6 +63,21 @@ contexto** e **como a chamada atravessa a fronteira**:
 Cada fase é independente e entra sozinha, com medição antes/depois. A ordem é por
 ganho sobre risco.
 
+### Estado da execução (2026-12-07)
+
+Nada foi medido: a validação em aparelho está adiada de propósito, então a fase 0
+entrega o instrumento, não o número.
+
+| Fase | Estado | O que existe no código |
+|---|---|---|
+| 0 Instrumentação | ✅ | `debug.armbat.profile=1` arma a contagem de tempo por import, amostrada 1 em 16, e imprime `gfx: profile …` a cada 600 swaps com os dez mais caros. Desligada por padrão: um `clock_gettime` em toda chamada custa mais que as chamadas baratas. |
+| 1 Despacho sem `std::function` | ⏳ | Nada. Os 300 e poucos handlers capturam estado (`[state]`, `[&registry]`, `[this]`), então a troca por ponteiro cru exige reescrever cada um: é mecânico, mas sem uma execução de validação o risco não paga os 3–8% prometidos. |
+| 2 Trap curto | 🟡 | Caminho de GL/EGL fora do anel de chamadas recentes (continua no `last_index_`, que é o que relatórios de falha leem) e classificação por import decidida no registro, em vez de `rfind` por chamada. `Mapped()` guarda por thread a última faixa validada, com a geração da arena como chave. O cache de `Entry*` no GOT não foi feito. |
+| 3 Ponte de superfície nativa | ⏳ | Nada. É a fase que muda dono do contexto e do thread de swap, e o próprio critério de aceite dela é rodar com o aparelho na mão (girar a tela 20 vezes, ir para home e voltar). Escrever isso sem executar é entregar um crash provável. |
+| 4 Estado e cópias | 🟡 | O staging de upload agora vem de um bloco por thread, reaproveitado, em vez de uma alocação na arena por mip level (com queda para a arena quando o bloco já está em uso). Shadow state de binds não foi feito. |
+| 5 JIT e threads | 🟡 | A thread que apresenta pede prioridade de exibição (`setpriority -4`) uma vez, sem falhar a inicialização se o sistema recusar. Blocos de JIT, fastmem e promoção de blocos quentes não foram tocados: alto risco e sem perfil em mãos. |
+| 6 x86_64 | ⏳ | Nada. Depende de um build x86_64 do container + ZettaBridge, que não é produzido por este repositório. |
+
 ### Fase 0 — Instrumentação (0,5 dia)
 
 - Contador por função com custo (ns) acumulado: amostrar 1 em cada N chamadas.
@@ -235,8 +250,8 @@ fase 5 é a que muda a faixa de fps.
 
 ## 9. Definição de pronto (por fase)
 
-- [ ] Build local verde (`./scripts/build.sh`)
-- [ ] Menu com texto correto (screenshot)
-- [ ] Mundo renderizando (screenshot), `draws refused = 0`
-- [ ] fps medido antes/depois, mesma cena, registrado em `PERFORMANCE.md`
-- [ ] `CHANGELOG.md` atualizado e `AGENTS.md` revisado se a regra mudou
+- [x] Build local verde (`./scripts/build.sh`) — fases 0, 2, 4 e 5 compilam
+- [ ] Menu com texto correto (screenshot) — pendente: sem execução nesta rodada
+- [ ] Mundo renderizando (screenshot), `draws refused = 0` — pendente
+- [ ] fps medido antes/depois, mesma cena, registrado em `PERFORMANCE.md` — pendente
+- [x] `CHANGELOG.md` atualizado e `AGENTS.md` revisado se a regra mudou

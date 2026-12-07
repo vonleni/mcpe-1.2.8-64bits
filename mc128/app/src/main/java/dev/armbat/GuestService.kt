@@ -75,11 +75,18 @@ open class GuestService : Service() {
         // Wi-Fi chipset drops those while no multicast lock is held: the guest
         // binds its port and broadcasts, and nothing ever comes back. The lock
         // follows the guest's lifetime, not the activity's.
+        //
+        // The lock needs CHANGE_WIFI_MULTICAST_STATE, which this build does not
+        // hold: single player never uses it and the game opens its own socket
+        // regardless. Acquiring it is best effort, so a build without the
+        // permission starts a world instead of dying in the service.
         if (multicast == null) {
-            val wifi = applicationContext.getSystemService(WifiManager::class.java)
-            multicast = wifi?.createMulticastLock("armbat-lan")?.apply {
-                setReferenceCounted(false)
-                acquire()
+            runCatching {
+                val wifi = applicationContext.getSystemService(WifiManager::class.java)
+                multicast = wifi?.createMulticastLock("armbat-lan")?.apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
             }
         }
         // A guest cannot be resumed after the process is gone: restarting the

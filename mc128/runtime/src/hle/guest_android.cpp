@@ -1,6 +1,7 @@
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
 #include <android/log.h>
+#include <sys/resource.h>
 #include <sys/system_properties.h>
 
 #include "armbat/log.h"
@@ -2018,6 +2019,17 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         call.Return(static_cast<std::uint32_t>(result));
     });
     registry.Add("eglSwapBuffers", [](HleCall& call) {
+        // Phase 5 of docs/PLAN-NATIVE-RENDER.md: the thread that presents is the
+        // one a dropped frame is visible on, so it asks for display priority
+        // once. The platform lets an application raise its own threads through
+        // the nice limit it sets on the process; a refusal is not an error and
+        // costs this one call.
+        static std::once_flag priority_once;
+        std::call_once(priority_once, [] {
+            if (::setpriority(PRIO_PROCESS, 0, -4) != 0) {
+                ARMBAT_LOG_DEBUG("Armbat", "gfx: display priority refused (errno %d)", errno);
+            }
+        });
         using Function = int (*)(void*, void*);
         const auto function = reinterpret_cast<Function>(EglSymbol("eglSwapBuffers"));
         void* display = LookupHostHandle(call.Arg(0));

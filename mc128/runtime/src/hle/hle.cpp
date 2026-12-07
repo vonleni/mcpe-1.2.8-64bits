@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cerrno>
 #include <climits>
 #include <cstdio>
@@ -15,6 +16,7 @@
 #include <unordered_map>
 
 #include <android/log.h>
+#include <sys/system_properties.h>
 
 #include "armbat/log.h"
 #include <fcntl.h>
@@ -37,6 +39,35 @@ constexpr std::uint32_t kBxLr = 0xE12FFF1Eu;
 // SVC immediate used by the platform shim libraries, whose trampolines pass the
 // address of their own name in r12 instead of a registration index.
 constexpr std::uint32_t kDispatchByNameSvc = 0xFFFEu;
+
+// What a registered import is. The distinction exists because the frame path is
+// thousands of calls wide: it is kept out of the recent-call ring, and it is the
+// only thing the graphics counters follow.
+constexpr std::uint8_t kKindSystem = 0;
+constexpr std::uint8_t kKindGraphics = 1;
+constexpr std::uint8_t kKindSwap = 2;
+
+std::uint8_t KindOf(const std::string& name) {
+    if (name == "eglSwapBuffers") {
+        return kKindSwap;
+    }
+    if (name.rfind("gl", 0) == 0 || name.rfind("egl", 0) == 0) {
+        return kKindGraphics;
+    }
+    return kKindSystem;
+}
+
+// Phase 0 of docs/PLAN-NATIVE-RENDER.md, off by default: a clock read in front of
+// every platform call costs more than the cheap calls themselves, so the timing
+// is sampled and only armed by the property.
+bool ProfilingRequested() {
+    // 92 is the platform's PROPERTY_VALUE_MAX, which the NDK no longer
+    // advertises on every API level; a property longer than this is truncated
+    // and still only read for its first character.
+    char value[92] = {};
+    const int length = ::__system_property_get("debug.armbat.profile", value);
+    return length > 0 && value[0] != '0';
+}
 
 // HLE data cells live above the stub page: stubs need a few pages at most, and
 // keeping them clear of it means a growing function table never collides with
@@ -252,25 +283,79 @@ bool HleCall::CStringLength(std::uint32_t address, std::uint64_t& length) const 
 }
 
 std::byte* HleCall::Mapped(std::uint32_t address, std::size_t length) {
-    if (length != 0 && !arena_.IsMapped(address, length)) {
+    if (length == 0) {
+        return reinterpret_cast<std::byte*>(arena_.Ptr(address));
+    }
+    const std::uint64_t begin = address;
+    const std::uint64_t end = begin + length;
+    // A draw asks about the same buffer for every vertex attribute, and an
+    // upload about the same atlas for every mip level, so the page walk behind
+    // IsMapped is paid hundreds of times for one answer. The last range this
+    // thread validated is remembered, keyed by the arena's generation: any map,
+    // unmap or mprotect moves that number, and only the exact validated range is
+    // cached, because a run of mapped pages can still contain a guard page the
+    // guest made inaccessible.
+    struct Range {
+        std::uint64_t generation = 0;
+        std::uint64_t begin = 0;
+        std::uint64_t end = 0;
+    };
+    thread_local Range last;
+    const std::uint64_t generation = arena_.Generation();
+    if (last.generation == generation && begin >= last.begin && end <= last.end) {
+        return reinterpret_cast<std::byte*>(arena_.Ptr(address));
+    }
+    if (!arena_.IsMapped(address, length)) {
+        last = Range{};
         return nullptr;
     }
+    last.generation = generation;
+    last.begin = begin;
+    last.end = end;
     return reinterpret_cast<std::byte*>(arena_.Ptr(address));
 }
 
 HleRegistry::HleRegistry(A32Machine& machine, GuestArena& arena, std::uint32_t stub_base)
-    : machine_(machine), arena_(arena), stub_base_(stub_base) {}
+    : machine_(machine), arena_(arena), stub_base_(stub_base), profiling_(ProfilingRequested()) {}
 
 void HleRegistry::Add(std::string name, HleFunction function) {
+    const std::uint8_t kind = KindOf(name);
     const auto existing = by_name_.find(name);
     if (existing != by_name_.end()) {
         functions_[existing->second] = std::move(function);
         names_[existing->second] = std::move(name);
+        kinds_[existing->second] = kind;
         return;
     }
     by_name_.emplace(name, static_cast<std::uint32_t>(functions_.size()));
     names_.push_back(std::move(name));
     functions_.push_back(std::move(function));
+    kinds_.push_back(kind);
+    if (profiling_ && profile_size_ < functions_.size()) {
+        GrowProfileTable();
+    }
+}
+
+void HleRegistry::GrowProfileTable() {
+    // Registration happens once, on one thread, so this is a plain reallocation.
+    // The slack keeps a table of hundreds of imports from being copied per
+    // registration.
+    const std::size_t size = functions_.size() + 64;
+    auto nanoseconds = std::make_unique<std::atomic<std::uint64_t>[]>(size);
+    auto samples = std::make_unique<std::atomic<std::uint32_t>[]>(size);
+    for (std::size_t i = 0; i < size; ++i) {
+        nanoseconds[i].store(0, std::memory_order_relaxed);
+        samples[i].store(0, std::memory_order_relaxed);
+    }
+    for (std::size_t i = 0; i < profile_size_; ++i) {
+        nanoseconds[i].store(profile_ns_[i].load(std::memory_order_relaxed),
+                             std::memory_order_relaxed);
+        samples[i].store(profile_samples_[i].load(std::memory_order_relaxed),
+                         std::memory_order_relaxed);
+    }
+    profile_ns_ = std::move(nanoseconds);
+    profile_samples_ = std::move(samples);
+    profile_size_ = size;
 }
 
 std::uint32_t HleRegistry::Resolve(std::string_view name) const {
@@ -645,10 +730,32 @@ bool HleRegistry::DispatchIndex(std::uint32_t index, A32Machine& machine) {
     for (std::size_t i = 0; i < 4; ++i) {
         last_args_[i].store(call.Arg(i), std::memory_order_relaxed);
     }
-    Record(index, machine.Reg(14), false);
+    const std::uint8_t kind = kinds_[index];
+    // The recent-call ring is what a fault or hang report reads. The frame path
+    // issues thousands of graphics calls between two frames, which would flush
+    // every other import out of it, so those are left out: the last one is still
+    // known through last_index_ above.
+    if (kind == kKindSystem) {
+        Record(index, machine.Reg(14), false);
+    }
     machine.SetHleCall(names_[index].c_str());
-    CensusCall(index);
-    functions_[index](call);
+    if (kind != kKindSystem) {
+        CensusCall(index);
+    }
+    if (profiling_ && index < profile_size_ &&
+        (profile_tick_.fetch_add(1, std::memory_order_relaxed) & 15u) == 0) {
+        const auto started = std::chrono::steady_clock::now();
+        functions_[index](call);
+        const auto elapsed =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() -
+                                                                 started)
+                .count();
+        profile_ns_[index].fetch_add(static_cast<std::uint64_t>(elapsed),
+                                     std::memory_order_relaxed);
+        profile_samples_[index].fetch_add(1, std::memory_order_relaxed);
+    } else {
+        functions_[index](call);
+    }
     machine.SetHleCall(nullptr);
     return true;
 }
@@ -658,21 +765,61 @@ bool HleRegistry::DispatchIndex(std::uint32_t index, A32Machine& machine) {
 // buffer swaps are counted once per five seconds. The count is a relaxed
 // increment of a per-function atomic: this runs on every draw.
 void HleRegistry::CensusCall(std::uint32_t index) const {
-    if (counts_ == nullptr || index >= counts_size_) {
-        return;
-    }
-    const std::string& name = names_[index];
-    if (name.rfind("gl", 0) != 0 && name.rfind("egl", 0) != 0) {
+    if (counts_ == nullptr || index >= counts_size_ || index >= kinds_.size()) {
         return;
     }
     const std::uint32_t count = counts_[index].fetch_add(1, std::memory_order_relaxed) + 1;
-    if (count == 1) {
-        ARMBAT_LOG_INFO("Armbat", "gfx: first %s", name.c_str());
+    if (kinds_[index] == kKindSwap) {
+        if (count <= 3 || count % 60 == 0) {
+            ARMBAT_LOG_INFO("Armbat", "gfx: eglSwapBuffers %u", count);
+        }
+        // One line per ten seconds at 60 Hz, and only with the profile armed.
+        if (profiling_ && count % 600 == 0) {
+            ARMBAT_LOG_INFO("Armbat", "gfx: profile %s", ProfileSummary().c_str());
+        }
         return;
     }
-    if (name == "eglSwapBuffers" && (count <= 3 || count % 60 == 0)) {
-        ARMBAT_LOG_INFO("Armbat", "gfx: eglSwapBuffers %u", count);
+    if (count == 1) {
+        ARMBAT_LOG_INFO("Armbat", "gfx: first %s", names_[index].c_str());
     }
+}
+
+std::string HleRegistry::ProfileSummary() const {
+    struct Row {
+        std::uint64_t nanoseconds = 0;
+        std::uint32_t samples = 0;
+        const char* name = nullptr;
+    };
+    std::vector<Row> rows;
+    for (std::size_t i = 0; i < profile_size_ && i < names_.size(); ++i) {
+        const std::uint32_t samples = profile_samples_[i].load(std::memory_order_relaxed);
+        if (samples == 0) {
+            continue;
+        }
+        rows.push_back({profile_ns_[i].load(std::memory_order_relaxed), samples, names_[i].c_str()});
+    }
+    if (rows.empty()) {
+        return "none";
+    }
+    std::sort(rows.begin(), rows.end(), [](const Row& left, const Row& right) {
+        return left.nanoseconds > right.nanoseconds;
+    });
+    if (rows.size() > 10) {
+        rows.resize(10);
+    }
+    std::string out;
+    for (const Row& row : rows) {
+        if (!out.empty()) {
+            out += ' ';
+        }
+        out += row.name;
+        out += '=';
+        // Mean cost of one call in nanoseconds, and how many were sampled.
+        out += std::to_string(row.nanoseconds / row.samples);
+        out += "ns/";
+        out += std::to_string(row.samples);
+    }
+    return out;
 }
 
 std::string HleRegistry::CallSummary() const {

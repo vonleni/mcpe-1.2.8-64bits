@@ -30,6 +30,22 @@ adb shell grep "gfx: eglSwapBuffers" /sdcard/armbat/logs/current.log | tail -2
 3. **Upload de textura** — atlas grandes copiados do guest para o host.
 4. **Tradução dupla** (só no Waydroid) — o app arm64 inteiro é traduzido antes.
 
+## Perfil por import (`debug.armbat.profile`)
+
+O container sabe dizer quanto tempo cada chamada de plataforma custa. O custo de
+um relógio por chamada é maior que o de várias das chamadas medidas, então a
+amostragem é de uma em cada dezesseis:
+
+```bash
+adb shell setprop debug.armbat.profile 1     # precisa reiniciar o app
+adb shell setprop debug.armbat.log info
+adb shell grep "gfx: profile" /sdcard/armbat/logs/current.log | tail -3
+```
+
+A linha sai a cada 600 swaps (dez segundos a 60 Hz) e traz os dez imports mais
+caros no formato `nome=custo_médio_ns/amostras`, somando todas as threads. Sem a
+propriedade, `profile` fica `none` e o caminho quente não lê relógio nenhum.
+
 ## O que já foi feito
 
 - Atributo de client array não mapeado **não recusa** mais o frame (a tela preta).
@@ -42,6 +58,19 @@ adb shell grep "gfx: eglSwapBuffers" /sdcard/armbat/logs/current.log | tail -2
 - Strings de versão coerentes com o contexto (ES 2.0), o que evita caminhos de
   código ES 3 do jogo no driver.
 - `image_enhance` desligado por padrão (custo de cópia por frame sem ganho).
+- O caminho de GL/EGL saiu do anel de chamadas recentes: eram milhares de
+  registros por frame empurrando para fora as chamadas do sistema que um
+  relatório de falha precisa ler.
+- `Mapped()` guarda por thread a última faixa validada, invalidada pela geração
+  da arena. Um draw pergunta pela mesma faixa em cada atributo e um upload pela
+  mesma textura em cada mip level; o caminho de páginas era pago de novo a cada
+  pergunta.
+- O staging de upload vem de um bloco reaproveitado por thread, em vez de uma
+  alocação na arena (com lock e mapeamento de páginas) por mip level.
+- A thread que apresenta pede prioridade de exibição uma vez, no primeiro swap.
+  Sem perfil medido ainda, o efeito é desconhecido: nos aparelhos em que o limite
+  de `nice` do processo permite, reduz jitter; onde não permite, a chamada é
+  recusada e registrada em `debug`.
 
 ## Próximas alavancas
 

@@ -11,6 +11,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <set>
 #include <string>
 #include <string_view>
@@ -37,7 +38,8 @@
 //     core calls this container serves (texture storage, framebuffer ops,
 //     glReadBuffer) are forwarded to the host driver, and anything an engine
 //     resolves but never calls costs nothing;
-//   * the extension list is still filtered and GL_MAJOR/MINOR stay at 2.0, so
+//   * the extension list is still filtered, and the context itself is ES 3.0
+//     (see docs/GLES-NOTES.md) unless debug.armbat.gles3=0, so
 //     feature detection that goes through those paths keeps an engine on the
 //     subset this container can serve.
 //
@@ -792,6 +794,43 @@ const void* ImagePixels3D(HleCall& call, std::uint32_t address, unsigned width, 
     return packed->data();
 }
 
+// A staging block owned by the calling thread.
+//
+// An upload stages the guest's pixels once per mip level, and the arena block
+// behind each one costs a mutex and a page walk in front of a copy that is
+// already megabytes wide. The block only lives inside the call that asks for it,
+// so one buffer per thread is enough. A nested request (a handler that stages a
+// second range while the first is still alive) finds the buffer checked out and
+// is told to use the arena instead: overwriting the outer copy would corrupt it.
+class ThreadStagingPool {
+public:
+    std::byte* Acquire(std::size_t length) {
+        if (busy_) {
+            return nullptr;
+        }
+        if (buffer_.size() < length) {
+            try {
+                buffer_.resize(length);
+            } catch (const std::bad_alloc&) {
+                return nullptr;
+            }
+        }
+        busy_ = true;
+        return buffer_.data();
+    }
+
+    void Release() { busy_ = false; }
+
+private:
+    std::vector<std::byte> buffer_;
+    bool busy_ = false;
+};
+
+ThreadStagingPool& Staging() {
+    static thread_local ThreadStagingPool pool;
+    return pool;
+}
+
 class StagedRead {
 public:
     StagedRead(HleRegistry& registry, HleCall& call, std::uint32_t address, std::size_t length)
@@ -818,15 +857,20 @@ public:
         if (length > kMaxStagedBytes) {
             return;
         }
-        cell_ = registry_.AllocateData(static_cast<std::uint32_t>(length));
-        if (cell_ == 0) {
-            return;
-        }
-        auto* staging = static_cast<std::byte*>(registry_.Arena().Ptr(cell_));
-        if (staging == nullptr) {
-            registry_.ReleaseData(cell_);
-            cell_ = 0;
-            return;
+        std::byte* staging = Staging().Acquire(length);
+        if (staging != nullptr) {
+            pooled_ = true;
+        } else {
+            cell_ = registry_.AllocateData(static_cast<std::uint32_t>(length));
+            if (cell_ == 0) {
+                return;
+            }
+            staging = static_cast<std::byte*>(registry_.Arena().Ptr(cell_));
+            if (staging == nullptr) {
+                registry_.ReleaseData(cell_);
+                cell_ = 0;
+                return;
+            }
         }
         std::memset(staging, 0, length);
         // Copy what is mapped one page at a time: the range also straddles the
@@ -845,6 +889,9 @@ public:
     }
 
     ~StagedRead() {
+        if (pooled_) {
+            Staging().Release();
+        }
         if (cell_ != 0) {
             registry_.ReleaseData(cell_);
         }
@@ -861,6 +908,7 @@ private:
     std::uint32_t cell_ = 0;
     std::byte* bytes_ = nullptr;
     bool ok_ = false;
+    bool pooled_ = false;
 };
 
 // Largest index value in an element buffer, for every index width. A draw that

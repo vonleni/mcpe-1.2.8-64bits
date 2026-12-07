@@ -91,6 +91,7 @@ bool GuestArena::Map(std::uint32_t addr, std::uint64_t len) {
             Normalize();
         }
     }
+    generation_.fetch_add(1, std::memory_order_release);
     return true;
 }
 
@@ -140,6 +141,7 @@ bool GuestArena::Unmap(std::uint32_t addr, std::uint64_t len) {
         }
         mapped_.swap(kept);
     }
+    generation_.fetch_add(1, std::memory_order_release);
     return true;
 }
 
@@ -226,6 +228,9 @@ bool GuestArena::Protect(std::uint32_t addr, std::uint64_t len, int prot) {
     for (std::uint64_t index = first_index; index < last_index; ++index) {
         pages_[index].store(state, std::memory_order_release);
     }
+    // A page that just became inaccessible invalidates any cached pointer range
+    // that covered it, so the generation moves here too.
+    generation_.fetch_add(1, std::memory_order_release);
     return true;
 }
 

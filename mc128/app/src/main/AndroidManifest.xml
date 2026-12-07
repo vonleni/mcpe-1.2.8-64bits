@@ -3,42 +3,40 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!--
-        The container process carries the permissions its guests ask for. An
-        archive cannot be installed, so the permission it declares can only be
-        held by this process; MainActivity asks for the runtime ones before the
-        guest starts. These are the ones the imported archives declare; a later
-        step derives the set from the archive itself instead of listing it here,
-        because the manifest is fixed at build time.
+        The permissions this build holds, and only those.
+
+        The container process carries them for its guest, because an archive
+        cannot be installed and what its manifest declares can only be held by
+        the process that runs it. The list below is what Minecraft PE 1.2.8
+        actually uses when playing (screen on, vibration, audio, the socket its
+        own network layer opens at start) plus the plumbing this container adds:
+        the foreground service that keeps a running world alive, and the shared
+        storage the guest's data tree lives in.
+
+        Everything else the untouched archive carried was for things this build
+        does not use: telephony identifiers, location (ad and map SDKs),
+        contacts and accounts, Bluetooth, camera, microphone, the media
+        libraries of Android 13, and installing packages (the upstream
+        container's updater). Removing them also drops the implied
+        `uses-feature` entries, so a device without a camera, microphone or
+        Bluetooth is no longer filtered out.
     -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-    <uses-permission android:name="android.permission.BLUETOOTH" />
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!--
-        Location is what the map and advertising SDKs of that era ask for first;
-        without it getLastKnownLocation raises SecurityException inside a
-        half-built SDK constructor, the SDK swallows it, and the object it left
-        null crashes the process a few seconds later.
+        The guest's storage tree is readable by the game and by a file manager
+        only with all-files access. The legacy pair is what the archive declares
+        and asks for; the container answers it from the all-files grant (see
+        GuestLauncher.STORAGE_FROM_ALL_FILES), so they are kept for the guest's
+        own permission checks, not because the platform still grants them.
     -->
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.CAMERA" />
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.GET_ACCOUNTS" />
-    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
-    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <!--
         The library, a game's data and its expansion files live under one folder
         on the shared storage, so they can be filled and copied out with a file
@@ -55,12 +53,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!--
-        The container updates itself from its own releases. The platform still
-        asks the user to allow installs from this application once; the updater
-        only sends the downloaded APK to that installer.
-    -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:name=".ArmbatApp"

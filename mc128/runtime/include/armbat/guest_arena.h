@@ -68,6 +68,16 @@ public:
     // Map() at the same address is a fresh allocation.
     bool Unmap(std::uint32_t addr, std::uint64_t len);
 
+    // Changes with every edit of the page table.
+    //
+    // The HLE pointer check walks pages to answer "is this guest range
+    // usable", and a draw asks the same question about the same buffer hundreds
+    // of times. A caller may keep the last answer, but only while this number is
+    // unchanged: a range the guest unmapped or protected since then must be
+    // refused, or the driver is handed a pointer into memory that is no longer
+    // there.
+    std::uint64_t Generation() const { return generation_.load(std::memory_order_acquire); }
+
     // The hot path of the whole emulator: asked in front of every guest memory
     // access that did not go through fastmem, in front of every pointer argument
     // of an HLE call, and for every instruction the JIT fetches. Defined here so
@@ -137,6 +147,9 @@ private:
     std::uint64_t size_{0};
     std::uint64_t page_size_{4096};
     std::uint64_t page_shift_{12};
+    // Bumped by Map, Unmap and Protect: the page table is the only mutable part
+    // of this class, and every change to it goes through one of those three.
+    std::atomic<std::uint64_t> generation_{0};
     const char* error_{"not initialised"};
     // One byte per guest page: the answer every guest load and store needs.
     // The JIT asks whether an address is mapped in front of each memory access,

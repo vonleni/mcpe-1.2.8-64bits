@@ -162,6 +162,10 @@ private:
     void CensusCall(std::uint32_t index) const;
     void Record(std::uint32_t index, std::uint32_t pc, bool jni) const;
     std::string DescribeRecent(const RecentCall& entry) const;
+    // The ten most expensive imports by measured time, or "none". Only filled
+    // when the profile property asked for it (see the constructor).
+    std::string ProfileSummary() const;
+    void GrowProfileTable();
 
     A32Machine& machine_;
     GuestArena& arena_;
@@ -171,6 +175,11 @@ private:
     GuestMemory* memory_ = nullptr;
     std::uint32_t data_cursor_ = 0;
     std::vector<HleFunction> functions_;
+    // What each entry is, decided once when it is registered: 0 for an import
+    // that is not part of the frame path, 1 for a graphics call, 2 for the
+    // buffer swap. Reading a byte beats re-testing the name in front of every
+    // draw.
+    std::vector<std::uint8_t> kinds_;
     std::unordered_map<std::string, std::uint32_t> by_name_;
     std::unordered_map<std::string, std::uint32_t> data_by_name_;
     struct DataBlock {
@@ -205,6 +214,15 @@ private:
     // added later simply is not counted.
     mutable std::unique_ptr<std::atomic<std::uint32_t>[]> counts_;
     mutable std::size_t counts_size_ = 0;
+    // Phase 0 of docs/PLAN-NATIVE-RENDER.md: per-import time, sampled one call
+    // in sixteen. It is off unless debug.armbat.profile=1, because a clock read
+    // on every platform call costs more than the call itself for the cheap
+    // ones; the sampled average is what the report needs.
+    bool profiling_ = false;
+    std::unique_ptr<std::atomic<std::uint64_t>[]> profile_ns_;
+    std::unique_ptr<std::atomic<std::uint32_t>[]> profile_samples_;
+    std::size_t profile_size_ = 0;
+    std::atomic<std::uint32_t> profile_tick_{0};
     // The platform shims dispatch by name, and a trampoline always hands over
     // the address of the same name string. Resolving it through a string hash on
     // every GL call is pure overhead, so the address is the key of a direct

@@ -8,11 +8,31 @@ Todas as mudanças relevantes deste projeto. O formato segue
 
 ### Adicionado
 
+- **Perfil por import**: `debug.armbat.profile=1` arma a contagem de tempo por
+  chamada de plataforma (amostrada 1 em 16) e imprime os dez mais caros a cada
+  600 swaps. Desligado por padrão. Fase 0 de
+  [docs/PLAN-NATIVE-RENDER.md](docs/PLAN-NATIVE-RENDER.md).
+- **Cache de faixa mapeada** por thread no `HleCall::Mapped`, invalidado pela
+  geração da arena (qualquer `Map`, `Unmap` ou `Protect`). Um draw reusa a mesma
+  faixa em cada atributo e um upload a mesma textura em cada mip level.
+- **Staging reaproveitado**: o bloco de cópia dos uploads vem de uma área por
+  thread em vez de uma alocação na arena por mip level.
+- **Prioridade de exibição** pedida uma vez pela thread que apresenta, sem
+  falhar a inicialização quando o sistema recusa.
 - **OpenGL ES 3.0**: o contexto é criado como 3.0, `GL_VERSION`/`GLSL` e
   `GL_MAJOR/MINOR_VERSION` dizem 3.0 e a superfície core 3.0 é servida —
   vertex array objects, instancing, samplers, UBOs, transform feedback,
   `glTexStorage*`, `glGetProgramResource*`, `glGetBufferSubData` e companhia.
   `debug.armbat.gles3=0` volta ao caminho 2.0 sem recompilar.
+
+### Alterado
+
+- Permissões do APK reduzidas de 25 para 11: saíram telefonia, localização,
+  contatos, contas, Bluetooth, câmera, microfone, mídias do Android 13 e
+  instalação de pacotes. O lock de multicast passou a ser best effort, já que a
+  permissão que ele exige também saiu.
+- Chamadas de GL/EGL deixaram de entrar no anel de chamadas recentes; o último
+  import continua disponível para os relatórios de falha.
 
 ### Corrigido
 
