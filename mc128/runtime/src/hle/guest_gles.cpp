@@ -1832,9 +1832,14 @@ void CountDraw(std::uint64_t vertices, bool executed) {
 // outlive every call, and a namespace-scope shared_ptr says that plainly.
 std::shared_ptr<GlesState> g_gles_state;
 
+// The registry itself, for the texture uploads: they stage guest pixels through
+// it, so a handler that wants to be captureless reads it from here instead.
+HleRegistry* g_gles_registry = nullptr;
+
 void RegisterGlesFunctions(HleRegistry& registry) {
     auto state = std::make_shared<GlesState>();
     g_gles_state = state;
+    g_gles_registry = &registry;
 
     // The mechanical entry points first. HleRegistry::Add replaces an existing
     // name, so the hand-written handlers below -- the ones whose pointers, 64-bit
@@ -2196,7 +2201,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
         static const auto function = Gl<void (*)(unsigned int, unsigned int)>("glHint");
         if (function != nullptr) function(call.Arg(0), call.Arg(1));
     });
-    registry.Add("glPixelStorei", [state](HleCall& call) {
+    registry.AddFast("glPixelStorei", [](HleCall& call) {
+        const auto& state = g_gles_state;
         static const auto function = Gl<void (*)(unsigned int, int)>("glPixelStorei");
         if (function != nullptr) {
             function(call.Arg(0), static_cast<int>(call.Arg(1)));
@@ -3291,7 +3297,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
 
     // ---- vertex attributes and drawing -------------------------------------
 
-    registry.Add("glVertexAttribPointer", [state](HleCall& call) {
+    registry.AddFast("glVertexAttribPointer", [](HleCall& call) {
+        const auto& state = g_gles_state;
         static const auto function =
             Gl<void (*)(unsigned int, int, unsigned int, unsigned char, int, const void*)>(
                 "glVertexAttribPointer");
@@ -3333,7 +3340,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
         }
         function(index, size, type, static_cast<unsigned char>(call.Arg(3)), stride, pointer);
     });
-    registry.Add("glVertexAttribIPointer", [state](HleCall& call) {
+    registry.AddFast("glVertexAttribIPointer", [](HleCall& call) {
+        const auto& state = g_gles_state;
         static const auto function =
             Gl<void (*)(unsigned int, int, unsigned int, int, const void*)>(
                 "glVertexAttribIPointer");
@@ -3370,7 +3378,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
         }
         function(index, size, type, stride, pointer);
     });
-    registry.Add("glEnableVertexAttribArray", [state](HleCall& call) {
+    registry.AddFast("glEnableVertexAttribArray", [](HleCall& call) {
+        const auto& state = g_gles_state;
         static const auto function =
             Gl<void (*)(unsigned int)>("glEnableVertexAttribArray");
         if (function != nullptr) function(call.Arg(0));
@@ -3380,7 +3389,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
             state->attribs[index].enabled = true;
         }
     });
-    registry.Add("glDisableVertexAttribArray", [state](HleCall& call) {
+    registry.AddFast("glDisableVertexAttribArray", [](HleCall& call) {
+        const auto& state = g_gles_state;
         static const auto function =
             Gl<void (*)(unsigned int)>("glDisableVertexAttribArray");
         if (function != nullptr) function(call.Arg(0));
@@ -4052,7 +4062,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
     // stays unset in the driver, and the first glDrawElements reads the vertex
     // array through a null pointer and takes the host process down inside the
     // driver.
-    registry.Add("glEnableClientState", [state](HleCall& call) {
+    registry.AddFast("glEnableClientState", [](HleCall& call) {
+        const auto& state = g_gles_state;
         static const auto function = Gl1<void (*)(unsigned int)>("glEnableClientState");
         if (function != nullptr) {
             function(call.Arg(0));
@@ -4075,7 +4086,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
                 break;
         }
     });
-    registry.Add("glDisableClientState", [state](HleCall& call) {
+    registry.AddFast("glDisableClientState", [](HleCall& call) {
+        const auto& state = g_gles_state;
         static const auto function = Gl1<void (*)(unsigned int)>("glDisableClientState");
         if (function != nullptr) {
             function(call.Arg(0));
@@ -4098,7 +4110,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
                 break;
         }
     });
-    registry.Add("glVertexPointer", [state](HleCall& call) {
+    registry.AddFast("glVertexPointer", [](HleCall& call) {
+        const auto& state = g_gles_state;
         static const auto function =
             Gl1<void (*)(int, unsigned int, int, const void*)>("glVertexPointer");
         if (function == nullptr) {
@@ -4128,7 +4141,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
         function(static_cast<int>(call.Arg(0)), call.Arg(1), static_cast<int>(call.Arg(2)),
                  pointer);
     });
-    registry.Add("glColorPointer", [state](HleCall& call) {
+    registry.AddFast("glColorPointer", [](HleCall& call) {
+        const auto& state = g_gles_state;
         static const auto function =
             Gl1<void (*)(int, unsigned int, int, const void*)>("glColorPointer");
         if (function == nullptr) {
@@ -4157,7 +4171,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
         function(static_cast<int>(call.Arg(0)), call.Arg(1), static_cast<int>(call.Arg(2)),
                  pointer);
     });
-    registry.Add("glTexCoordPointer", [state](HleCall& call) {
+    registry.AddFast("glTexCoordPointer", [](HleCall& call) {
+        const auto& state = g_gles_state;
         static const auto function =
             Gl1<void (*)(int, unsigned int, int, const void*)>("glTexCoordPointer");
         if (function == nullptr) {
@@ -4185,7 +4200,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
         function(static_cast<int>(call.Arg(0)), call.Arg(1), static_cast<int>(call.Arg(2)),
                  pointer);
     });
-    registry.Add("glNormalPointer", [state](HleCall& call) {
+    registry.AddFast("glNormalPointer", [](HleCall& call) {
+        const auto& state = g_gles_state;
         static const auto function =
             Gl1<void (*)(unsigned int, int, const void*)>("glNormalPointer");
         if (function == nullptr) {
@@ -4212,7 +4228,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
         }
         function(call.Arg(0), static_cast<int>(call.Arg(1)), pointer);
     });
-    registry.Add("glPointSizePointerOES", [state](HleCall& call) {
+    registry.AddFast("glPointSizePointerOES", [](HleCall& call) {
+        const auto& state = g_gles_state;
         static const auto function =
             Gl1<void (*)(unsigned int, int, const void*)>("glPointSizePointerOES");
         if (function == nullptr) {
@@ -4238,7 +4255,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
     // enum goes through glEnableClientState untouched, so the driver believes
     // the matrix-index array is live while its pointer was never set, and the
     // next draw dereferences it inside the driver and kills the host.
-    registry.Add("glMatrixIndexPointerOES", [state](HleCall& call) {
+    registry.AddFast("glMatrixIndexPointerOES", [](HleCall& call) {
+        const auto& state = g_gles_state;
         static const auto function =
             Gl1<void (*)(int, unsigned int, int, const void*)>("glMatrixIndexPointerOES");
         if (function == nullptr) {
@@ -4258,7 +4276,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
         function(static_cast<int>(call.Arg(0)), call.Arg(1), static_cast<int>(call.Arg(2)),
                  pointer);
     });
-    registry.Add("glWeightPointerOES", [state](HleCall& call) {
+    registry.AddFast("glWeightPointerOES", [](HleCall& call) {
+        const auto& state = g_gles_state;
         static const auto function =
             Gl1<void (*)(int, unsigned int, int, const void*)>("glWeightPointerOES");
         if (function == nullptr) {
@@ -4955,12 +4974,12 @@ void RegisterGlesFunctions(HleRegistry& registry) {
         }
         function(count, static_cast<const unsigned int*>(names.bytes));
     });
-    registry.Add("glBindTexture", [](HleCall& call) {
+    registry.AddFast("glBindTexture", [](HleCall& call) {
         static const auto function =
             Gl<void (*)(unsigned int, unsigned int)>("glBindTexture");
         if (function != nullptr) function(call.Arg(0), call.Arg(1));
     });
-    registry.Add("glActiveTexture", [](HleCall& call) {
+    registry.AddFast("glActiveTexture", [](HleCall& call) {
         static const auto function = Gl<void (*)(unsigned int)>("glActiveTexture");
         if (function != nullptr) function(call.Arg(0));
     });
@@ -5004,7 +5023,9 @@ private:
     bool active_ = false;
 };
 
-    registry.Add("glTexImage2D", [&registry, state](HleCall& call) {
+    registry.AddFast("glTexImage2D", [](HleCall& call) {
+        const auto& state = g_gles_state;
+        HleRegistry& registry = *g_gles_registry;
         static const auto function =
             Gl<void (*)(unsigned int, int, int, int, int, int, unsigned int, unsigned int,
                         const void*)>("glTexImage2D");
@@ -5044,7 +5065,9 @@ private:
                  static_cast<int>(call.Arg(3)), static_cast<int>(call.Arg(4)),
                  static_cast<int>(call.Arg(5)), call.Arg(6), call.Arg(7), pixels);
     });
-    registry.Add("glTexSubImage2D", [&registry, state](HleCall& call) {
+    registry.AddFast("glTexSubImage2D", [](HleCall& call) {
+        const auto& state = g_gles_state;
+        HleRegistry& registry = *g_gles_registry;
         static const auto function =
             Gl<void (*)(unsigned int, int, int, int, int, int, unsigned int, unsigned int,
                         const void*)>("glTexSubImage2D");
@@ -5449,7 +5472,9 @@ private:
         function(call.Arg(0), static_cast<int>(call.Arg(1)), FloatArg(call, 2),
                  static_cast<int>(call.Arg(3)));
     });
-    registry.Add("glCompressedTexImage2D", [&registry, state](HleCall& call) {
+    registry.AddFast("glCompressedTexImage2D", [](HleCall& call) {
+        const auto& state = g_gles_state;
+        HleRegistry& registry = *g_gles_registry;
         static const auto function =
             Gl<void (*)(unsigned int, int, unsigned int, int, int, int, int, const void*)>(
                 "glCompressedTexImage2D");
@@ -5508,7 +5533,7 @@ private:
                      static_cast<int>(call.Arg(7)));
         }
     });
-    registry.Add("glTexParameteri", [](HleCall& call) {
+    registry.AddFast("glTexParameteri", [](HleCall& call) {
         static const auto function =
             Gl<void (*)(unsigned int, unsigned int, int)>("glTexParameteri");
         if (function != nullptr) {
@@ -5724,7 +5749,7 @@ private:
             function(call.Arg(0), call.Arg(1), out);
         }
     });
-    registry.Add("glGenerateMipmap", [](HleCall& call) {
+    registry.AddFast("glGenerateMipmap", [](HleCall& call) {
         static const auto function = Gl<void (*)(unsigned int)>("glGenerateMipmap");
         if (function != nullptr) function(call.Arg(0));
     });
@@ -6007,7 +6032,8 @@ private:
 
     // ---- readback and synchronisation -------------------------------------
 
-    registry.Add("glReadPixels", [state](HleCall& call) {
+    registry.AddFast("glReadPixels", [](HleCall& call) {
+        const auto& state = g_gles_state;
         static const auto function =
             Gl<void (*)(int, int, int, int, unsigned int, unsigned int, void*)>("glReadPixels");
         if (function == nullptr) {
