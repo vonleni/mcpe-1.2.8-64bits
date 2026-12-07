@@ -25,10 +25,13 @@ Todas as mudanças relevantes deste projeto. O formato segue
   `glTexStorage*`, `glGetProgramResource*`, `glGetBufferSubData` e companhia.
   `debug.armbat.gles3=0` volta ao caminho 2.0 sem recompilar.
 
-- **Ponte de superfície nativa** (fase 3 do plano, desligada por padrão):
-  `debug.armbat.renderbridge=1` liga o `RenderBridge`, que guarda a janela com
-  referência e geração próprias e faz `eglSwapBuffers` recusar o frame quando a
-  superfície já foi destruída, em vez de entregar uma janela morta ao driver.
+- **Ponte de superfície nativa e thread de render** (fase 3 do plano, desligada
+  por padrão): `debug.armbat.renderbridge=1` liga o `RenderBridge`, que guarda a
+  janela com referência e geração próprias e faz `eglSwapBuffers` recusar o
+  frame quando a superfície já foi destruída, em vez de entregar uma janela
+  morta ao driver. `=2` liga também o `RenderQueue`: o contexto EGL é movido
+  para uma thread de render no primeiro `eglMakeCurrent` e todo import gráfico
+  passa a ser executado nela, com o chamador bloqueado.
 
 ### Alterado
 

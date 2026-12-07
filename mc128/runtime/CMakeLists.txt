@@ -8,6 +8,7 @@ add_library(armbat_core STATIC
     src/cpu/a32_machine.cpp
     src/heap/guest_heap.cpp
     src/hle/hle.cpp
+    src/hle/render_queue.cpp
     src/hle/guest_stdio.cpp
     src/hle/guest_pthread.cpp
     src/hle/guest_libc.cpp

@@ -25,6 +25,7 @@
 #include "armbat/a32_machine.h"
 #include "armbat/guest_arena.h"
 #include "armbat/guest_memory.h"
+#include "armbat/render_queue.h"
 #include "armbat/trace.h"
 #include "hle_format.h"
 
@@ -316,7 +317,13 @@ std::byte* HleCall::Mapped(std::uint32_t address, std::size_t length) {
 }
 
 HleRegistry::HleRegistry(A32Machine& machine, GuestArena& arena, std::uint32_t stub_base)
-    : machine_(machine), arena_(arena), stub_base_(stub_base), profiling_(ProfilingRequested()) {}
+    : machine_(machine), arena_(arena), stub_base_(stub_base), profiling_(ProfilingRequested()) {
+    // Phase 3 of the render plan: when the EGL context moves to the render
+    // thread, the queue runs handlers through the same table lookup Dispatch
+    // uses. Installed once, before any handoff.
+    RenderQueue::Instance().SetExecutor(
+        [this](std::uint32_t index, HleCall& call) { Invoke(index, call); });
+}
 
 void HleRegistry::Add(std::string name, HleFunction function) {
     const std::uint8_t kind = KindOf(name);
@@ -766,6 +773,15 @@ bool HleRegistry::DispatchIndex(std::uint32_t index, A32Machine& machine) {
     machine.SetHleCall(names_[index].c_str());
     if (kind != kKindSystem) {
         CensusCall(index);
+        // The graphics imports belong to the thread that owns the context once
+        // the handoff happened; this call waits for it there. The caller is
+        // blocked meanwhile, so the machine registers the handler writes are
+        // not in use by two threads.
+        if (RenderQueue::Instance().Active()) {
+            RenderQueue::Instance().Run(index, call);
+            machine.SetHleCall(nullptr);
+            return true;
+        }
     }
     if (profiling_ && index < profile_size_ &&
         (profile_tick_.fetch_add(1, std::memory_order_relaxed) & 15u) == 0) {

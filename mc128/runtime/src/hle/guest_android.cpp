@@ -37,6 +37,7 @@
 #include "armbat/image_enhance.h"
 #include "armbat/jni_bridge.h"
 #include "armbat/render_bridge.h"
+#include "armbat/render_queue.h"
 #include "armbat/trace.h"
 
 // The Android platform libraries an ARMv7 native activity imports: assets,
@@ -2003,10 +2004,34 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         // eglMakeCurrent(display, draw, read, context).
         void* draw = LookupHostHandle(call.Arg(1));
         void* context = LookupHostHandle(call.Arg(3));
+        void* read = LookupHostHandle(call.Arg(2));
         const int result =
-            function != nullptr ? function(display, draw, LookupHostHandle(call.Arg(2)), context)
-                                : 0;
-        if (result != 0) {
+            function != nullptr ? function(display, draw, read, context) : 0;
+        // Phase 3, second half (debug.armbat.renderbridge=2): the frame belongs
+        // to one thread from here on. This thread gives the context up and the
+        // render thread takes it, along with the image state it feeds; a failed
+        // move makes the context current here again and leaves the container on
+        // the direct path. When the queue is already active this handler is
+        // running on the render thread, so there is nothing to move.
+        bool moved = false;
+        if (result != 0 && function != nullptr && draw != nullptr && context != nullptr &&
+            armbat::RenderQueue::Instance().Wanted() &&
+            !armbat::RenderQueue::Instance().Active()) {
+            moved = armbat::RenderQueue::Instance().Handoff(
+                [function, display] { function(display, nullptr, nullptr, nullptr); },
+                [function, display, draw, read, context] {
+                    if (function(display, draw, read, context) == 0) {
+                        return false;
+                    }
+                    image::CurrentSurface(draw);
+                    image::CurrentContext(context);
+                    return true;
+                });
+            if (!moved) {
+                function(display, draw, read, context);
+            }
+        }
+        if (result != 0 && !moved) {
             // The offscreen frame only stands in for a surface that is really
             // being drawn and presented; anything else (a pbuffer, no surface)
             // stays the guest's own business. The context decides whether the
