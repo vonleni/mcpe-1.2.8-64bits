@@ -1,0 +1,190 @@
+name: Discord changelog
+
+on:
+  release:
+    types: [published, edited]
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag a anunciar (vazio = a mais recente)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: discord-changelog-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  announce:
+    name: Publicar changelog no Discord
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Publicar
+        uses: actions/github-script@v7
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          DISCORD_MENTION: ${{ secrets.DISCORD_MENTION }}
+          INPUT_TAG: ${{ inputs.tag }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const webhook = process.env.DISCORD_WEBHOOK;
+            if (!webhook) {
+              core.setFailed("Secret DISCORD_WEBHOOK não configurado (veja docs/DISCORD.md).");
+              return;
+            }
+
+            const run = (cmd) => {
+              const out = require("child_process").execSync(cmd, { encoding: "utf8" }).trim();
+              return out;
+            };
+
+            // ---- qual versão anunciar -------------------------------------
+            let tag = context.payload.release?.tag_name || "";
+            if (!tag && context.ref.startsWith("refs/tags/")) tag = context.ref.slice("refs/tags/".length);
+            if (!tag && process.env.INPUT_TAG) tag = process.env.INPUT_TAG.trim();
+            if (!tag) {
+              try {
+                tag = run("git describe --tags --abbrev=0");
+              } catch {
+                core.setFailed("Nenhuma tag encontrada para anunciar.");
+                return;
+              }
+            }
+            core.info(`Anunciando ${tag}`);
+
+            // ---- release (notas) -------------------------------------------
+            let release = null;
+            try {
+              release = (await github.rest.repos.getReleaseByTag({ owner, repo, tag })).data;
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              core.info("Sem release para a tag; gerando notas de release.");
+            }
+
+            let body = (release?.body || "").trim();
+            if (!body) {
+              try {
+                body = (await github.rest.repos.generateReleaseNotes({
+                  owner, repo, tag_name: tag,
+                })).data.body.trim();
+              } catch (error) {
+                core.info(`generateReleaseNotes falhou: ${error.message}`);
+              }
+            }
+
+            // ---- commits desde a tag anterior ------------------------------
+            let previous = "";
+            try {
+              previous = run(`git describe --tags --abbrev=0 "${tag}^"`);
+            } catch {
+              previous = "";
+            }
+
+            let commits = [];
+            let stats = null;
+            if (previous && previous !== tag) {
+              try {
+                const compare = (await github.rest.repos.compareCommits({
+                  owner, repo, base: previous, head: tag,
+                })).data;
+                commits = compare.commits || [];
+                stats = compare.stats || null;
+              } catch (error) {
+                core.info(`compareCommits falhou: ${error.message}`);
+              }
+            }
+
+            const firstLine = (message) => (message || "").split("\n")[0].slice(0, 100);
+            const list = commits.slice(0, 12).map((commit) => {
+              const author = commit.author?.login ? ` — @${commit.author.login}` : "";
+              return `• \`${commit.sha.slice(0, 7)}\` ${firstLine(commit.commit.message)}${author}`;
+            });
+            if (commits.length > list.length) {
+              list.push(`• … e mais ${commits.length - list.length} commits`);
+            }
+
+            const sections = [];
+            if (body) sections.push(body);
+            if (list.length) {
+              sections.push(`**Commits${previous ? ` desde ${previous}` : ""}**\n${list.join("\n")}`);
+            }
+
+            // Discord: descrição até 4096 caracteres; o resto vai num arquivo
+            // anexado? Não: cortamos com marcação explícita de continuação.
+            const LIMIT = 4000;
+            let description = sections.join("\n\n");
+            if (description.length > LIMIT) {
+              description = `${description.slice(0, LIMIT)}\n\n…_(continua no release)_`;
+            }
+            if (!description) description = "_Sem notas nesta versão._";
+
+            const fields = [];
+            if (commits.length) {
+              fields.push({ name: "Commits", value: `${commits.length}`, inline: true });
+            }
+            if (stats) {
+              fields.push({
+                name: "Alterações",
+                value: `${stats.files} arquivos · +${stats.additions} / -${stats.deletions}`,
+                inline: true,
+              });
+            }
+            const size = `${context.repo.owner}/${context.repo.repo}`;
+            const files = stats ? "" : "";
+            if (!fields.length) fields.push({ name: "Repositório", value: size, inline: true });
+
+            const url = release?.html_url || `${context.serverUrl}/${owner}/${repo}/releases/tag/${tag}`;
+            const title = `${tag}${release?.name ? ` — ${release.name}` : ""}`.slice(0, 250);
+
+            const payload = {
+              embeds: [
+                {
+                  author: {
+                    name: `${owner}/${repo}`,
+                    url: `${context.serverUrl}/${owner}/${repo}`,
+                    icon_url: `${context.serverUrl}/${owner}.png?size=64`,
+                  },
+                  title,
+                  url,
+                  description,
+                  color: 0x3ddc84,
+                  fields,
+                  footer: {
+                    text: `${repo} · ${previous ? `${previous} → ${tag}` : tag}`,
+                    icon_url: `${context.serverUrl}/${owner}.png?size=64`,
+                  },
+                  timestamp: new Date().toISOString(),
+                },
+              ],
+              allowed_mentions: { parse: [] },
+            };
+
+            const mention = (process.env.DISCORD_MENTION || "").trim();
+            if (mention) {
+              payload.content = mention;
+              payload.allowed_mentions = { parse: ["roles", "users"] };
+            }
+
+            const response = await fetch(webhook, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+            });
+
+            if (!response.ok) {
+              const text = await response.text();
+              core.setFailed(`Discord respondeu ${response.status}: ${text}`);
+              return;
+            }
+            core.info(`Changelog de ${tag} publicado no Discord.`);
