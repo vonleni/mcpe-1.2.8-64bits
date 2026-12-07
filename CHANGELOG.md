@@ -1,0 +1,46 @@
+# Changelog
+
+Todas as mudanças relevantes deste projeto. O formato segue
+[Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento
+[SemVer](https://semver.org/lang/pt-BR/).
+
+## [0.1.0] — 2026-12-07
+
+Primeiro snapshot público: o Minecraft PE 1.2.8.0 abre, mostra o menu e entra no
+mundo em um Android 64-bit-only.
+
+### Adicionado
+
+- Empacotamento do Minecraft PE **1.2.8.0** sobre o container Armbat, com o
+  package `com.mojang.minecraftpe64bits` e `versionName 1.2.8.0`.
+- Camada HLE de **GLES 1.1 e 2.0** completa o suficiente para o renderer do
+  jogo: shaders, VBOs, texturas, framebuffers, `glTexStorage2D/3D`,
+  `glDrawElements` com element buffer, atributos de client array.
+- Tradução de formatos de textura não dimensionados (`GL_RGBA` → `RGBA8` etc.)
+  para os caminhos de storage, com fallback para `glTexImage2D`.
+- Empacotamento com alinhamento de **16 KB** em todas as bibliotecas nativas e
+  `useLegacyPackaging=false`.
+- Scripts `fetch-deps.sh`, `build.sh` e `install.sh`.
+- Documentação: arquitetura, build, compatibilidade, performance e notas de GLES.
+
+### Corrigido
+
+- **Tela preta**: atributos com ponteiro de guest não mapeado deixaram de recusar
+  o frame inteiro.
+- **Texto em retângulos**: os parâmetros de unpack (`ROW_LENGTH`, `SKIP_PIXELS`,
+  `SKIP_ROWS`, `ALIGNMENT`) eram aplicados duas vezes nas texturas copiadas,
+  deslocando o atlas de glifos. A cópia agora é empacotada e o driver lê com os
+  parâmetros padrão. Mesma correção para os caminhos 3D.
+- **Atributo desligado permanentemente**: um array não mapeado não desliga mais o
+  atributo para o resto da sessão (era o que achatava cada glifo em uma cor).
+- `GL_VERSION`/`GLSL` anunciam **ES 2.0 / GLSL ES 1.00**, coerente com o contexto
+  real, em vez de 3.0.
+- `glDrawElements` resolve o element buffer pelo driver, cobrindo binds feitos
+  dentro de VAOs.
+
+### Conhecido
+
+- Áudio OpenSL ES ainda em avaliação.
+- Multijogador, Xbox Live e loja fora de escopo.
+- No Waydroid x86_64 a tradução é dupla (NDK translation + Dynarmic), o que
+  reduz o FPS; em arm64 real o caminho é único.

@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="search_hint">Buscar</string>
+    <string name="empty_title">SIN APLICACIONES</string>
+    <string name="empty_hint">Añade un APK para empezar.</string>
+
+    <string name="settings">Ajustes</string>
+    <string name="section_general">GENERAL</string>
+    <string name="section_display">PANTALLA</string>
+    <string name="section_app">ESTA APLICACIÓN</string>
+    <string name="section_updates">ACTUALIZACIONES</string>
+    <string name="section_about">ACERCA DE</string>
+    <string name="language">Idioma</string>
+    <string name="language_system">Predeterminado del sistema</string>
+    <string name="apps">Apps</string>
+    <string name="about">Acerca de</string>
+    <string name="version_label">Versión</string>
+    <string name="about_description">Ejecuta aplicaciones ARM de 32 bits en Android de 64 bits.</string>
+    <string name="section_links">ENLACES</string>
+    <string name="section_support">APOYO</string>
+    <string name="link_website">Sitio web</string>
+    <string name="link_github">GitHub</string>
+    <string name="link_discord">Discord</string>
+    <string name="link_sponsor">Patrocinar</string>
+    <string name="about_license">Código abierto · Apache-2.0</string>
+    <string name="cancel">CANCELAR</string>
+
+    <string name="launch">INICIAR</string>
+    <string name="launching">INICIANDO…</string>
+    <string name="launch_preparing">Preparando…</string>
+    <string name="launch_loading">Cargando…</string>
+    <string name="launch_starting">Iniciando…</string>
+    <string name="launch_dex_read">Leyendo dex…</string>
+    <string name="launch_dex_rewrite">Optimizando…</string>
+    <string name="launch_dex_write">Guardando…</string>
+    <string name="launch_native">Cargando bibliotecas…</string>
+    <string name="launch_resources">Cargando recursos…</string>
+    <string name="guest_channel_name">Aplicaciones en ejecución</string>
+    <string name="guest_notification_text">Una aplicación se está ejecutando en segundo plano</string>
+    <string name="guest_notification_close">CERRAR</string>
+    <string name="delete">ELIMINAR</string>
+
+    <string name="size">TAMAÑO</string>
+    <string name="version">VERSIÓN</string>
+    <string name="file">ARCHIVO</string>
+    <string name="added">AÑADIDO</string>
+    <string name="libraries">BIBLIOTECAS</string>
+    <string name="none">NINGUNA</string>
+
+    <string name="error_read_apk">No se pudo leer el APK</string>
+    <string name="error_already_added">Ya está en la lista</string>
+    <string name="error_already_added_detail">%1$s ya está en la biblioteca.</string>
+    <string name="ok">ACEPTAR</string>
+    <string name="error_permission">Permiso READ_PHONE_STATE denegado</string>
+    <string name="storage_access_title">Acceso a archivos</string>
+    <string name="storage_access_detail">Permite el acceso a todos los archivos para que el contenedor use /sdcard/armbat.</string>
+    <string name="error_no_activity">No hay actividad en el manifiesto</string>
+    <string name="error_no_dex">No hay classes.dex en el APK</string>
+    <string name="error_not_activity">%1$s no es una actividad</string>
+    <string name="error_activity_not_declared">%1$s no está declarada en el manifiesto</string>
+    <string name="error_no_message">sin mensaje</string>
+    <string name="error_dex_create">No se pudo crear %1$s</string>
+    <string name="error_dex_missing">Falta %1$s en el APK</string>
+    <string name="error_dex_publish">No se pudo escribir %1$s</string>
+
+    <string name="unit_mb">MB</string>
+    <string name="unit_kb">KB</string>
+
+    <plurals name="app_count">
+        <item quantity="one">%d APP</item>
+        <item quantity="other">%d APPS</item>
+    </plurals>
+    <string name="log_level">Nivel de registro</string>
+    <string name="log_level_off">Apagado</string>
+    <string name="log_level_error">Solo errores</string>
+    <string name="log_level_warn">Problemas</string>
+    <string name="log_level_info">Normal</string>
+    <string name="log_level_debug">Detallado</string>
+    <string name="log_level_trace">Todo</string>
+
+    <string name="widescreen">Pantalla ancha</string>
+    <string name="widescreen_on">Activado: ocupa toda la pantalla</string>
+    <string name="widescreen_off">Desactivado: mantiene la pantalla original</string>
+
+    <string name="own_window">Ventana propia</string>
+    <string name="own_window_on">Activado: la app se abre en su propia tarea; al cerrarla vuelves a la biblioteca</string>
+    <string name="own_window_off">Desactivado: las apps se abren dentro del launcher</string>
+    <string name="error_app_running">Ya hay una app en ejecución. Ciérrala primero.</string>
+    <string name="tap_to_close">Toca para cerrar</string>
+
+    <string name="screen_size">Tamaño de pantalla</string>
+    <string name="refresh_rate">Frecuencia de actualización</string>
+    <string name="resolution_auto">Automático: la pantalla de la app</string>
+    <string name="resolution_native">Nativa: %1$d × %2$d</string>
+    <string name="refresh_auto">Automática: la tasa de la app (60 Hz)</string>
+    <string name="image_effect">Posprocesado (ES 2.0+)</string>
+    <string name="image_effect_sharpen">Nitidez</string>
+    <string name="image_effect_off">Desactivado</string>
+    <string name="image_effect_smaa">SMAA</string>
+    <string name="gl_api_unknown">desconocido</string>
+    <string name="gl_api_es1">1.x</string>
+    <string name="gl_api_es2">2.0</string>
+    <string name="gl_api_es3">3.0 -> 2.0</string>
+    <string name="gl_api_mixed">1.x y 2.0</string>
+    <string name="gl_api_archive">%1$s (del APK)</string>
+    <string name="display_inherit">Global: %1$s</string>
+
+    <string name="updates">Actualizaciones</string>
+    <string name="update_check_now">Buscar actualizaciones</string>
+    <string name="update_channel">Canal de actualizaciones</string>
+    <string name="update_channel_release">Versión estable</string>
+    <string name="update_channel_nightly">Nightly</string>
+    <string name="update_check">%1$s · toca para comprobar</string>
+    <string name="update_checking">Comprobando…</string>
+    <string name="update_up_to_date">%1$s · al día</string>
+    <string name="update_available">Versión %1$s disponible</string>
+    <string name="update_failed">No se pudieron comprobar las actualizaciones</string>
+    <string name="update_title">Actualización disponible</string>
+    <string name="update_detail">Hay una compilación más reciente: %1$s.</string>
+    <string name="update_downloading">Descargando… %1$d%%</string>
+    <string name="update_now">ACTUALIZAR</string>
+    <string name="update_later">MÁS TARDE</string>
+    <string name="install_permission_title">Permite instalar actualizaciones</string>
+    <string name="install_permission_detail">Permite que Armbat instale aplicaciones desconocidas en los ajustes del sistema y vuelve a pulsar ACTUALIZAR.</string>
+    <string name="silence">Evitar comprobaciones</string>
+    <string name="silence_state_default">Predeterminado</string>
+    <string name="silence_state_edited">Archivo propio</string>
+    <string name="silence_state_off">Desactivado</string>
+    <string name="silence_hint">Una entrada por línea. Vacío significa desactivado.</string>
+    <string name="silence_save">GUARDAR</string>
+    <string name="silence_reset">RESTABLECER</string>
+    <string name="data_unpack_title">Añadir datos del juego</string>
+    <string name="data_unpack_where">Descomprimir en</string>
+    <string name="data_unpack_app">Juego</string>
+    <string name="data_unpack">AÑADIR</string>
+    <string name="data_unpack_need_app">Importa primero el APK del juego</string>
+    <string name="data_target_root">Como en el archivo (Android/obb, Android/data)</string>
+    <string name="data_target_internal">Archivos internos del juego</string>
+    <string name="data_target_external">Archivos externos del juego</string>
+    <string name="data_target_data">Carpeta de datos del juego</string>
+    <string name="data_progress_title">Copiando</string>
+    <string name="data_progress_percent">%1$d%%</string>
+    <string name="data_unknown">%1$s no es un .obb ni un .zip</string>
+    <string name="data_no_package">%1$s pertenece a %2$s, que no está en la biblioteca</string>
+    <string name="data_done_obb">%1$s añadido</string>
+    <string name="data_done_zip">%1$d archivos añadidos</string>
+    <string name="data_empty_zip">No hay nada que descomprimir en %1$s</string>
+    <string name="data_failed">No se pudo copiar %1$s</string>
+    <string name="data_no_space">No hay espacio para %1$s</string>
+
+    <!-- El menú de una pulsación larga sobre un icono. -->
+    <string name="menu_delete">Eliminar del dispositivo</string>
+    <string name="menu_info">Información</string>
+    <string name="menu_shortcut">Añadir a la pantalla de inicio</string>
+    <string name="delete_confirm_title">¿Eliminar del dispositivo?</string>
+    <string name="delete_confirm_detail">%1$s se quitará de la biblioteca. Sus datos y partidas guardadas permanecen en el dispositivo.</string>
+    <string name="shortcut_title">Acceso directo en la pantalla de inicio</string>
+    <string name="shortcut_unsupported">El lanzador del sistema no admite accesos directos fijados.</string>
+</resources>

@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+        The container process carries the permissions its guests ask for. An
+        archive cannot be installed, so the permission it declares can only be
+        held by this process; MainActivity asks for the runtime ones before the
+        guest starts. These are the ones the imported archives declare; a later
+        step derives the set from the archive itself instead of listing it here,
+        because the manifest is fixed at build time.
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.BLUETOOTH" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!--
+        Location is what the map and advertising SDKs of that era ask for first;
+        without it getLastKnownLocation raises SecurityException inside a
+        half-built SDK constructor, the SDK swallows it, and the object it left
+        null crashes the process a few seconds later.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.GET_ACCOUNTS" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <!--
+        The library, a game's data and its expansion files live under one folder
+        on the shared storage, so they can be filled and copied out with a file
+        manager or adb. Since Android 11 that needs all-files access; the
+        launcher asks for it through the system screen on first start.
+    -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <!--
+        A running guest is announced as foreground work, so the process keeps
+        the importance of a running application instead of a cached one.
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!--
+        The container updates itself from its own releases. The platform still
+        asks the user to allow installs from this application once; the updater
+        only sends the downloaded APK to that installer.
+    -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application
+        android:name=".ArmbatApp"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:localeConfig="@xml/locales_config"
+        android:allowBackup="false"
+        android:supportsRtl="true"
+        android:usesCleartextTraffic="true"
+        android:theme="@style/Theme.Armbat">
+        <!--
+            android:debuggable is deliberately absent: the platform sets it for
+            the debug build type, and a release build must not carry it. The
+            guest's log already lands in /sdcard/armbat/logs, so a release APK
+            needs no `run-as`; one built from this manifest is never debuggable.
+        -->
+
+        <!--
+            Apache HTTP was part of the framework until API 28 and is what
+            almost every SDK of that era uses; the library is still shipped as
+            an optional shared library, so the container asks for it instead of
+            letting old guests die on ClassNotFoundException.
+        -->
+        <uses-library android:name="org.apache.http.legacy" android:required="false" />
+
+        <!--
+            A guest reads its manifest meta-data through the container's
+            package, because it has none of its own, and the platform answers a
+            package without meta-data with a null Bundle. SDKs that look up a
+            key of their own then die on the lookup instead of seeing a missing
+            value. One entry keeps the bundle present; unknown keys read as null.
+        -->
+        <meta-data android:name="armbat.container" android:value="1" />
+
+        <!--
+            The updater's downloaded APK lives in the cache and reaches the
+            platform installer as a content URI; the file grants are read-only
+            and last for that one intent.
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <!--
+            The whole application: unpack the archive that ships in the assets
+            and hand it to the standalone host below. It is the only way in, so
+            there is no VIEW filter: an archive tapped in a file manager is not
+            this application's business.
+        -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.Armbat.Guest">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!--
+            The standalone host: the same session as the embedded one, in an
+            activity of its own. A task with its own affinity keeps the library
+            out of the guest's window and lets the platform keep the game in
+            recents, which is what "own window" means for the player.
+
+            singleTask: one process holds one guest world (see
+            GuestLauncher.endWorld), so a second start comes back to this
+            activity instead of stacking another guest on top of the first.
+            The configuration changes match the launcher's: the guest's canvas
+            follows the window, and the activity is never recreated for a
+            rotation.
+
+            A process of its own: a guest world cannot be unmapped, so leaving
+            it ends the process that hosted it. In this activity that is the
+            guest's process only; a crash or a finished game takes the task
+            away and the library, which lives in the launcher's process, is
+            still there underneath.
+        -->
+        <activity
+            android:name=".GuestActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="${applicationId}.guest"
+            android:process=":guest"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.Armbat.Guest" />
+
+        <!--
+            Holds the process in the foreground while a guest runs. The guest
+            itself never sees this: it keeps its own threads and its own window,
+            and the service only carries the process importance that a running
+            application is entitled to.
+
+            One per host process, because importance belongs to a process: the
+            embedded world lives in the launcher's process, the standalone one
+            in the guest's (see GuestActivity). The notification and the
+            multicast lock belong to a world, so the guest's copy dies with it;
+            the launcher's copy is tied to the host by a binding as well (see
+            GuestLauncher.connectService).
+        -->
+        <service
+            android:name=".GuestService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="application execution runtime" />
+        </service>
+
+        <service
+            android:name=".GuestServiceGuest"
+            android:exported="false"
+            android:process=":guest"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="application execution runtime" />
+        </service>
+    </application>
+</manifest>

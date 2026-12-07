@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Minecraft</string>
+
+    <string name="search_hint">Search</string>
+    <string name="empty_title">NO APPS</string>
+    <string name="empty_hint">Add an APK to start.</string>
+
+    <string name="settings">Settings</string>
+    <string name="section_general">GENERAL</string>
+    <string name="section_display">DISPLAY</string>
+    <string name="section_app">THIS APP</string>
+    <string name="section_updates">UPDATES</string>
+    <string name="section_about">ABOUT</string>
+    <string name="language">Language</string>
+    <string name="language_system">System default</string>
+    <string name="apps">Apps</string>
+    <string name="about">About</string>
+    <string name="version_label">Version</string>
+    <string name="about_description">Runs 32-bit ARM applications on 64-bit Android.</string>
+    <string name="section_links">LINKS</string>
+    <string name="section_support">SUPPORT</string>
+    <string name="link_website">Website</string>
+    <string name="link_github">GitHub</string>
+    <string name="link_discord">Discord</string>
+    <string name="link_sponsor">Sponsor</string>
+    <string name="about_license">Open source · Apache-2.0</string>
+    <string name="cancel">CANCEL</string>
+
+    <string name="launch">LAUNCH</string>
+    <string name="launching">LAUNCHING…</string>
+    <string name="launch_preparing">Preparing…</string>
+    <string name="launch_loading">Loading…</string>
+    <string name="launch_starting">Starting…</string>
+    <string name="launch_dex_read">Reading dex…</string>
+    <string name="launch_dex_rewrite">Optimizing…</string>
+    <string name="launch_dex_write">Saving…</string>
+    <string name="launch_native">Loading libraries…</string>
+    <string name="launch_resources">Loading resources…</string>
+    <string name="guest_channel_name">Running apps</string>
+    <string name="guest_notification_text">An app is running in the background</string>
+    <string name="guest_notification_close">CLOSE</string>
+    <string name="delete">DELETE</string>
+
+    <string name="size">SIZE</string>
+    <string name="version">VERSION</string>
+    <string name="file">FILE</string>
+    <string name="added">ADDED</string>
+    <string name="libraries">LIBRARIES</string>
+    <string name="none">NONE</string>
+
+    <string name="error_read_apk">Could not read APK</string>
+    <string name="error_already_added">Already added</string>
+    <string name="error_already_added_detail">%1$s is already in the library.</string>
+    <string name="ok">OK</string>
+    <string name="error_permission">READ_PHONE_STATE permission denied</string>
+    <string name="storage_access_title">Storage access</string>
+    <string name="storage_access_detail">Allow access to all files so the container can use /sdcard/armbat.</string>
+    <string name="error_no_activity">No activity in the manifest</string>
+    <string name="error_no_dex">No classes.dex in the APK</string>
+    <string name="error_not_activity">%1$s is not an Activity</string>
+    <string name="error_activity_not_declared">%1$s is not declared in the manifest</string>
+    <string name="error_no_message">no message</string>
+    <string name="error_dex_create">Could not create %1$s</string>
+    <string name="error_dex_missing">%1$s is missing from the APK</string>
+    <string name="error_dex_publish">Could not write %1$s</string>
+
+    <string name="unit_mb">MB</string>
+    <string name="unit_kb">KB</string>
+
+    <plurals name="app_count">
+        <item quantity="one">%d APP</item>
+        <item quantity="other">%d APPS</item>
+    </plurals>
+    <string name="log_level">Log level</string>
+    <string name="log_level_off">Off</string>
+    <string name="log_level_error">Errors only</string>
+    <string name="log_level_warn">Problems</string>
+    <string name="log_level_info">Normal</string>
+    <string name="log_level_debug">Detailed</string>
+    <string name="log_level_trace">Everything</string>
+
+    <string name="widescreen">Widescreen</string>
+    <string name="widescreen_on">On - fills the whole screen</string>
+    <string name="widescreen_off">Off - keeps the screen the app was made for</string>
+
+    <string name="own_window">Own window</string>
+    <string name="own_window_on">On - the app runs in its own task; closing it returns to the library</string>
+    <string name="own_window_off">Off - apps open inside the launcher</string>
+    <string name="error_app_running">An app is already running. Close it first.</string>
+    <string name="tap_to_close">Tap to close</string>
+
+    <string name="screen_size">Screen size</string>
+    <string name="refresh_rate">Refresh rate</string>
+    <string name="resolution_auto">Auto - the app\'s own screen</string>
+    <string name="resolution_native">Native - %1$d × %2$d</string>
+    <string name="refresh_auto">Auto - the app\'s rate (60 Hz)</string>
+    <string name="image_effect">Post-processing (ES 2.0+)</string>
+    <string name="image_effect_sharpen">Sharpen</string>
+    <string name="image_effect_off">Off</string>
+    <string name="image_effect_smaa">SMAA</string>
+    <string name="gl_api_unknown">unknown</string>
+    <string name="gl_api_es1">1.x</string>
+    <string name="gl_api_es2">2.0</string>
+    <string name="gl_api_es3">3.0 -> 2.0</string>
+    <string name="gl_api_mixed">1.x and 2.0</string>
+    <string name="gl_api_archive">%1$s (from the APK)</string>
+    <string name="display_inherit">Global - %1$s</string>
+
+    <string name="updates">Updates</string>
+    <string name="update_check_now">Check for updates</string>
+    <string name="update_channel">Update channel</string>
+    <string name="update_channel_release">Release</string>
+    <string name="update_channel_nightly">Nightly</string>
+    <string name="update_check">%1$s · tap to check</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_up_to_date">%1$s · up to date</string>
+    <string name="update_available">Version %1$s available</string>
+    <string name="update_failed">Could not check for updates</string>
+    <string name="update_title">Update available</string>
+    <string name="update_detail">A newer build is available: %1$s.</string>
+    <string name="update_downloading">Downloading… %1$d%%</string>
+    <string name="update_now">UPDATE</string>
+    <string name="update_later">LATER</string>
+    <string name="install_permission_title">Allow installing updates</string>
+    <string name="install_permission_detail">Allow Armbat to install unknown apps in the system settings, then choose UPDATE again.</string>
+    <string name="silence">Bypass checks</string>
+    <string name="silence_state_default">Default</string>
+    <string name="silence_state_edited">Custom file</string>
+    <string name="silence_state_off">Off</string>
+    <string name="network">Network</string>
+    <string name="network_on">Internet</string>
+    <string name="network_off">Offline</string>
+    <string name="silence_hint">One entry per line. Empty means off.</string>
+    <string name="silence_save">SAVE</string>
+    <string name="silence_reset">RESET</string>
+    <string name="data_unpack_title">Add game data</string>
+    <string name="data_unpack_where">Unpack to</string>
+    <string name="data_unpack_app">Game</string>
+    <string name="data_unpack">ADD</string>
+    <string name="data_unpack_need_app">Import the game APK first</string>
+    <string name="data_target_root">As packed (Android/obb, Android/data)</string>
+    <string name="data_target_internal">Internal files of the game</string>
+    <string name="data_target_external">External files of the game</string>
+    <string name="data_target_data">Data folder of the game</string>
+    <string name="data_progress_title">Copying</string>
+    <string name="data_progress_percent">%1$d%%</string>
+    <string name="data_unknown">%1$s is not an .obb or .zip</string>
+    <string name="data_no_package">%1$s belongs to %2$s, which is not in the library</string>
+    <string name="data_done_obb">%1$s added</string>
+    <string name="data_done_zip">Files added: %1$d</string>
+    <string name="data_empty_zip">Nothing to unpack in %1$s</string>
+    <string name="data_failed">Could not copy %1$s</string>
+    <string name="data_no_space">Not enough space for %1$s</string>
+
+    <!-- The menu a held icon opens. -->
+    <string name="menu_delete">Delete from device</string>
+    <string name="menu_info">Info</string>
+    <string name="menu_shortcut">Add to home screen</string>
+    <string name="delete_confirm_title">Delete from device?</string>
+    <string name="delete_confirm_detail">%1$s is removed from the library. Its data and saves stay on the device.</string>
+    <string name="shortcut_title">Home screen shortcut</string>
+    <string name="shortcut_unsupported">The system launcher does not support pinned shortcuts.</string>
+</resources>

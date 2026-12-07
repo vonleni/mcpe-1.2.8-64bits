@@ -1,0 +1,35 @@
+Armbat
+Copyright 2026 dima-xd
+https://github.com/dima-xd/armbat
+
+Minecraft PE 1.2.8 arm64 port (this repository)
+Copyright 2026 vonleni and contributors
+https://github.com/vonleni/mcpe-1.2.8-64bits
+
+This project is a derivative work of Armbat and is distributed under the
+Apache License, Version 2.0 (see LICENSE). Files changed from upstream keep their
+original copyright; the modifications are released under the same license.
+
+Compiled into the application (the APK and libarmbat_jni.so):
+
+  Component                     License       Provenance
+  Dynarmic                      0BSD          third_party/dynarmic (fork)
+  {fmt}                         MIT           third_party/dynarmic/externals/fmt
+  mcl                           MIT           third_party/dynarmic/externals/mcl
+  oaknut                        MIT           third_party/dynarmic/externals/oaknut
+  robin-map                     MIT           third_party/dynarmic/externals/robin-map
+  AOSP bionic                   Apache-2.0    runtime/sysroot: linker, libc, libm,
+                                              libdl, liblog (bionic-sysroot)
+  Boost                         BSL-1.0       third_party/boost (Vita3K/ext-boost)
+  Tracy                         BSD-3-Clause  third_party/tracy (profiling only)
+
+Used as reference, not linked:
+
+  ZettaBridge / mcpe-arm64      see upstream  https://github.com/yxrxtskxy/mcpe-arm64
+  Mesa (radeonsi)               MIT           host GLES driver used in testing
+
+Not included, by design:
+
+  Minecraft Pocket Edition      proprietary   the game APK is never distributed
+                                              with this repository and must be
+                                              supplied by the user.

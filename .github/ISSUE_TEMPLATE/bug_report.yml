@@ -1,0 +1,39 @@
+name: Bug
+description: Reportar um problema de execução, render ou compatibilidade
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado pelo relato. Quanto mais precisa a informação, mais rápido o problema é resolvido.
+  - type: input
+    id: device
+    attributes:
+      label: Aparelho e Android
+      placeholder: "Pixel 7, Android 15, arm64-v8a, driver Mali-G710"
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: Build
+      description: commit ou versão que você usou
+      placeholder: "main @ abc1234"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: O que acontece
+      description: Descreva o sintoma na tela (tela preta, textura errada, crash no boot...)
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        `adb logcat -s Armbat` e/ou `adb shell cat /sdcard/armbat/logs/current.log`
+      render: shell
+    validations:
+      required: false

@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="search_hint">Поиск</string>
+    <string name="empty_title">ПУСТО</string>
+    <string name="empty_hint">Добавьте APK, чтобы начать.</string>
+
+    <string name="settings">Настройки</string>
+    <string name="section_general">ОБЩИЕ</string>
+    <string name="section_display">ЭКРАН</string>
+    <string name="section_app">ЭТО ПРИЛОЖЕНИЕ</string>
+    <string name="section_updates">ОБНОВЛЕНИЯ</string>
+    <string name="section_about">О ПРОГРАММЕ</string>
+    <string name="language">Язык</string>
+    <string name="language_system">Как в системе</string>
+    <string name="apps">Приложения</string>
+    <string name="about">О программе</string>
+    <string name="version_label">Версия</string>
+    <string name="about_description">Запускает 32-битные ARM-приложения на 64-битном Android.</string>
+    <string name="section_links">ССЫЛКИ</string>
+    <string name="section_support">ПОДДЕРЖАТЬ</string>
+    <string name="link_website">Сайт</string>
+    <string name="link_github">GitHub</string>
+    <string name="link_discord">Discord</string>
+    <string name="link_sponsor">Стать спонсором</string>
+    <string name="about_license">Открытый код · Apache-2.0</string>
+    <string name="cancel">ОТМЕНА</string>
+
+    <string name="launch">ЗАПУСТИТЬ</string>
+    <string name="launching">ЗАПУСК…</string>
+    <string name="launch_preparing">Подготовка…</string>
+    <string name="launch_loading">Загрузка…</string>
+    <string name="launch_starting">Запуск…</string>
+    <string name="launch_dex_read">Чтение dex…</string>
+    <string name="launch_dex_rewrite">Оптимизация…</string>
+    <string name="launch_dex_write">Сохранение…</string>
+    <string name="launch_native">Загрузка библиотек…</string>
+    <string name="launch_resources">Загрузка ресурсов…</string>
+    <string name="guest_channel_name">Запущенные приложения</string>
+    <string name="guest_notification_text">Приложение работает в фоне</string>
+    <string name="guest_notification_close">ЗАКРЫТЬ</string>
+    <string name="delete">УДАЛИТЬ</string>
+
+    <string name="size">РАЗМЕР</string>
+    <string name="version">ВЕРСИЯ</string>
+    <string name="file">ФАЙЛ</string>
+    <string name="added">ДОБАВЛЕН</string>
+    <string name="libraries">БИБЛИОТЕКИ</string>
+    <string name="none">НЕТ</string>
+
+    <string name="error_read_apk">Не удалось прочитать APK</string>
+    <string name="error_already_added">Уже добавлено</string>
+    <string name="error_already_added_detail">%1$s уже есть в библиотеке.</string>
+    <string name="ok">ОК</string>
+    <string name="error_permission">Нет разрешения READ_PHONE_STATE</string>
+    <string name="storage_access_title">Доступ к файлам</string>
+    <string name="storage_access_detail">Разрешите доступ ко всем файлам, чтобы контейнер использовал /sdcard/armbat.</string>
+    <string name="error_no_activity">В манифесте нет Activity</string>
+    <string name="error_no_dex">В APK нет classes.dex</string>
+    <string name="error_not_activity">%1$s  не Activity</string>
+    <string name="error_activity_not_declared">%1$s не объявлена в манифесте</string>
+    <string name="error_no_message">без сообщения</string>
+    <string name="error_dex_create">Не удалось создать %1$s</string>
+    <string name="error_dex_missing">В APK нет %1$s</string>
+    <string name="error_dex_publish">Не удалось записать %1$s</string>
+
+    <string name="unit_mb">МБ</string>
+    <string name="unit_kb">КБ</string>
+
+    <plurals name="app_count">
+        <item quantity="one">%d ПРИЛОЖЕНИЕ</item>
+        <item quantity="few">%d ПРИЛОЖЕНИЯ</item>
+        <item quantity="many">%d ПРИЛОЖЕНИЙ</item>
+        <item quantity="other">%d ПРИЛОЖЕНИЯ</item>
+    </plurals>
+    <string name="log_level">Уровень лога</string>
+    <string name="log_level_off">Выкл</string>
+    <string name="log_level_error">Только ошибки</string>
+    <string name="log_level_warn">Проблемы</string>
+    <string name="log_level_info">Обычный</string>
+    <string name="log_level_debug">Подробный</string>
+    <string name="log_level_trace">Всё</string>
+
+    <string name="widescreen">Широкий экран</string>
+    <string name="widescreen_on">Вкл. - на весь экран</string>
+    <string name="widescreen_off">Выкл. - экран, под который сделано приложение</string>
+
+    <string name="own_window">Своё окно</string>
+    <string name="own_window_on">Вкл. - приложение в своей задаче; закрытие возвращает в библиотеку</string>
+    <string name="own_window_off">Выкл. - приложения открываются внутри лаунчера</string>
+    <string name="error_app_running">Приложение уже запущено. Сначала закройте его.</string>
+    <string name="tap_to_close">Нажмите, чтобы закрыть</string>
+
+    <string name="screen_size">Размер экрана</string>
+    <string name="refresh_rate">Частота обновления</string>
+    <string name="resolution_auto">Авто - экран приложения</string>
+    <string name="resolution_native">Собственный - %1$d × %2$d</string>
+    <string name="refresh_auto">Авто - частота приложения (60 Гц)</string>
+    <string name="image_effect">Постообработка (ES 2.0+)</string>
+    <string name="image_effect_sharpen">Резкость</string>
+    <string name="image_effect_off">Выкл.</string>
+    <string name="image_effect_smaa">SMAA</string>
+    <string name="gl_api_unknown">неизвестно</string>
+    <string name="gl_api_es1">1.x</string>
+    <string name="gl_api_es2">2.0</string>
+    <string name="gl_api_es3">3.0 -> 2.0</string>
+    <string name="gl_api_mixed">1.x и 2.0</string>
+    <string name="gl_api_archive">%1$s (по APK)</string>
+    <string name="display_inherit">Общая - %1$s</string>
+
+    <string name="updates">Обновления</string>
+    <string name="update_check_now">Проверить обновления</string>
+    <string name="update_channel">Канал обновлений</string>
+    <string name="update_channel_release">Релиз</string>
+    <string name="update_channel_nightly">Nightly</string>
+    <string name="update_check">%1$s · нажмите, чтобы проверить</string>
+    <string name="update_checking">Проверка…</string>
+    <string name="update_up_to_date">%1$s · обновлений нет</string>
+    <string name="update_available">Доступна версия %1$s</string>
+    <string name="update_failed">Не удалось проверить обновления</string>
+    <string name="update_title">Доступно обновление</string>
+    <string name="update_detail">Доступна новая сборка: %1$s.</string>
+    <string name="update_downloading">Загрузка… %1$d%%</string>
+    <string name="update_now">ОБНОВИТЬ</string>
+    <string name="update_later">ПОЗЖЕ</string>
+    <string name="install_permission_title">Разрешите установку обновлений</string>
+    <string name="install_permission_detail">Разрешите Armbat устанавливать неизвестные приложения в настройках системы и снова нажмите «ОБНОВИТЬ».</string>
+    <string name="silence">Обход проверок</string>
+    <string name="silence_state_default">По умолчанию</string>
+    <string name="silence_state_edited">Свой файл</string>
+    <string name="silence_state_off">Выключено</string>
+    <string name="network">Сеть</string>
+    <string name="network_on">Интернет</string>
+    <string name="network_off">Без интернета</string>
+    <string name="silence_hint">По одной записи на строку. Пусто - выключено.</string>
+    <string name="silence_save">СОХРАНИТЬ</string>
+    <string name="silence_reset">СБРОСИТЬ</string>
+    <string name="data_unpack_title">Добавить данные игры</string>
+    <string name="data_unpack_where">Куда распаковать</string>
+    <string name="data_unpack_app">Игра</string>
+    <string name="data_unpack">ДОБАВИТЬ</string>
+    <string name="data_unpack_need_app">Сначала импортируй APK игры</string>
+    <string name="data_target_root">Как в архиве (Android/obb, Android/data)</string>
+    <string name="data_target_internal">Внутренние файлы игры</string>
+    <string name="data_target_external">Внешние файлы игры</string>
+    <string name="data_target_data">Каталог данных игры</string>
+    <string name="data_progress_title">Копирование</string>
+    <string name="data_progress_percent">%1$d%%</string>
+    <string name="data_unknown">%1$s - не .obb и не .zip</string>
+    <string name="data_no_package">%1$s принадлежит %2$s, которого нет в библиотеке</string>
+    <string name="data_done_obb">%1$s добавлен</string>
+    <string name="data_done_zip">Добавлено файлов: %1$d</string>
+    <string name="data_empty_zip">В %1$s нечего распаковывать</string>
+    <string name="data_failed">Не удалось скопировать %1$s</string>
+    <string name="data_no_space">Недостаточно места для %1$s</string>
+
+    <!-- Меню по долгому нажатию на иконку. -->
+    <string name="menu_delete">Удалить с устройства</string>
+    <string name="menu_info">Информация</string>
+    <string name="menu_shortcut">Создать иконку на рабочем столе</string>
+    <string name="delete_confirm_title">Удалить с устройства?</string>
+    <string name="delete_confirm_detail">%1$s будет удалён из библиотеки. Данные и сохранения останутся на устройстве.</string>
+    <string name="shortcut_title">Иконка на рабочем столе</string>
+    <string name="shortcut_unsupported">Системный лаунчер не поддерживает закрепление иконок.</string>
+</resources>

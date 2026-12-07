@@ -1,0 +1,45 @@
+# ---- binários do jogo (nunca versionar) ----
+*.apk
+*.apks
+*.xapk
+*.obb
+*.zip
+!gradle/wrapper/gradle-wrapper.jar
+
+# ---- saídas de build ----
+build/
+.gradle/
+.kotlin/
+.cxx/
+app/.cxx/
+app/build/
+local.properties
+*.iml
+.idea/
+captures/
+out/
+obj/
+libs/
+release/
+
+# ---- artefatos nativos ----
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+*.obj
+*.pdb
+
+# ---- dependências baixadas por scripts/fetch-deps.sh ----
+mc128/third_party/dynarmic/
+mc128/third_party/boost/
+mc128/third_party/tracy/
+mc128/runtime/sysroot/
+
+# ---- logs e temporários ----
+*.log
+*.tmp
+*.swp
+.DS_Store
+Thumbs.db
