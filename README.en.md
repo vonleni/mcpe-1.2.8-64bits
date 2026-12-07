@@ -7,6 +7,7 @@
 **Runs Minecraft Pocket Edition 1.2.8.0 — an `armeabi-v7a`-only app — on 64-bit-only Android.**
 No root, no second Android, no repackaging the game.
 
+[![Android](https://github.com/vonleni/mcpe-1.2.8-64bits/actions/workflows/android.yml/badge.svg?branch=main)](https://github.com/vonleni/mcpe-1.2.8-64bits/actions/workflows/android.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Android-12%2B%20%C2%B7%20arm64--v8a-3DDC84?logo=android&logoColor=white)](#requirements)
 [![CPU](https://img.shields.io/badge/CPU-Dynarmic%20A32%20JIT-8A2BE2)](docs/ARCHITECTURE.md)
