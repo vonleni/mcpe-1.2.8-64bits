@@ -5,23 +5,21 @@ desde a tag anterior e o volume de mudanças.
 
 ## Como funciona
 
-`.github/workflows/discord-changelog.yml` roda em três situações:
+`.github/workflows/discord-changelog.yml` roda em quatro situações:
 
-| Evento | Quando |
+| Evento | O que publica |
 |---|---|
-| `release: published` / `edited` | ao publicar ou editar uma release no GitHub |
-| `push` de tag `v*` | ao empurrar uma tag sem release |
+| **push na `main`** | cada mudança: título = sha + mensagem do commit, lista dos commits do push, `arquivos · +linhas / -linhas`, branch e autor |
+| `release: published` | anúncio da versão com as notas da release e os commits desde a tag anterior |
+| `push` de tag `v*` | o mesmo anúncio de versão, para quem tagueia sem criar release |
 | `workflow_dispatch` | manual, com um campo `tag` opcional |
 
-O que a mensagem contém:
+Cores: **azul** para push, **verde** para versão. A menção opcional
+(`DISCORD_MENTION`) só é aplicada em anúncio de versão, para um push rotineiro
+não pingar o canal.
 
-- **título**: a tag e o nome da release;
-- **descrição**: as notas da release; se não houver, o GitHub gera as notas; se
-  ainda assim faltar, a lista de commits desde a tag anterior (até 12);
-- **campos**: número de commits e `arquivos · +linhas / -linhas` do diff;
-- **rodapé**: `tag-anterior → tag` e a data.
-
-Nada de token no repositório: a URL do webhook vive em **secret**.
+Limites do Discord respeitados: título ≤ 250, descrição ≤ 4000 (com aviso de
+continuação), até 3 campos, `allowed_mentions` vazio por padrão.
 
 ## Configurar
 

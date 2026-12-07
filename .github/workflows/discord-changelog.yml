@@ -1,10 +1,11 @@
 name: Discord changelog
 
 on:
-  release:
-    types: [published, edited]
   push:
+    branches: [main]
     tags: ["v*"]
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -16,12 +17,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: discord-changelog-${{ github.ref }}
+  group: discord-feed-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
   announce:
-    name: Publicar changelog no Discord
+    name: Publicar no Discord
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -44,142 +45,193 @@ jobs:
               return;
             }
 
-            const run = (cmd) => {
-              const out = require("child_process").execSync(cmd, { encoding: "utf8" }).trim();
-              return out;
-            };
+            const sh = (cmd) => require("child_process").execSync(cmd, { encoding: "utf8" }).trim();
+            const short = (sha) => (sha || "").slice(0, 7);
+            const firstLine = (message) => (message || "").split("\n")[0].slice(0, 120);
+            const LIMIT = 4000;
+            const cut = (text) =>
+              text.length > LIMIT ? `${text.slice(0, LIMIT)}\n\n…_(truncado, veja o link)_` : text;
+            const repoUrl = `${context.serverUrl}/${owner}/${repo}`;
+            const avatar = `${context.serverUrl}/${owner}.png?size=64`;
 
-            // ---- qual versão anunciar -------------------------------------
-            let tag = context.payload.release?.tag_name || "";
-            if (!tag && context.ref.startsWith("refs/tags/")) tag = context.ref.slice("refs/tags/".length);
-            if (!tag && process.env.INPUT_TAG) tag = process.env.INPUT_TAG.trim();
-            if (!tag) {
+            // Dois modos: anúncio de release (tag/release) e anúncio de push
+            // (cada mudança na main). O modo é decidido pelo evento, não pelo
+            // nome do workflow, para um push de tag não virar dois posts.
+            const isRelease =
+              Boolean(context.payload.release) ||
+              context.ref.startsWith("refs/tags/") ||
+              Boolean(process.env.INPUT_TAG);
+
+            let embed;
+
+            if (isRelease) {
+              let tag = context.payload.release?.tag_name || "";
+              if (!tag && context.ref.startsWith("refs/tags/")) tag = context.ref.slice("refs/tags/".length);
+              if (!tag && process.env.INPUT_TAG) tag = process.env.INPUT_TAG.trim();
+              if (!tag) {
+                try {
+                  tag = sh("git describe --tags --abbrev=0");
+                } catch {
+                  core.setFailed("Nenhuma tag encontrada para anunciar.");
+                  return;
+                }
+              }
+              core.info(`Anunciando release ${tag}`);
+
+              let release = null;
               try {
-                tag = run("git describe --tags --abbrev=0");
+                release = (await github.rest.repos.getReleaseByTag({ owner, repo, tag })).data;
+              } catch (error) {
+                if (error.status !== 404) throw error;
+                core.info("Sem release para a tag; gerando notas.");
+              }
+
+              let body = (release?.body || "").trim();
+              if (!body) {
+                try {
+                  body = (await github.rest.repos.generateReleaseNotes({
+                    owner, repo, tag_name: tag,
+                  })).data.body.trim();
+                } catch (error) {
+                  core.info(`generateReleaseNotes falhou: ${error.message}`);
+                }
+              }
+
+              let previous = "";
+              try {
+                previous = sh(`git describe --tags --abbrev=0 "${tag}^"`);
               } catch {
-                core.setFailed("Nenhuma tag encontrada para anunciar.");
+                previous = "";
+              }
+
+              let commits = [];
+              let stats = null;
+              if (previous && previous !== tag) {
+                try {
+                  const compare = (await github.rest.repos.compareCommits({
+                    owner, repo, base: previous, head: tag,
+                  })).data;
+                  commits = compare.commits || [];
+                  stats = compare.stats || null;
+                } catch (error) {
+                  core.info(`compareCommits falhou: ${error.message}`);
+                }
+              }
+
+              const list = commits.slice(0, 12).map((commit) => {
+                const author = commit.author?.login ? ` — @${commit.author.login}` : "";
+                return `• \`${short(commit.sha)}\` ${firstLine(commit.commit.message)}${author}`;
+              });
+              if (commits.length > list.length) {
+                list.push(`• … e mais ${commits.length - list.length} commits`);
+              }
+
+              const sections = [];
+              if (body) sections.push(body);
+              if (list.length) {
+                sections.push(`**Commits${previous ? ` desde ${previous}` : ""}**\n${list.join("\n")}`);
+              }
+
+              const fields = [];
+              if (commits.length) fields.push({ name: "Commits", value: `${commits.length}`, inline: true });
+              if (stats) {
+                fields.push({
+                  name: "Alterações",
+                  value: `${stats.files} arquivos · +${stats.additions} / -${stats.deletions}`,
+                  inline: true,
+                });
+              }
+
+              embed = {
+                author: { name: `${owner}/${repo}`, url: repoUrl, icon_url: avatar },
+                title: `${tag}${release?.name ? ` — ${release.name}` : ""}`.slice(0, 250),
+                url: release?.html_url || `${repoUrl}/releases/tag/${tag}`,
+                description: cut(sections.join("\n\n") || "_Sem notas nesta versão._"),
+                color: 0x3ddc84,
+                fields,
+                footer: { text: `${repo} · release`, icon_url: avatar },
+                timestamp: new Date().toISOString(),
+              };
+            } else {
+              // ---- push na main --------------------------------------------
+              const payload = context.payload;
+              const branch = context.ref.replace("refs/heads/", "");
+              const commits = payload.commits || [];
+              const head = payload.head_commit || commits[commits.length - 1] || {};
+              const pusher = payload.pusher?.name || head.author?.name || "?";
+              const compareUrl = payload.compare || `${repoUrl}/commit/${context.sha}`;
+
+              if (!commits.length) {
+                core.info("Push sem commits (branch removida ou tag); nada a anunciar.");
                 return;
               }
-            }
-            core.info(`Anunciando ${tag}`);
+              core.info(`Anunciando push ${short(context.sha)} em ${branch} (${commits.length} commit(s))`);
 
-            // ---- release (notas) -------------------------------------------
-            let release = null;
-            try {
-              release = (await github.rest.repos.getReleaseByTag({ owner, repo, tag })).data;
-            } catch (error) {
-              if (error.status !== 404) throw error;
-              core.info("Sem release para a tag; gerando notas de release.");
-            }
-
-            let body = (release?.body || "").trim();
-            if (!body) {
-              try {
-                body = (await github.rest.repos.generateReleaseNotes({
-                  owner, repo, tag_name: tag,
-                })).data.body.trim();
-              } catch (error) {
-                core.info(`generateReleaseNotes falhou: ${error.message}`);
+              let stats = null;
+              if (payload.before && !/^0+$/.test(payload.before)) {
+                try {
+                  const compare = (await github.rest.repos.compareCommits({
+                    owner, repo, base: payload.before, head: payload.after || context.sha,
+                  })).data;
+                  stats = compare.stats || null;
+                } catch (error) {
+                  core.info(`compareCommits falhou: ${error.message}`);
+                }
               }
-            }
 
-            // ---- commits desde a tag anterior ------------------------------
-            let previous = "";
-            try {
-              previous = run(`git describe --tags --abbrev=0 "${tag}^"`);
-            } catch {
-              previous = "";
-            }
-
-            let commits = [];
-            let stats = null;
-            if (previous && previous !== tag) {
-              try {
-                const compare = (await github.rest.repos.compareCommits({
-                  owner, repo, base: previous, head: tag,
-                })).data;
-                commits = compare.commits || [];
-                stats = compare.stats || null;
-              } catch (error) {
-                core.info(`compareCommits falhou: ${error.message}`);
-              }
-            }
-
-            const firstLine = (message) => (message || "").split("\n")[0].slice(0, 100);
-            const list = commits.slice(0, 12).map((commit) => {
-              const author = commit.author?.login ? ` — @${commit.author.login}` : "";
-              return `• \`${commit.sha.slice(0, 7)}\` ${firstLine(commit.commit.message)}${author}`;
-            });
-            if (commits.length > list.length) {
-              list.push(`• … e mais ${commits.length - list.length} commits`);
-            }
-
-            const sections = [];
-            if (body) sections.push(body);
-            if (list.length) {
-              sections.push(`**Commits${previous ? ` desde ${previous}` : ""}**\n${list.join("\n")}`);
-            }
-
-            // Discord: descrição até 4096 caracteres; o resto vai num arquivo
-            // anexado? Não: cortamos com marcação explícita de continuação.
-            const LIMIT = 4000;
-            let description = sections.join("\n\n");
-            if (description.length > LIMIT) {
-              description = `${description.slice(0, LIMIT)}\n\n…_(continua no release)_`;
-            }
-            if (!description) description = "_Sem notas nesta versão._";
-
-            const fields = [];
-            if (commits.length) {
-              fields.push({ name: "Commits", value: `${commits.length}`, inline: true });
-            }
-            if (stats) {
-              fields.push({
-                name: "Alterações",
-                value: `${stats.files} arquivos · +${stats.additions} / -${stats.deletions}`,
-                inline: true,
+              // O corpo do commit de topo é o mais informativo; os demais viram
+              // uma linha cada, na ordem em que entraram no push.
+              const body = (head.message || "").split("\n").slice(1).join("\n").trim();
+              const list = commits.slice(0, 10).map((commit) => {
+                const author = commit.author?.username ? ` — @${commit.author.username}` : "";
+                return `• \`${short(commit.id)}\` ${firstLine(commit.message)}${author}`;
               });
+              if (commits.length > list.length) {
+                list.push(`• … e mais ${commits.length - list.length} commits`);
+              }
+
+              const sections = [];
+              if (body) sections.push(body);
+              sections.push(`**${commits.length > 1 ? "Commits deste push" : "Mudança"}**\n${list.join("\n")}`);
+
+              const fields = [];
+              if (stats) {
+                fields.push({
+                  name: "Alterações",
+                  value: `${stats.files} arquivos · +${stats.additions} / -${stats.deletions}`,
+                  inline: true,
+                });
+              }
+              fields.push({ name: "Branch", value: branch, inline: true });
+              fields.push({ name: "Autor", value: pusher, inline: true });
+
+              embed = {
+                author: { name: `${owner}/${repo}`, url: repoUrl, icon_url: avatar },
+                title: `${short(context.sha)} — ${firstLine(head.message) || "sem mensagem"}`.slice(0, 250),
+                url: compareUrl,
+                description: cut(sections.join("\n\n")),
+                color: 0x2f81f7,
+                fields,
+                footer: { text: `${repo} · ${branch}`, icon_url: avatar },
+                timestamp: new Date().toISOString(),
+              };
             }
-            const size = `${context.repo.owner}/${context.repo.repo}`;
-            const files = stats ? "" : "";
-            if (!fields.length) fields.push({ name: "Repositório", value: size, inline: true });
 
-            const url = release?.html_url || `${context.serverUrl}/${owner}/${repo}/releases/tag/${tag}`;
-            const title = `${tag}${release?.name ? ` — ${release.name}` : ""}`.slice(0, 250);
-
-            const payload = {
-              embeds: [
-                {
-                  author: {
-                    name: `${owner}/${repo}`,
-                    url: `${context.serverUrl}/${owner}/${repo}`,
-                    icon_url: `${context.serverUrl}/${owner}.png?size=64`,
-                  },
-                  title,
-                  url,
-                  description,
-                  color: 0x3ddc84,
-                  fields,
-                  footer: {
-                    text: `${repo} · ${previous ? `${previous} → ${tag}` : tag}`,
-                    icon_url: `${context.serverUrl}/${owner}.png?size=64`,
-                  },
-                  timestamp: new Date().toISOString(),
-                },
-              ],
+            const outbound = {
+              embeds: [embed],
               allowed_mentions: { parse: [] },
             };
 
             const mention = (process.env.DISCORD_MENTION || "").trim();
-            if (mention) {
-              payload.content = mention;
-              payload.allowed_mentions = { parse: ["roles", "users"] };
+            if (mention && isRelease) {
+              outbound.content = mention;
+              outbound.allowed_mentions = { parse: ["roles", "users"] };
             }
 
             const response = await fetch(webhook, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(payload),
+              body: JSON.stringify(outbound),
             });
 
             if (!response.ok) {
@@ -187,4 +239,4 @@ jobs:
               core.setFailed(`Discord respondeu ${response.status}: ${text}`);
               return;
             }
-            core.info(`Changelog de ${tag} publicado no Discord.`);
+            core.info("Publicado no Discord.");
