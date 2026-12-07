@@ -36,6 +36,7 @@
 #include "armbat/hle.h"
 #include "armbat/image_enhance.h"
 #include "armbat/jni_bridge.h"
+#include "armbat/render_bridge.h"
 #include "armbat/trace.h"
 
 // The Android platform libraries an ARMv7 native activity imports: assets,
@@ -2034,6 +2035,18 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         const auto function = reinterpret_cast<Function>(EglSymbol("eglSwapBuffers"));
         void* display = LookupHostHandle(call.Arg(0));
         void* surface = LookupHostHandle(call.Arg(1));
+        // Phase 3, off by default (debug.armbat.renderbridge). When the bridge
+        // owns the surface, the frame is only presented while one is attached:
+        // a swap that arrived after the framework destroyed it used to be a call
+        // into a dead window, and a refused frame is the honest answer.
+        std::shared_ptr<ANativeWindow> live_surface;
+        if (armbat::RenderBridge::Instance().Enabled()) {
+            live_surface = armbat::RenderBridge::Instance().Acquire();
+            if (live_surface == nullptr) {
+                call.Return(0);
+                return;
+            }
+        }
         // The frame is finished: what the guest drew into the offscreen target
         // is sharpened into the real backbuffer now, before it is handed over.
         image::Present(display, surface);

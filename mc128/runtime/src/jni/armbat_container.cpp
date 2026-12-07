@@ -5,6 +5,8 @@
 #include <android/native_activity.h>
 #include <android/native_window_jni.h>
 
+#include "armbat/render_bridge.h"
+
 #include "armbat/log.h"
 
 #include <dirent.h>
@@ -752,6 +754,12 @@ Java_dev_armbat_GuestNatives_windowCreated(JNIEnv* env, jobject /*self*/, jobjec
             (surface != nullptr && from_surface != nullptr) ? from_surface(env, surface) : nullptr;
         ANativeWindow* host_window = static_cast<ANativeWindow*>(window);
         g_host.window = host_window;
+        // Phase 3 of the render plan, off by default. The bridge takes its own
+        // reference, so the ownership below is unchanged: it only gives a swap
+        // somewhere to ask whether the surface is still alive.
+        armbat::RenderBridge::Instance().Attach(
+            host_window, host_window != nullptr ? ANativeWindow_getWidth(host_window) : 0,
+            host_window != nullptr ? ANativeWindow_getHeight(host_window) : 0);
         if (host_window != nullptr) {
             // A SurfaceView's buffer queue starts in RGB_565. An engine asks the
             // platform for another format through a work fd the container has no
@@ -794,6 +802,10 @@ Java_dev_armbat_GuestNatives_windowCreated(JNIEnv* env, jobject /*self*/, jobjec
                         ANativeWindow_getHeight(static_cast<ANativeWindow*>(window)),
                         ANativeWindow_getFormat(static_cast<ANativeWindow*>(window)));
     }
+    armbat::RenderBridge::Instance().Attach(
+        static_cast<ANativeWindow*>(window),
+        window != nullptr ? ANativeWindow_getWidth(static_cast<ANativeWindow*>(window)) : 0,
+        window != nullptr ? ANativeWindow_getHeight(static_cast<ANativeWindow*>(window)) : 0);
     g_window_owned = window != nullptr && armbat::FindHostHandle(window) == 0;
     if (!g_window_owned) {
         ReleaseWindow(window);
@@ -804,6 +816,9 @@ Java_dev_armbat_GuestNatives_windowCreated(JNIEnv* env, jobject /*self*/, jobjec
 
 extern "C" JNIEXPORT void JNICALL
 Java_dev_armbat_GuestNatives_windowDestroyed(JNIEnv*, jobject /*self*/) {
+    // The surface is about to go: a swap that arrives after this must not reach
+    // the driver holding a window the framework is tearing down.
+    armbat::RenderBridge::Instance().Detach();
     const std::lock_guard lock(g_mutex);
     if (!g_host.library.empty()) {
         if (g_host.activity != nullptr && g_host.callbacks != nullptr &&

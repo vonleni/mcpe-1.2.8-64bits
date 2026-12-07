@@ -29,6 +29,7 @@ add_library(armbat_core STATIC
     src/loader/guest_apk.cpp
     src/loader/relocations.cpp
     src/jni/jni_bridge.cpp
+    src/jni/render_bridge.cpp
     src/runtime/crash_handler.cpp
     src/runtime/handles.cpp
     src/runtime/log.cpp

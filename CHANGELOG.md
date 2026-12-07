@@ -25,6 +25,11 @@ Todas as mudanças relevantes deste projeto. O formato segue
   `glTexStorage*`, `glGetProgramResource*`, `glGetBufferSubData` e companhia.
   `debug.armbat.gles3=0` volta ao caminho 2.0 sem recompilar.
 
+- **Ponte de superfície nativa** (fase 3 do plano, desligada por padrão):
+  `debug.armbat.renderbridge=1` liga o `RenderBridge`, que guarda a janela com
+  referência e geração próprias e faz `eglSwapBuffers` recusar o frame quando a
+  superfície já foi destruída, em vez de entregar uma janela morta ao driver.
+
 ### Alterado
 
 - **Despacho sem `std::function`** (fase 1 do plano): `AddFast` registra um
