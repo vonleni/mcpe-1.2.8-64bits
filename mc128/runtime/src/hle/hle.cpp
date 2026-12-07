@@ -325,12 +325,37 @@ void HleRegistry::Add(std::string name, HleFunction function) {
         functions_[existing->second] = std::move(function);
         names_[existing->second] = std::move(name);
         kinds_[existing->second] = kind;
+        fast_[existing->second] = nullptr;
         return;
     }
     by_name_.emplace(name, static_cast<std::uint32_t>(functions_.size()));
     names_.push_back(std::move(name));
     functions_.push_back(std::move(function));
     kinds_.push_back(kind);
+    fast_.push_back(nullptr);
+    if (profiling_ && profile_size_ < functions_.size()) {
+        GrowProfileTable();
+    }
+}
+
+void HleRegistry::AddFast(std::string name, HlePlainFunction function) {
+    const std::uint8_t kind = KindOf(name);
+    const auto existing = by_name_.find(name);
+    if (existing != by_name_.end()) {
+        const std::size_t index = existing->second;
+        // The erased callable is dropped, not kept as a fallback: a name has one
+        // implementation, and keeping two is how they drift apart.
+        functions_[index] = HleFunction{};
+        names_[index] = std::move(name);
+        kinds_[index] = kind;
+        fast_[index] = function;
+        return;
+    }
+    by_name_.emplace(name, static_cast<std::uint32_t>(functions_.size()));
+    names_.push_back(std::move(name));
+    functions_.emplace_back();
+    kinds_.push_back(kind);
+    fast_.push_back(function);
     if (profiling_ && profile_size_ < functions_.size()) {
         GrowProfileTable();
     }
@@ -745,7 +770,7 @@ bool HleRegistry::DispatchIndex(std::uint32_t index, A32Machine& machine) {
     if (profiling_ && index < profile_size_ &&
         (profile_tick_.fetch_add(1, std::memory_order_relaxed) & 15u) == 0) {
         const auto started = std::chrono::steady_clock::now();
-        functions_[index](call);
+        Invoke(index, call);
         const auto elapsed =
             std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() -
                                                                  started)
@@ -754,7 +779,7 @@ bool HleRegistry::DispatchIndex(std::uint32_t index, A32Machine& machine) {
                                      std::memory_order_relaxed);
         profile_samples_[index].fetch_add(1, std::memory_order_relaxed);
     } else {
-        functions_[index](call);
+        Invoke(index, call);
     }
     machine.SetHleCall(nullptr);
     return true;

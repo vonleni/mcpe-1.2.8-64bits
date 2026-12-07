@@ -1823,8 +1823,18 @@ void CountDraw(std::uint64_t vertices, bool executed) {
     }
 }
 
+// The GL state one process has.
+//
+// RegisterGlesFunctions creates it and most handlers capture the shared_ptr. The
+// three calls the renderer makes for everything it draws are registered through
+// AddFast instead, and a captureless lambda is a plain function pointer: with no
+// capture to hold the state, they read it from here. Either way the object has to
+// outlive every call, and a namespace-scope shared_ptr says that plainly.
+std::shared_ptr<GlesState> g_gles_state;
+
 void RegisterGlesFunctions(HleRegistry& registry) {
     auto state = std::make_shared<GlesState>();
+    g_gles_state = state;
 
     // The mechanical entry points first. HleRegistry::Add replaces an existing
     // name, so the hand-written handlers below -- the ones whose pointers, 64-bit
@@ -2356,7 +2366,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
             }
         }
     });
-    registry.Add("glBindBuffer", [state](HleCall& call) {
+    registry.AddFast("glBindBuffer", [](HleCall& call) {
+        const auto& state = g_gles_state;
         static const auto function =
             Gl<void (*)(unsigned int, unsigned int)>("glBindBuffer");
         static const auto get_integer = Gl<void (*)(unsigned int, int*)>("glGetIntegerv");
@@ -3509,7 +3520,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
         const std::uint32_t cell = call.Arg(2);
         call.CopyOut(cell, &value, sizeof(value));
     });
-    registry.Add("glDrawArrays", [state](HleCall& call) {
+    registry.AddFast("glDrawArrays", [](HleCall& call) {
+        const auto& state = g_gles_state;
         static const auto function =
             Gl<void (*)(unsigned int, int, int)>("glDrawArrays");
         if (function == nullptr) {
@@ -3531,7 +3543,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
         CountDraw(static_cast<std::uint64_t>(count), true);
         function(call.Arg(0), first, count);
     });
-    registry.Add("glDrawElements", [state](HleCall& call) {
+    registry.AddFast("glDrawElements", [](HleCall& call) {
+        const auto& state = g_gles_state;
         static const auto function =
             Gl<void (*)(unsigned int, int, unsigned int, const void*)>("glDrawElements");
         static std::atomic<std::uint64_t> seen{0};

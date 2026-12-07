@@ -27,6 +27,10 @@ Todas as mudanças relevantes deste projeto. O formato segue
 
 ### Alterado
 
+- **Despacho sem `std::function`** (fase 1 do plano): `AddFast` registra um
+  handler que não captura como ponteiro de função e o `DispatchIndex` o chama
+  direto, sem a indireção do `std::function`. `glBindBuffer`, `glDrawArrays` e
+  `glDrawElements` já estão nesse caminho.
 - Permissões do APK reduzidas de 25 para 11: saíram telefonia, localização,
   contatos, contas, Bluetooth, câmera, microfone, mídias do Android 13 e
   instalação de pacotes. O lock de multicast passou a ser best effort, já que a

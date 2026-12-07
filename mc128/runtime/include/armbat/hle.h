@@ -78,6 +78,14 @@ private:
 
 using HleFunction = std::function<void(HleCall&)>;
 
+// A handler that captures nothing.
+//
+// A captureless lambda converts to this pointer, so a call through the table is
+// a direct call and the compiler can inline a body it could never reach through
+// the type erasure above. The GL entry points are the ones that pay it: the
+// renderer issues hundreds of thousands of draws in one world.
+using HlePlainFunction = void (*)(HleCall& call);
+
 // Resolves imported symbols to guest stubs that trap into host code.
 //
 // Each imported name gets an 8-byte stub: `SVC #id` followed by `BX LR`. Calling
@@ -92,6 +100,11 @@ public:
     bool Prepare(std::string* error);
 
     void Add(std::string name, HleFunction function);
+
+    // Registers a handler that captures nothing, skipping the std::function.
+    // Registering the same name again through Add replaces the fast entry, and
+    // the other way round.
+    void AddFast(std::string name, HlePlainFunction function);
 
     // Guest memory for an imported *variable* rather than a function, such as
     // `stdout`. The import resolves to the returned address, so guest code can
@@ -159,6 +172,17 @@ private:
     struct RecentCall;
     bool Dispatch(std::uint32_t svc, A32Machine& machine);
     bool DispatchIndex(std::uint32_t index, A32Machine& machine);
+
+    // One call through the table, in the order the frame path wants: the plain
+    // pointer first, then the erased callable.
+    void Invoke(std::uint32_t index, HleCall& call) {
+        const HlePlainFunction plain = fast_[index];
+        if (plain != nullptr) {
+            plain(call);
+        } else {
+            functions_[index](call);
+        }
+    }
     void CensusCall(std::uint32_t index) const;
     void Record(std::uint32_t index, std::uint32_t pc, bool jni) const;
     std::string DescribeRecent(const RecentCall& entry) const;
@@ -175,6 +199,9 @@ private:
     GuestMemory* memory_ = nullptr;
     std::uint32_t data_cursor_ = 0;
     std::vector<HleFunction> functions_;
+    // Parallel to functions_: non-null when that entry was registered through
+    // AddFast and does not need the erased callable at all.
+    std::vector<HlePlainFunction> fast_;
     // What each entry is, decided once when it is registered: 0 for an import
     // that is not part of the frame path, 1 for a graphics call, 2 for the
     // buffer swap. Reading a byte beats re-testing the name in front of every
