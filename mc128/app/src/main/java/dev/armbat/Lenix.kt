@@ -75,6 +75,16 @@ object Lenix {
         val panelSide: Int = 0,
         val panelOpacity: Float = 0.94f,
         val panelCompact: Boolean = false,
+        // Mira desenhada por nós (porta do mod "crosshair" do makoclient): o
+        // jogo continua com a dele por baixo, então a nossa some quando o jogo
+        // esconde a dele -- menu, inventário, F3.
+        val crosshair: Boolean = false,
+        val crossGap: Int = 4,
+        val crossLength: Int = 7,
+        val crossThickness: Int = 2,
+        val crossDot: Boolean = true,
+        val crossOutline: Boolean = true,
+        val crossColor: Int = 2,
         // Performance
         val fpsLimit: Int = 0,
         val vsync: Boolean = true,
@@ -163,6 +173,13 @@ object Lenix {
             panelSide = prefs.getInt("panel_side", defaults.panelSide),
             panelOpacity = prefs.getFloat("panel_opacity", defaults.panelOpacity),
             panelCompact = prefs.getBoolean("panel_compact", defaults.panelCompact),
+            crosshair = prefs.getBoolean("crosshair", defaults.crosshair),
+            crossGap = prefs.getInt("cross_gap", defaults.crossGap),
+            crossLength = prefs.getInt("cross_length", defaults.crossLength),
+            crossThickness = prefs.getInt("cross_thickness", defaults.crossThickness),
+            crossDot = prefs.getBoolean("cross_dot", defaults.crossDot),
+            crossOutline = prefs.getBoolean("cross_outline", defaults.crossOutline),
+            crossColor = prefs.getInt("cross_color", defaults.crossColor),
             fpsLimit = prefs.getInt("fps_limit", defaults.fpsLimit),
             menuFps = prefs.getInt("menu_fps", defaults.menuFps),
             vsync = prefs.getBoolean("vsync", defaults.vsync),
@@ -213,6 +230,13 @@ object Lenix {
             putInt("panel_side", config.panelSide)
             putFloat("panel_opacity", config.panelOpacity)
             putBoolean("panel_compact", config.panelCompact)
+            putBoolean("crosshair", config.crosshair)
+            putInt("cross_gap", config.crossGap)
+            putInt("cross_length", config.crossLength)
+            putInt("cross_thickness", config.crossThickness)
+            putBoolean("cross_dot", config.crossDot)
+            putBoolean("cross_outline", config.crossOutline)
+            putInt("cross_color", config.crossColor)
             putInt("fps_limit", config.fpsLimit)
             putInt("menu_fps", config.menuFps)
             putBoolean("vsync", config.vsync)

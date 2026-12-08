@@ -57,7 +57,7 @@ object LenixMods {
         Mod("stopwatch", "Cronômetro", "Tempo desde o início da sessão", "Leitura", Source.EVENTS),
 
         // --- Visual ------------------------------------------------------------
-        Mod("crosshair", "Mira", "Editor de mira", "Visual", Source.HOOKS),
+        Mod("crosshair", "Mira", "Editor de mira: tamanho, vão, espessura e cor", "Visual", Source.OVERLAY),
         Mod("theme", "Tema", "Cores e estilo do cliente", "Visual", Source.OVERLAY, true),
         Mod("motion_blur", "Motion blur", "Rastro entre quadros", "Visual", Source.HOOKS),
         Mod("menu_blur", "Menu blur", "Desfoque atrás dos menus", "Visual", Source.HOOKS),

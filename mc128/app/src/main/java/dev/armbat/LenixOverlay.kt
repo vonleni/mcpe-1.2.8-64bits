@@ -82,6 +82,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     private val panel = ScrollView(context)
     private val content = LinearLayout(context)
     private val keysView = KeystrokeView(context)
+    private val crossView = CrosshairView(context)
 
     /** O modo de mover: HUD e teclas recebem o toque em vez de o jogo. */
     private var hudEdit = false
@@ -105,6 +106,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         setBackgroundColor(Color.TRANSPARENT)
         buildHud()
         buildKeys()
+        buildCrosshair()
         buildButton()
         buildPanel()
         refreshHud()
@@ -354,6 +356,35 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         } else {
             post { keysView.setKey(index, down) }
         }
+    }
+
+    // ---- mira ---------------------------------------------------------------
+
+    private fun buildCrosshair() {
+        crossView.visibility = GONE
+        addView(
+            crossView,
+            FrameLayout.LayoutParams(
+                dp(CROSSHAIR_BOX.toFloat()),
+                dp(CROSSHAIR_BOX.toFloat()),
+                Gravity.CENTER,
+            ),
+        )
+        applyCrosshairStyle()
+    }
+
+    private fun applyCrosshairStyle() {
+        val on = config.crosshair && LenixMods.enabled(context, "crosshair")
+        crossView.setStyle(
+            accent(),
+            CROSS_COLORS[config.crossColor.coerceIn(0, CROSS_COLORS.size - 1)],
+            config.crossGap.coerceIn(0, 12),
+            config.crossLength.coerceIn(2, 18),
+            config.crossThickness.coerceIn(1, 6),
+            config.crossDot,
+            config.crossOutline,
+        )
+        crossView.visibility = if (on) VISIBLE else GONE
     }
 
     private fun buildButton() {
@@ -689,6 +720,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         Lenix.save(context, new)
         applyHudStyle()
         applyKeysStyle()
+        applyCrosshairStyle()
         button.background = rounded(accent(), 18f, 1.5f, Color.argb(200, 255, 255, 255))
         button.visibility = if (new.overlay) VISIBLE else GONE
         panel.background = rounded(panelColor(), 20f, 1.5f, accent())
@@ -1121,6 +1153,27 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
                 }
             }))
         }
+
+        content.addView(group("Mira · editor", listOf(
+            sliderRow("Vão", 0, 12, config.crossGap, " px") {
+                update(config.copy(crossGap = it), rebuild = false)
+            },
+            sliderRow("Comprimento", 2, 18, config.crossLength, " px") {
+                update(config.copy(crossLength = it), rebuild = false)
+            },
+            sliderRow("Espessura", 1, 6, config.crossThickness, " px") {
+                update(config.copy(crossThickness = it), rebuild = false)
+            },
+            switchRow("Ponto central", "Um pixel no meio da mira", config.crossDot) {
+                update(config.copy(crossDot = it))
+            },
+            switchRow("Contorno preto", "Mantém a mira legível em fundo claro", config.crossOutline) {
+                update(config.copy(crossOutline = it))
+            },
+            colorRow("Cor", CROSS_COLORS, config.crossColor) {
+                update(config.copy(crossColor = it))
+            },
+        )))
     }
 
     private fun aboutTab() {
@@ -1466,6 +1519,17 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         /** Render scales offered, in percent of the filled canvas. */
         private val SCALES = intArrayOf(100, 90, 80, 70, 60)
 
+        /** Cores da mira: branco, preto, verde e o destaque do tema. */
+        private val CROSS_COLORS = intArrayOf(
+            0xFFFFFFFF.toInt(),
+            0xFF111111.toInt(),
+            0xFF4ADE80.toInt(),
+            0xFFA855F7.toInt(),
+        )
+
+        /** Caixa da mira: o maior vão e comprimento que os sliders permitem. */
+        private const val CROSSHAIR_BOX = 80
+
         /** Cores de leitura do HUD: branco, destaque, verde e âmbar. */
         private val HUD_COLORS = intArrayOf(
             Color.WHITE,
@@ -1615,6 +1679,83 @@ private class KeystrokeView(context: Context) : View(context) {
             paint.textAlign = Paint.Align.CENTER
             val baseline = box.centerY() - (paint.descent() + paint.ascent()) / 2f
             canvas.drawText(LenixKeys.LABELS[index], box.centerX(), baseline, paint)
+        }
+    }
+}
+
+/**
+ * A mira, porta do mod "crosshair" do makoclient.
+ *
+ * Quatro traços e um ponto, com contorno preto opcional: é a mira que o jogador
+ * vê quando o jogo esconde a dele. Desenho puro, sem toque -- o alvo continua
+ * do jogo.
+ */
+private class CrosshairView(context: Context) : View(context) {
+
+    private val density = resources.displayMetrics.density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var accentColor = Color.WHITE
+    private var color = Color.WHITE
+    private var gap = 4
+    private var length = 7
+    private var thickness = 2
+    private var dot = true
+    private var outline = true
+
+    fun setStyle(
+        accent: Int,
+        color: Int,
+        gap: Int,
+        length: Int,
+        thickness: Int,
+        dot: Boolean,
+        outline: Boolean,
+    ) {
+        accentColor = accent
+        this.color = if (color == 0xFFA855F7.toInt()) accent else color
+        this.gap = gap
+        this.length = length
+        this.thickness = thickness
+        this.dot = dot
+        this.outline = outline
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val cx = width / 2f
+        val cy = height / 2f
+        val t = thickness * density
+        val g = gap * density
+        val l = length * density
+
+        fun arm(left: Float, top: Float, right: Float, bottom: Float) {
+            if (outline) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = t + 2f * density
+                paint.color = Color.argb(200, 0, 0, 0)
+                canvas.drawRect(left, top, right, bottom, paint)
+            }
+            paint.style = Paint.Style.FILL
+            paint.color = color
+            canvas.drawRect(left, top, right, bottom, paint)
+        }
+
+        // topo, baixo, esquerda, direita
+        arm(cx - t / 2f, cy - g - l, cx + t / 2f, cy - g)
+        arm(cx - t / 2f, cy + g, cx + t / 2f, cy + g + l)
+        arm(cx - g - l, cy - t / 2f, cx - g, cy + t / 2f)
+        arm(cx + g, cy - t / 2f, cx + g + l, cy + t / 2f)
+
+        if (dot) {
+            if (outline) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 2f * density
+                paint.color = Color.argb(200, 0, 0, 0)
+                canvas.drawCircle(cx, cy, t, paint)
+            }
+            paint.style = Paint.Style.FILL
+            paint.color = color
+            canvas.drawCircle(cx, cy, t / 2f, paint)
         }
     }
 }
