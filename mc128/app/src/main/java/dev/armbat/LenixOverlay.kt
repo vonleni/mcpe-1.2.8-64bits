@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -352,6 +353,27 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
      * goes to the activity's own window at the same point (both are full screen
      * with the same origin), and the guest frame scales it as before.
      */
+    /**
+     * O hover também é repassado à activity.
+     *
+     * O painel é um PopupWindow de tela cheia, sempre acima da janela do
+     * jogo: o sistema entrega o mouse solto a ele, não à activity. Sem este
+     * repasse o movimento sem botão nunca chega ao jogo -- só o clique, que
+     * já era repassado em dispatchTouchEvent.
+     */
+    override fun dispatchHoverEvent(ev: MotionEvent): Boolean {
+        if (isPanelOpen) {
+            return true
+        }
+        if (ev.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            val activity = host
+            if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+                return activity.dispatchGenericMotionEvent(ev)
+            }
+        }
+        return super.dispatchHoverEvent(ev)
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (isPanelOpen) {
             // Tapping outside the panel closes it -- and the tap goes no further,

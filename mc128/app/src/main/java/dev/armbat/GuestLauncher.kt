@@ -728,6 +728,43 @@ class GuestLauncher(private val host: Activity) {
         private val guest: Activity,
     ) : FrameLayout(context) {
         private var factor = 1f
+
+        /** Para onde o coletor de hover entrega o evento do mouse. */
+        var hoverHandler: ((MotionEvent) -> Boolean)? = null
+
+        /**
+         * Coletor de hover no topo do frame.
+         *
+         * A árvore de views do guest recebe hover e o consome; qualquer
+         * listener abaixo dela nunca vê o movimento sem botão. Esta view fica
+         * acima do decor do guest, recebe o hover primeiro e devolve os toques
+         * (onTouchEvent falso), então cliques continuam chegando ao jogo.
+         */
+        private val hoverSink: View = object : View(context) {
+            override fun onHoverEvent(event: MotionEvent): Boolean {
+                if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+                    ArmbatLog.i(
+                        TAG,
+                        "input: sink hover action=${event.actionMasked} buttons=${event.buttonState} x=${event.x.toInt()} y=${event.y.toInt()}",
+                    )
+                    return hoverHandler?.invoke(event) ?: false
+                }
+                return super.onHoverEvent(event)
+            }
+
+            override fun onTouchEvent(event: MotionEvent): Boolean = false
+        }
+
+        init {
+            hoverSink.isClickable = false
+            hoverSink.isFocusable = false
+            addView(hoverSink, LayoutParams(virtualWidth, virtualHeight))
+        }
+
+        /** O coletor tem que ser sempre o último filho, acima do guest. */
+        fun raiseHoverSink() {
+            hoverSink.bringToFront()
+        }
         private var shiftX = 0f
         private var shiftY = 0f
 
@@ -1992,6 +2029,7 @@ class GuestLauncher(private val host: Activity) {
         // behind it. Registered first, the same finish() becomes the ordinary
         // "finish while creating" the queue already supports.
         val frame = GuestFrame(host, session.virtualWidth, session.virtualHeight, activity)
+        frame.hoverHandler = { mouseEvent(it) }
         val hosted = Hosted(hostedInfo(archive), activity, window, frame, request.requestCode)
         session.stack.addLast(hosted)
         try {
@@ -2007,6 +2045,8 @@ class GuestLauncher(private val host: Activity) {
             window.decorView,
             FrameLayout.LayoutParams(session.virtualWidth, session.virtualHeight),
         )
+        // O decor acabou de ser adicionado acima do coletor; ele volta ao topo.
+        frame.raiseHoverSink()
         return hosted
     }
 
