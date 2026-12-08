@@ -86,14 +86,19 @@ inline thread_local std::uint64_t thread_texture_bytes = 0;
 inline thread_local std::uint64_t thread_syscall_ns = 0;
 inline thread_local std::uint64_t thread_syscall_calls = 0;
 
-// Where the syscall time went, by bucket. Kept by call, not by thread: the point
-// is which call waited, not who made it.
+// Where the syscall time went, by bucket, for the thread that reports it.
+//
+// Per thread and not one table for the process: the budget printed beside these
+// numbers describes a single frame of a single thread, and a shared table summed
+// the loading threads as well -- which showed up as 67 s of futex waits inside an
+// 857 ms frame. The question is what this thread waited on, and a syscall made
+// elsewhere is work happening beside the frame, not inside it.
 struct SyscallBucket {
     const char* name = "other";
     std::atomic<std::uint64_t> ns{0};
     std::atomic<std::uint64_t> calls{0};
 };
-inline SyscallBucket syscall_buckets[] = {
+inline thread_local SyscallBucket syscall_buckets[] = {
     {"futex"},      {"read"},          {"pread64"},   {"write"},      {"ioctl"},
     {"mmap2"},      {"mprotect"},      {"getdents64"}, {"nanosleep"}, {"poll"},
     {"epoll_wait"}, {"clock_gettime"}, {"other"}};

@@ -840,6 +840,9 @@ void HleRegistry::CensusCall(std::uint32_t index) const {
     }
     const std::uint32_t count = counts_[index].fetch_add(1, std::memory_order_relaxed) + 1;
     if (kinds_[index] == kKindSwap) {
+        // Once a second at 60 Hz: the bench reads this counter to compute FPS,
+        // so its resolution is the measurement's, and the asynchronous logger
+        // costs a timestamp and a format on a line that is already rare.
         if (count <= 3 || count % 60 == 0) {
             ARMBAT_LOG_INFO("Armbat", "gfx: eglSwapBuffers %u", count);
         }
@@ -865,6 +868,43 @@ void HleRegistry::CensusCall(std::uint32_t index) const {
 // and the question is what it waited on.
 constexpr std::int64_t kStallNs = 120'000'000;
 
+// The parcels of the last swap, kept for the next one.
+//
+// A snapshot refreshed only when a stall is printed compares one frame's gap
+// against everything accumulated since the previous stall: with the load
+// stalling ten times a second the first report of a session said "import 1974 ms"
+// inside a 222 ms frame. Refreshed on every call, the delta and the gap describe
+// the same interval, which is the only way the budget can add up.
+struct StallParcels {
+    std::uint64_t import_ns = 0;
+    std::uint64_t import_calls = 0;
+    std::uint64_t render_ns = 0;
+    std::uint64_t render_calls = 0;
+    std::uint64_t syscall_ns = 0;
+    std::uint64_t syscall_calls = 0;
+    std::uint64_t graphics_ns = 0;
+    std::uint64_t graphics_calls = 0;
+    std::uint64_t container_ns = 0;
+    std::uint64_t driver_ns = 0;
+    std::uint64_t texture_calls = 0;
+    std::uint64_t texture_bytes = 0;
+    std::uint64_t buckets[16] = {};
+    std::uint64_t bucket_calls[16] = {};
+    std::uint64_t platform_ns = 0;
+    std::uint64_t overhead_ns = 0;
+    std::uint64_t hits = 0;
+    std::uint64_t misses = 0;
+    std::uint64_t compiles = 0;
+    std::uint64_t compile_ns = 0;
+    std::uint64_t new_texts = 0;
+    std::uint64_t links = 0;
+    std::uint64_t link_ns = 0;
+    std::uint64_t recompiles = 0;
+    std::uint64_t prewritten = 0;
+};
+
+thread_local StallParcels t_stall_parcels;
+
 void HleRegistry::ReportStall() const {
     using Clock = std::chrono::steady_clock;
     static thread_local Clock::time_point last = Clock::now();
@@ -875,6 +915,46 @@ void HleRegistry::ReportStall() const {
 
     const auto now = Clock::now();
     const std::int64_t gap = std::chrono::duration_cast<std::chrono::nanoseconds>(now - last).count();
+    StallParcels& parcels = t_stall_parcels;
+    // Read once before anything is printed: the first call of a session must not
+    // describe everything the process did before it.
+    const auto refresh = [&parcels] {
+        parcels.import_ns = armbat::stats::thread_import_ns;
+        parcels.import_calls = armbat::stats::thread_import_calls;
+        parcels.render_ns = armbat::stats::thread_render_ns;
+        parcels.render_calls = armbat::stats::thread_render_calls;
+        parcels.syscall_ns = armbat::stats::thread_syscall_ns;
+        parcels.syscall_calls = armbat::stats::thread_syscall_calls;
+        parcels.graphics_ns = armbat::stats::thread_graphics_ns;
+        parcels.graphics_calls = armbat::stats::thread_graphics_calls;
+        parcels.container_ns = armbat::stats::thread_texture_container_ns;
+        parcels.driver_ns = armbat::stats::thread_texture_driver_ns;
+        parcels.texture_calls = armbat::stats::thread_texture_calls;
+        parcels.texture_bytes = armbat::stats::thread_texture_bytes;
+        parcels.platform_ns = armbat::stats::asset_open_platform_ns;
+        parcels.overhead_ns = armbat::stats::asset_open_overhead_ns;
+        parcels.hits = armbat::stats::asset_cache_hits;
+        parcels.misses = armbat::stats::asset_cache_misses;
+        parcels.compiles = armbat::stats::shader_compiles;
+        parcels.compile_ns = armbat::stats::shader_compile_ns;
+        parcels.new_texts = armbat::stats::shader_new_texts;
+        parcels.links = armbat::stats::shader_links;
+        parcels.link_ns = armbat::stats::shader_link_ns;
+        parcels.recompiles = armbat::stats::shader_recompiles;
+        parcels.prewritten = armbat::stats::shader_prewritten;
+        for (std::size_t i = 0;
+             i < sizeof(armbat::stats::syscall_buckets) / sizeof(armbat::stats::syscall_buckets[0]);
+             ++i) {
+            parcels.buckets[i] = armbat::stats::syscall_buckets[i].ns.load(std::memory_order_relaxed);
+            parcels.bucket_calls[i] =
+                armbat::stats::syscall_buckets[i].calls.load(std::memory_order_relaxed);
+        }
+    };
+    static thread_local bool parcels_ready = false;
+    if (!parcels_ready) {
+        parcels_ready = true;
+        refresh();
+    }
     if (previous_ns.size() != profile_size_) {
         previous_ns.assign(profile_size_, 0);
         previous_samples.assign(profile_size_, 0);
@@ -927,41 +1007,30 @@ void HleRegistry::ReportStall() const {
         {
             // The archive's own directory walk is the platform's cost, not the
             // container's: splitting it says whether caching the lookup pays.
-            static thread_local std::uint64_t previous_platform = 0;
-            static thread_local std::uint64_t previous_overhead = 0;
             const std::uint64_t platform_ns =
                 armbat::stats::asset_open_platform_ns.load(std::memory_order_relaxed);
             const std::uint64_t overhead_ns =
                 armbat::stats::asset_open_overhead_ns.load(std::memory_order_relaxed);
-            static thread_local std::uint64_t previous_hits = 0;
-            static thread_local std::uint64_t previous_misses = 0;
             const std::uint64_t hits = armbat::stats::asset_cache_hits.load(std::memory_order_relaxed);
             const std::uint64_t misses = armbat::stats::asset_cache_misses.load(std::memory_order_relaxed);
-            if (platform_ns != previous_platform || overhead_ns != previous_overhead ||
-                hits != previous_hits || misses != previous_misses) {
+            if (platform_ns != parcels.platform_ns || overhead_ns != parcels.overhead_ns ||
+                hits != parcels.hits || misses != parcels.misses) {
                 ARMBAT_LOG_INFO("Armbat", "asset: cache %llu acertos / %llu erros",
-                                static_cast<unsigned long long>(hits - previous_hits),
-                                static_cast<unsigned long long>(misses - previous_misses));
-                previous_hits = hits;
-                previous_misses = misses;
+                                static_cast<unsigned long long>(hits - parcels.hits),
+                                static_cast<unsigned long long>(misses - parcels.misses));
+                parcels.hits = hits;
+                parcels.misses = misses;
                 ARMBAT_LOG_INFO("Armbat", "asset: open dividido: plataforma %llu ms, container %llu ms",
-                                static_cast<unsigned long long>((platform_ns - previous_platform) / 1000000),
-                                static_cast<unsigned long long>((overhead_ns - previous_overhead) / 1000000));
-                previous_platform = platform_ns;
-                previous_overhead = overhead_ns;
+                                static_cast<unsigned long long>((platform_ns - parcels.platform_ns) / 1000000),
+                                static_cast<unsigned long long>((overhead_ns - parcels.overhead_ns) / 1000000));
+                parcels.platform_ns = platform_ns;
+                parcels.overhead_ns = overhead_ns;
             }
         }
         {
             // Shader work counted exactly, not sampled: the import profiler sees
             // one call in sixteen and multiplies, which cannot tell a compile of
             // new text from the same material built again.
-            static thread_local std::uint64_t previous_compiles = 0;
-            static thread_local std::uint64_t previous_compile_ns = 0;
-            static thread_local std::uint64_t previous_new = 0;
-            static thread_local std::uint64_t previous_links = 0;
-            static thread_local std::uint64_t previous_link_ns = 0;
-            static thread_local std::uint64_t previous_recompiles = 0;
-            static thread_local std::uint64_t previous_prewritten = 0;
             const std::uint64_t compiles =
                 armbat::stats::shader_compiles.load(std::memory_order_relaxed);
             const std::uint64_t compile_ns =
@@ -976,25 +1045,25 @@ void HleRegistry::ReportStall() const {
                 armbat::stats::shader_recompiles.load(std::memory_order_relaxed);
             const std::uint64_t prewritten =
                 armbat::stats::shader_prewritten.load(std::memory_order_relaxed);
-            if (compiles != previous_compiles || links != previous_links) {
+            if (compiles != parcels.compiles || links != parcels.links) {
                 ARMBAT_LOG_INFO(
                     "Armbat",
                     "gles: shader %llu compiles (%llu texto novo, %llu pre-escritos, %llu "
                     "recompilados) %llu ms, %llu links %llu ms",
-                    static_cast<unsigned long long>(compiles - previous_compiles),
-                    static_cast<unsigned long long>(new_texts - previous_new),
-                    static_cast<unsigned long long>(prewritten - previous_prewritten),
-                    static_cast<unsigned long long>(recompiles - previous_recompiles),
-                    static_cast<unsigned long long>((compile_ns - previous_compile_ns) / 1000000),
-                    static_cast<unsigned long long>(links - previous_links),
-                    static_cast<unsigned long long>((link_ns - previous_link_ns) / 1000000));
-                previous_compiles = compiles;
-                previous_compile_ns = compile_ns;
-                previous_new = new_texts;
-                previous_links = links;
-                previous_link_ns = link_ns;
-                previous_recompiles = recompiles;
-                previous_prewritten = prewritten;
+                    static_cast<unsigned long long>(compiles - parcels.compiles),
+                    static_cast<unsigned long long>(new_texts - parcels.new_texts),
+                    static_cast<unsigned long long>(prewritten - parcels.prewritten),
+                    static_cast<unsigned long long>(recompiles - parcels.recompiles),
+                    static_cast<unsigned long long>((compile_ns - parcels.compile_ns) / 1000000),
+                    static_cast<unsigned long long>(links - parcels.links),
+                    static_cast<unsigned long long>((link_ns - parcels.link_ns) / 1000000));
+                parcels.compiles = compiles;
+                parcels.compile_ns = compile_ns;
+                parcels.new_texts = new_texts;
+                parcels.links = links;
+                parcels.link_ns = link_ns;
+                parcels.recompiles = recompiles;
+                parcels.prewritten = prewritten;
             }
         }
         {
@@ -1004,28 +1073,15 @@ void HleRegistry::ReportStall() const {
             // calls and syscalls is guest code executing -- world generation,
             // meshing, JSON and PNG decoding -- which no container change can
             // remove, only make faster.
-            static thread_local std::uint64_t previous_import_ns = 0;
-            static thread_local std::uint64_t previous_import_calls = 0;
-            static thread_local std::uint64_t previous_render_ns = 0;
-            static thread_local std::uint64_t previous_render_calls = 0;
-            static thread_local std::uint64_t previous_syscall_ns = 0;
-            static thread_local std::uint64_t previous_syscall_calls = 0;
-            static thread_local std::uint64_t previous_graphics_ns = 0;
-            static thread_local std::uint64_t previous_graphics_calls = 0;
-            static thread_local std::uint64_t previous_texture_container_ns = 0;
-            static thread_local std::uint64_t previous_texture_driver_ns = 0;
-            static thread_local std::uint64_t previous_texture_calls = 0;
-            static thread_local std::uint64_t previous_texture_bytes = 0;
-            static thread_local std::uint64_t previous_buckets[16] = {};
             const std::uint64_t import_ns = armbat::stats::thread_import_ns;
             const std::uint64_t import_calls = armbat::stats::thread_import_calls;
             const std::uint64_t render_ns = armbat::stats::thread_render_ns;
             const std::uint64_t render_calls = armbat::stats::thread_render_calls;
             const std::uint64_t syscall_ns = armbat::stats::thread_syscall_ns;
             const std::uint64_t syscall_calls = armbat::stats::thread_syscall_calls;
-            const std::uint64_t measured = (import_ns - previous_import_ns) +
-                                           (render_ns - previous_render_ns) +
-                                           (syscall_ns - previous_syscall_ns);
+            const std::uint64_t measured = (import_ns - parcels.import_ns) +
+                                           (render_ns - parcels.render_ns) +
+                                           (syscall_ns - parcels.syscall_ns);
             const std::uint64_t gap_ns = static_cast<std::uint64_t>(gap);
             const std::uint64_t guest_ns = gap_ns > measured ? gap_ns - measured : 0;
             ARMBAT_LOG_INFO(
@@ -1034,19 +1090,19 @@ void HleRegistry::ReportStall() const {
                 "sys %llu ms/%llu, jit %llu ms",
                 static_cast<long long>(gap / 1000000),
                 static_cast<unsigned long long>(guest_ns / 1000000),
-                static_cast<unsigned long long>((import_ns - previous_import_ns) / 1000000),
-                static_cast<unsigned long long>(import_calls - previous_import_calls),
-                static_cast<unsigned long long>((render_ns - previous_render_ns) / 1000000),
-                static_cast<unsigned long long>(render_calls - previous_render_calls),
-                static_cast<unsigned long long>((syscall_ns - previous_syscall_ns) / 1000000),
-                static_cast<unsigned long long>(syscall_calls - previous_syscall_calls),
+                static_cast<unsigned long long>((import_ns - parcels.import_ns) / 1000000),
+                static_cast<unsigned long long>(import_calls - parcels.import_calls),
+                static_cast<unsigned long long>((render_ns - parcels.render_ns) / 1000000),
+                static_cast<unsigned long long>(render_calls - parcels.render_calls),
+                static_cast<unsigned long long>((syscall_ns - parcels.syscall_ns) / 1000000),
+                static_cast<unsigned long long>(syscall_calls - parcels.syscall_calls),
                 static_cast<unsigned long long>(translating / 1000000));
-            previous_import_ns = import_ns;
-            previous_import_calls = import_calls;
-            previous_render_ns = render_ns;
-            previous_render_calls = render_calls;
-            previous_syscall_ns = syscall_ns;
-            previous_syscall_calls = syscall_calls;
+            parcels.import_ns = import_ns;
+            parcels.import_calls = import_calls;
+            parcels.render_ns = render_ns;
+            parcels.render_calls = render_calls;
+            parcels.syscall_ns = syscall_ns;
+            parcels.syscall_calls = syscall_calls;
             // The graphics imports are a part of `import`, not a fourth parcel:
             // printed apart so the split between "the driver" and "the platform"
             // is visible without reading the sampled table.
@@ -1056,10 +1112,10 @@ void HleRegistry::ReportStall() const {
                 ARMBAT_LOG_INFO(
                     "Armbat", "gfx: imports %llu ms/%llu (included in import)",
                     static_cast<unsigned long long>(
-                        (graphics_ns - previous_graphics_ns) / 1000000),
-                    static_cast<unsigned long long>(graphics_calls - previous_graphics_calls));
-                previous_graphics_ns = graphics_ns;
-                previous_graphics_calls = graphics_calls;
+                        (graphics_ns - parcels.graphics_ns) / 1000000),
+                    static_cast<unsigned long long>(graphics_calls - parcels.graphics_calls));
+                parcels.graphics_ns = graphics_ns;
+                parcels.graphics_calls = graphics_calls;
             }
             {
                 // Texture uploads, split into the container's own work before the
@@ -1069,21 +1125,21 @@ void HleRegistry::ReportStall() const {
                 const std::uint64_t driver_ns = armbat::stats::thread_texture_driver_ns;
                 const std::uint64_t calls = armbat::stats::thread_texture_calls;
                 const std::uint64_t bytes = armbat::stats::thread_texture_bytes;
-                if (calls != previous_texture_calls) {
+                if (calls != parcels.texture_calls) {
                     ARMBAT_LOG_INFO(
                         "Armbat",
                         "tex: %llu uploads %llu KB: container %llu ms, driver %llu ms",
-                        static_cast<unsigned long long>(calls - previous_texture_calls),
-                        static_cast<unsigned long long>((bytes - previous_texture_bytes) / 1024),
+                        static_cast<unsigned long long>(calls - parcels.texture_calls),
+                        static_cast<unsigned long long>((bytes - parcels.texture_bytes) / 1024),
                         static_cast<unsigned long long>(
-                            (container_ns - previous_texture_container_ns) / 1000000),
-                        static_cast<unsigned long long>((driver_ns - previous_texture_driver_ns) /
+                            (container_ns - parcels.container_ns) / 1000000),
+                        static_cast<unsigned long long>((driver_ns - parcels.driver_ns) /
                                                         1000000));
                 }
-                previous_texture_container_ns = container_ns;
-                previous_texture_driver_ns = driver_ns;
-                previous_texture_calls = calls;
-                previous_texture_bytes = bytes;
+                parcels.container_ns = container_ns;
+                parcels.driver_ns = driver_ns;
+                parcels.texture_calls = calls;
+                parcels.texture_bytes = bytes;
             }
             // Which syscall was waited in, when the window waited in one at all.
             struct Bucket {
@@ -1091,7 +1147,6 @@ void HleRegistry::ReportStall() const {
                 std::uint64_t calls = 0;
                 const char* name = nullptr;
             };
-            static thread_local std::uint64_t previous_bucket_calls[16] = {};
             std::vector<Bucket> buckets;
             for (std::size_t i = 0;
                  i < sizeof(armbat::stats::syscall_buckets) /
@@ -1100,12 +1155,12 @@ void HleRegistry::ReportStall() const {
                 const auto& bucket = armbat::stats::syscall_buckets[i];
                 const std::uint64_t total = bucket.ns.load(std::memory_order_relaxed);
                 const std::uint64_t calls = bucket.calls.load(std::memory_order_relaxed);
-                if (total > previous_buckets[i]) {
-                    buckets.push_back({total - previous_buckets[i], calls - previous_bucket_calls[i],
+                if (total > parcels.buckets[i]) {
+                    buckets.push_back({total - parcels.buckets[i], calls - parcels.bucket_calls[i],
                                        bucket.name});
                 }
-                previous_buckets[i] = total;
-                previous_bucket_calls[i] = calls;
+                parcels.buckets[i] = total;
+                parcels.bucket_calls[i] = calls;
             }
             if (!buckets.empty()) {
                 std::sort(buckets.begin(), buckets.end(), [](const Bucket& left, const Bucket& right) {
@@ -1141,6 +1196,10 @@ void HleRegistry::ReportStall() const {
     }
     previous_translated = armbat::stats::translated_instructions.load(std::memory_order_relaxed);
     previous_translation_ns = armbat::stats::translation_ns.load(std::memory_order_relaxed);
+    // Every swap, not only the stalled ones: the deltas above are read against
+    // this, and a snapshot left behind turns the next stall into a report about
+    // the whole run.
+    refresh();
     last = now;
 }
 
