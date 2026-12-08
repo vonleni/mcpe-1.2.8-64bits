@@ -716,10 +716,11 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         content.addView(switchRow("Inverter Y", "Inverte o eixo vertical da câmera", config.mouseInvertY) {
             update(config.copy(mouseInvertY = it))
         })
-        content.addView(switchRow("Esconder cursor", "Só o cursor desenhado pelo jogo", config.mouseHideCursor) {
-            update(config.copy(mouseHideCursor = it))
-            (host as? GuestActivity)?.updatePointerIcon()
-        })
+        content.addView(switchRow(
+            "Cursor lock",
+            "Cursor no centro enquanto o jogo tem o ponteiro",
+            config.cursorLock,
+        ) { update(config.copy(cursorLock = it)) })
         content.addView(subtitle("O jogo lê os eixos relativos do mouse; o botão esquerdo vira ataque e a roda chega como rolagem."))
         content.addView(divider())
         content.addView(switchRow("Controle", "Analógico e botões do gamepad", config.gamepad) {

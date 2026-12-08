@@ -321,23 +321,23 @@ class GuestActivity : ComponentActivity() {
     }
 
     /**
-     * O cursor do sistema some sobre o jogo quando há mouse.
+     * A seta do sistema é o cursor dos menus.
      *
-     * O motor desenha o próprio cursor (o modo teclado-e-mouse do 1.2.8 tem
-     * `should_steal_mouse`); dois ponteiros na tela são um deles atrasado.
+     * Este port não desenha cursor nenhum por conta própria: nos menus o
+     * ponteiro visível é o do Android, e no mundo quem o tira da tela é a
+     * captura de ponteiro que o motor pede (ver docs/INPUT-MOUSE.md). Por isso
+     * o ícone fica sempre no padrão — esconder aqui só deixaria o menu sem
+     * seta para mirar.
      */
     internal fun updatePointerIcon() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
             return
         }
         runCatching {
-            val type = if (Lenix.cached(this).mouseHideCursor) {
-                android.view.PointerIcon.TYPE_NULL
-            } else {
-                android.view.PointerIcon.TYPE_DEFAULT
-            }
-            window.decorView.pointerIcon =
-                android.view.PointerIcon.getSystemIcon(this, type)
+            window.decorView.pointerIcon = android.view.PointerIcon.getSystemIcon(
+                this,
+                android.view.PointerIcon.TYPE_DEFAULT,
+            )
         }
     }
 

@@ -80,10 +80,10 @@ object Lenix {
         // platform reports for a mouse. These are the container's own knobs.
         val mouseSensitivity: Int = 5,
         val mouseInvertY: Boolean = false,
-        // Visível: o jogo não tem cursor próprio no Android (as funções
-        // nativas de esconder/mostrar são no-op), então esconder sempre
-        // deixaria o inventário sem ponteiro.
-        val mouseHideCursor: Boolean = false,
+        // Cursor lock: com o ponteiro preso, o cursor que o jogo desenha fica no
+        // centro da tela em vez de parar onde o mouse parou. O ponteiro continua
+        // girando a câmera; só a posição que vai no Mouse::feed é o centro.
+        val cursorLock: Boolean = true,
         // O port Android de 1.2.8 só lê toque: o binário importa
         // AMotionEvent_getAxisValue/getX/getY e nunca getButtonState, então
         // mouse nativo não existe. O mouse é convertido em toque (ver
@@ -139,7 +139,7 @@ object Lenix {
             gamepad = prefs.getBoolean("gamepad", defaults.gamepad),
             mouseSensitivity = prefs.getInt("mouse_sensitivity", defaults.mouseSensitivity),
             mouseInvertY = prefs.getBoolean("mouse_invert_y", defaults.mouseInvertY),
-            mouseHideCursor = prefs.getBoolean("mouse_hide_cursor3", defaults.mouseHideCursor),
+            cursorLock = prefs.getBoolean("cursor_lock", defaults.cursorLock),
         )
     }
 
@@ -177,7 +177,7 @@ object Lenix {
             putBoolean("gamepad", config.gamepad)
             putInt("mouse_sensitivity", config.mouseSensitivity)
             putBoolean("mouse_invert_y", config.mouseInvertY)
-            putBoolean("mouse_hide_cursor3", config.mouseHideCursor)
+            putBoolean("cursor_lock", config.cursorLock)
             apply()
         }
         cached = config

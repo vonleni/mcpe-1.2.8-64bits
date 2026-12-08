@@ -13,6 +13,11 @@ Todas as mudanças relevantes deste projeto. O formato segue
   prende e solta o cursor do Android (`View.requestPointerCapture`), como o
   `GLFW_CURSOR_DISABLED` do mcpelauncher. No mundo o cursor some e o movimento
   chega como delta; no menu e na pausa ele volta.
+- **Cursor lock**, opção do Lenix: com o ponteiro preso, a posição que vai para o
+  `Mouse::feed` é o centro da tela do guest, e não o ponto onde o cursor parou.
+- A opção **Esconder cursor** saiu: a seta do sistema é o único cursor dos menus,
+  e no mundo quem a esconde é a captura que o motor pede. Escondida no menu, ela
+  deixava o destaque do botão sob o ponteiro sem nenhuma seta para mirar.
 - **Lenix Client**, o menu dentro da janela do jogo (`Lenix.kt`,
   `LenixOverlay.kt`), sem pedir permissão de sobreposição: botão flutuante
   arrastável, HUD de FPS, tempo de quadro, RAM e bateria, e um painel roxo

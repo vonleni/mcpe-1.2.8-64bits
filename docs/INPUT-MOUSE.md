@@ -156,6 +156,26 @@ recebe. O evento capturado chega ao view que pediu a captura
 (`releasePointerCapture`) devolve o cursor do sistema, e o pedido é relido a cada
 120 ms porque ele nasce dentro do jogo, sem evento do Android.
 
+Com o ponteiro preso, a posição que o `Mouse::feed` leva é a do último ponto fora
+da captura -- o ponteiro não anda mais. A opção **Cursor lock** troca essa posição
+pelo centro da tela do guest (`largura/2`, `altura/2`), então o cursor que o jogo
+desenha fica no meio e o clique acerta o que está na mira, como no desktop com o
+cursor preso. Desligada, a posição fica onde o cursor parou.
+
+## Nos menus
+
+Este port não desenha cursor nenhum. Nos menus o ponteiro visível é a seta do
+Android, e quem a tira da tela é a própria captura no mundo -- não há mais
+interruptor para esconder o cursor, porque escondido no menu ele deixava o botão
+destacado (o foco que o motor pinta) sem nenhuma seta dizendo de onde veio.
+
+Hover e clique são do motor, não do container: o `Mouse::feed` leva a posição
+absoluta enquanto o ponteiro está solto (`mouseCursor`, do `guestPoint`), e é com
+ela que a UI acha o controle sob o ponteiro e pinta o destaque; o botão 1 chega
+como `ACTION_DOWN`/`ACTION_UP` da fonte do mouse, virado em `Mouse::feed(1, 1/0,
+x, y, 0, 0)`. Com o ponteiro preso os cliques continuam indo pelo
+`onCapturedPointerEvent`, então atirar não depende de soltar o cursor.
+
 ## O que saiu
 
 - Conversão de mouse em toque.
@@ -178,7 +198,7 @@ recebe. O evento capturado chega ao view que pediu a captura
 | Mouse | liga a rota de mouse e o modo de entrada do motor (no início do jogo) |
 | Sensibilidade do mouse | escala o delta relativo (1x–10x) |
 | Inverter Y | troca o sinal do delta vertical |
-| Esconder cursor | esconde o ponteiro do sistema sobre o jogo |
+| Cursor lock | com o ponteiro preso, o cursor do jogo fica no centro da tela |
 | Toque sem buffer | entrega cada movimento de toque na hora |
 | Teclado / Controle | rota de teclas e eixos de gamepad |
 

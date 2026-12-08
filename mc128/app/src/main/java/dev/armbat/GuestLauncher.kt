@@ -2621,7 +2621,13 @@ class GuestLauncher(private val host: Activity) {
         // primeiro movimento depois do pedido já chega como delta.
         syncMouseGrab()
         val captured = mouseCaptured
-        if (!captured) {
+        if (captured && config.cursorLock) {
+            // Cursor lock: com o ponteiro preso o cursor do jogo fica no centro,
+            // e a posição do evento não tem mais o que dizer (o movimento vai
+            // como delta).
+            mouseCursor[0] = (session?.virtualWidth ?: 0) / 2
+            mouseCursor[1] = (session?.virtualHeight ?: 0) / 2
+        } else if (!captured) {
             val point = frame.guestPoint(event.x, event.y)
             mouseCursor[0] = point[0].toInt()
             mouseCursor[1] = point[1].toInt()
