@@ -858,6 +858,13 @@ class GuestLauncher(private val host: Activity) {
                     // begun there must not reach it.
                     return false
                 }
+                if (Lenix.cached(context).unbufferedTouch &&
+                    android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP
+                ) {
+                    // The archive sees each movement as it happened instead of
+                    // waiting for the next vsync window to be batched in.
+                    requestUnbufferedDispatch(ev)
+                }
                 if (!touchReported) {
                     // One line per launch: a guest that ignores its touches is
                     // diagnosed from the mapping, not from a screenshot.
@@ -1022,6 +1029,9 @@ class GuestLauncher(private val host: Activity) {
     private var session: Session? = null
     private var hosted: Hosted? = null
     private var guestSurface: SurfaceView? = null
+
+    /** Lenix Client's overlay, once the game is on screen. */
+    private var overlay: LenixOverlay? = null
 
     /** The surface the guest was last told to draw into. */
     private var handedSurface: Surface? = null
@@ -2020,7 +2030,29 @@ class GuestLauncher(private val host: Activity) {
         // the virtual area while the guest still hit-tests from 0.
         frame.setOnApplyWindowInsetsListener { _, _ -> android.view.WindowInsets.CONSUMED }
         stage(LaunchStage.READY)
-        host.setContentView(frame)
+        // Lenix Client shares the game's own window: the guest frame is the
+        // bottom layer and the overlay the top one. A touch that misses the
+        // overlay's controls is not consumed, so the archive keeps every
+        // gesture it had before (see LenixOverlay.dispatchTouchEvent).
+        val root = android.widget.FrameLayout(host)
+        root.addView(
+            frame,
+            android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        val client = LenixOverlay(host)
+        root.addView(
+            client,
+            android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        client.start()
+        overlay = client
+        host.setContentView(root)
         // The queue a native activity reads its touches from. It belongs to the
         // window, and the container hands it over with every window the archive
         // names to it (see windowCreated); this call is for an archive that
@@ -2420,6 +2452,7 @@ class GuestLauncher(private val host: Activity) {
      * on it.
      */
     fun pause() {
+        overlay?.stop()
         val hosted = hosted ?: return
         hosted.resumed = false
         val start = android.os.SystemClock.uptimeMillis()
@@ -2434,6 +2467,25 @@ class GuestLauncher(private val host: Activity) {
 
     /** Whether an archive is loaded and holding this process's window. */
     fun isRunning(): Boolean = session != null
+
+    /** Lenix Client's overlay, when the game is on screen. */
+    fun lenix(): LenixOverlay? = overlay
+
+    /** A key for the archive, unless the client's panel has the keyboard. */
+    fun forwardKey(event: KeyEvent): Boolean {
+        if (overlay?.isPanelOpen == true) {
+            return false
+        }
+        return GuestNatives.key(event)
+    }
+
+    /** A gamepad or mouse motion for the archive, unless the panel is open. */
+    fun forwardMotion(event: MotionEvent): Boolean {
+        if (overlay?.isPanelOpen == true) {
+            return false
+        }
+        return GuestNatives.motion(event)
+    }
 
     /**
      * The platform's back action, delivered where the archive actually reads it.
@@ -2506,6 +2558,7 @@ class GuestLauncher(private val host: Activity) {
      * network and rendering all silent and nothing in the log to say why.
      */
     fun resume() {
+        overlay?.start()
         val hosted = hosted ?: return
         val start = android.os.SystemClock.uptimeMillis()
         var failure: Throwable? = null
@@ -2858,6 +2911,22 @@ class GuestLauncher(private val host: Activity) {
                 targetSdk <= Build.VERSION_CODES.LOLLIPOP_MR1 -> 720 to 1280
                 else -> 1080 to 1920
             }
+        }
+        // Lenix Client: the player's own canvas wins over the archive's, and
+        // "preencher" stretches the aspect to the panel so the picture has no
+        // letterbox -- the default, because a game floating in the middle of a
+        // modern screen is not what its player expects.
+        val client = Lenix.cached(host)
+        Lenix.resolutionHint(client, GuestScreen.panelSize(host))?.let { hint ->
+            val (hintShort, hintLong) = hint
+            return if (landscape) hintLong to hintShort else hintShort to hintLong
+        }
+        if (client.fill) {
+            val panel = host.resources.displayMetrics
+            val ratio = maxOf(panel.widthPixels, panel.heightPixels).toFloat() /
+                minOf(panel.widthPixels, panel.heightPixels)
+            val wide = (short * ratio).toInt()
+            return if (landscape) wide to short else short to wide
         }
         if (!GuestScreen.widescreen(host)) {
             return if (landscape) long to short else short to long

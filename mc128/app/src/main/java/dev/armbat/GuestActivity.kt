@@ -8,7 +8,9 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
 import android.view.Gravity
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -308,6 +310,11 @@ class GuestActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
             if (event.action == KeyEvent.ACTION_DOWN) {
+                // The client's panel owns the back key while it is open.
+                if (guest.lenix()?.closePanel() == true) {
+                    backKeyDelivered = false
+                    return true
+                }
                 backKeyDelivered = guest.pressBack()
                 if (backKeyDelivered) {
                     return true
@@ -317,7 +324,37 @@ class GuestActivity : ComponentActivity() {
                 return true
             }
         }
+        // A keyboard or a gamepad button: the archive reads its keys through
+        // its own input queue, exactly as the platform hands them to a native
+        // activity, so the event goes there before the view tree sees it.
+        if (guest.isRunning()) {
+            val config = Lenix.cached(this)
+            if ((config.keyboard || config.gamepad) && guest.forwardKey(event)) {
+                return true
+            }
+        }
         return super.dispatchKeyEvent(event)
+    }
+
+    /**
+     * A joystick, a gamepad or a mouse. The platform reports these as generic
+     * motion events -- their sticks and triggers are axes, their buttons are
+     * keys -- and the archive reads them from its input queue, which is the
+     * half of the controller support this container was missing.
+     */
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (guest.isRunning()) {
+            val config = Lenix.cached(this)
+            val joystick = event.isFromSource(InputDevice.SOURCE_JOYSTICK) ||
+                event.isFromSource(InputDevice.SOURCE_GAMEPAD)
+            val mouse = event.isFromSource(InputDevice.SOURCE_MOUSE)
+            if ((joystick && config.gamepad) || (mouse && config.mouse)) {
+                if (guest.forwardMotion(event)) {
+                    return true
+                }
+            }
+        }
+        return super.onGenericMotionEvent(event)
     }
 
     override fun onDestroy() {

@@ -193,6 +193,26 @@ internal object GuestNatives {
     external fun key(event: KeyEvent): Boolean
 
     /**
+     * One generic motion event: a joystick, a gamepad or a mouse. The platform
+     * splits a controller in two -- sticks and triggers are axes of a motion
+     * event, buttons are keys -- and the archive reads the axes through
+     * AMotionEvent_getAxisValue, which is what makes a controller work at all.
+     *
+     * Answers true when the archive is reading its queue, exactly as [touch].
+     */
+    external fun motion(event: MotionEvent): Boolean
+
+    /**
+     * Lenix Client's frame-path settings: the rate the container paces to (zero
+     * for "livre"), whether the swap follows vsync, and the process priority.
+     * Read as atomics on the swap path, so a change applies from the next frame.
+     */
+    external fun lenix(fpsLimit: Int, vsync: Boolean, priority: Int)
+
+    /** Frames the container has presented since the process started. */
+    external fun swaps(): Long
+
+    /**
      * The archive's own activity object, handed over before onCreate so the
      * native side reaches it through ANativeActivity.clazz, the way the
      * platform does it.

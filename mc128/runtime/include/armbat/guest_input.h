@@ -48,6 +48,12 @@ struct InputEvent {
     std::int64_t down_time = 0;
     std::int64_t event_time = 0;
     std::vector<InputPointer> pointers;
+    // A generic motion event -- a joystick, a gamepad, a mouse -- carries its
+    // state in the AInputEvent axis space instead of in pointers, and the
+    // archive reads it through AMotionEvent_getAxisValue. Touch events leave
+    // this empty and carry pointers, exactly as on the platform.
+    bool has_axes = false;
+    float axes[64] = {};
 };
 
 // The queue between the host's input and the guest's native activity.

@@ -30,6 +30,7 @@
 #include "armbat/guest_heap.h"
 #include "armbat/guest_input.h"
 #include "armbat/guest_kernel.h"
+#include "armbat/lenix.h"
 #include "armbat/guest_memory.h"
 #include "armbat/guest_modules.h"
 #include "armbat/handles.h"
@@ -466,8 +467,12 @@ struct GuestInputPointer {
 static_assert(sizeof(GuestInputPointer) == 40, "the guest layout is 32-bit");
 
 constexpr std::uint32_t kInputPointers = 16;
+// AMOTION_EVENT_AXIS_* ends at 63, and a generic motion event carries the whole
+// space: the block holds every axis, so a reader never asks whether one exists.
+constexpr std::uint32_t kInputAxes = 64;
 constexpr std::uint32_t kInputEventBytes =
-    sizeof(GuestInputEvent) + kInputPointers * sizeof(GuestInputPointer);
+    sizeof(GuestInputEvent) + kInputPointers * sizeof(GuestInputPointer) +
+    kInputAxes * sizeof(float);
 // A handful of events in flight is all a single consumer ever holds; a queue
 // that grows past them is not being drained at all.
 constexpr std::uint32_t kInputEventSlots = 8;
@@ -604,6 +609,9 @@ std::uint32_t StoreInputEvent(HleRegistry& registry, const InputEvent& event) {
     header.scan_code = event.scan_code;
     header.pointer_count = static_cast<std::int32_t>(std::min<std::size_t>(
         event.pointers.size(), kInputPointers));
+    // The reserved word tells a reader which half of the block is live: a
+    // generic motion event carries axes, a touch carries pointers.
+    header.reserved = event.has_axes ? 1 : 0;
     header.down_time = event.down_time;
     header.event_time = event.event_time;
     std::memcpy(memory, &header, sizeof(header));
@@ -623,6 +631,10 @@ std::uint32_t StoreInputEvent(HleRegistry& registry, const InputEvent& event) {
             pointer.tool_type = source.tool_type;
         }
         std::memcpy(memory + sizeof(header) + index * sizeof(pointer), &pointer, sizeof(pointer));
+    }
+    if (event.has_axes) {
+        std::memcpy(memory + sizeof(header) + kInputPointers * sizeof(GuestInputPointer),
+                    event.axes, sizeof(event.axes));
     }
     slot->busy = true;
     return slot->address;
@@ -1750,6 +1762,18 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
     // the guest's virtual screen is, whatever the device's rotation.
     registry.Add("AMotionEvent_getOrientation", [](HleCall& call) { call.Return(0); });
     registry.Add("AMotionEvent_getAxisValue", [](HleCall& call) {
+        // A joystick or a gamepad answers from the axis space, a touch from its
+        // pointers; the platform serves both from this one entry point.
+        const GuestInputEvent* motion = MotionEventAt(call, call.Arg(0));
+        const auto axis = static_cast<std::uint32_t>(call.Arg(1));
+        if (motion != nullptr && motion->reserved != 0 && axis < kInputAxes) {
+            const auto* axes = reinterpret_cast<const float*>(call.Mapped(
+                call.Arg(0) + sizeof(GuestInputEvent) +
+                    kInputPointers * sizeof(GuestInputPointer),
+                kInputAxes * sizeof(float)));
+            ReturnFloat(call, axes != nullptr ? axes[axis] : 0.0f);
+            return;
+        }
         const GuestInputPointer* pointer = InputPointerAt(call, call.Arg(0), call.Arg(2));
         if (pointer == nullptr) {
             ReturnFloat(call, 0.0f);
@@ -2050,12 +2074,18 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         // once. The platform lets an application raise its own threads through
         // the nice limit it sets on the process; a refusal is not an error and
         // costs this one call.
-        static std::once_flag priority_once;
-        std::call_once(priority_once, [] {
-            if (::setpriority(PRIO_PROCESS, 0, -4) != 0) {
+        // The client's priority is applied on the first frame and again
+        // whenever the player moves the slider; a refusal is not an error and
+        // costs this one call.
+        static std::atomic<int> applied_priority{-1000};
+        const int wanted_priority = armbat::lenix::Priority();
+        if (wanted_priority != applied_priority.load(std::memory_order_relaxed)) {
+            if (::setpriority(PRIO_PROCESS, 0, wanted_priority) == 0) {
+                applied_priority.store(wanted_priority, std::memory_order_relaxed);
+            } else {
                 ARMBAT_LOG_DEBUG("Armbat", "gfx: display priority refused (errno %d)", errno);
             }
-        });
+        }
         using Function = int (*)(void*, void*);
         const auto function = reinterpret_cast<Function>(EglSymbol("eglSwapBuffers"));
         void* display = LookupHostHandle(call.Arg(0));
@@ -2076,14 +2106,21 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         // is sharpened into the real backbuffer now, before it is handed over.
         image::Present(display, surface);
         const int result = function != nullptr ? function(display, surface) : 0;
+        // The client's HUD counts presented frames, and its limiter spends the
+        // rest of the frame's budget here, once the frame is handed over.
+        armbat::lenix::CountSwap();
+        armbat::lenix::PaceFrame();
         call.Return(static_cast<std::uint32_t>(result));
     });
     registry.Add("eglSwapInterval", [](HleCall& call) {
         using Function = int (*)(void*, int);
         const auto function = reinterpret_cast<Function>(EglSymbol("eglSwapInterval"));
+        // The client owns vsync: an archive that asks for a swap interval gets
+        // the one the player chose, and zero is passed through as "present as
+        // soon as the frame is ready".
+        const int interval = armbat::lenix::Vsync() ? 1 : 0;
         const int result = function != nullptr
-                               ? function(LookupHostHandle(call.Arg(0)),
-                                          static_cast<int>(call.Arg(1)))
+                               ? function(LookupHostHandle(call.Arg(0)), interval)
                                : 0;
         call.Return(static_cast<std::uint32_t>(result));
     });

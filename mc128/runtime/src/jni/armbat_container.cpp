@@ -38,6 +38,7 @@
 #include "armbat/hle.h"
 #include "armbat/image_enhance.h"
 #include "armbat/jni_bridge.h"
+#include "armbat/lenix.h"
 #include "armbat/trace.h"
 
 namespace {
@@ -906,6 +907,9 @@ struct MotionAccessors {
     jmethodID edge_flags = nullptr;
     jmethodID down_time = nullptr;
     jmethodID event_time = nullptr;
+    // A joystick or a mouse answers its state through this one; a touch never
+    // asks for it.
+    jmethodID axis_value = nullptr;
 };
 
 const MotionAccessors& Accessors(JNIEnv* env, jobject event) {
@@ -934,6 +938,7 @@ const MotionAccessors& Accessors(JNIEnv* env, jobject event) {
     accessors.edge_flags = env->GetMethodID(type, "getEdgeFlags", "()I");
     accessors.down_time = env->GetMethodID(type, "getDownTime", "()J");
     accessors.event_time = env->GetMethodID(type, "getEventTime", "()J");
+    accessors.axis_value = env->GetMethodID(type, "getAxisValue", "(I)F");
     env->DeleteLocalRef(type);
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
@@ -1096,6 +1101,74 @@ Java_dev_armbat_GuestNatives_key(JNIEnv* env, jobject /*self*/, jobject event) {
         return JNI_FALSE;
     }
     return armbat::GuestInputQueue::Instance().Push(std::move(input)) ? JNI_TRUE : JNI_FALSE;
+}
+
+// One generic motion event: a joystick, a gamepad or a mouse. The platform
+// splits a controller between two event types -- its sticks and triggers are
+// axes of a motion event, its buttons are key events -- and the archive reads
+// the axes through AMotionEvent_getAxisValue, so they travel with the event
+// instead of pointers. A touch never comes here.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_armbat_GuestNatives_motion(JNIEnv* env, jobject /*self*/, jobject event) {
+    if (event == nullptr || !g_input_live.load(std::memory_order_relaxed)) {
+        return JNI_FALSE;
+    }
+    if (armbat::GuestInputQueue::Instance().ReadFd() < 0) {
+        return JNI_FALSE;
+    }
+    const MotionAccessors& methods = Accessors(env, event);
+    if (methods.axis_value == nullptr || methods.action == nullptr) {
+        return JNI_FALSE;
+    }
+    armbat::InputEvent input;
+    input.type = 2;  // AINPUT_EVENT_TYPE_MOTION
+    input.has_axes = true;
+    input.action = env->CallIntMethod(event, methods.action);
+    input.source = env->CallIntMethod(event, methods.source);
+    input.device_id = env->CallIntMethod(event, methods.device_id);
+    input.meta_state = env->CallIntMethod(event, methods.meta_state);
+    input.flags = env->CallIntMethod(event, methods.flags);
+    input.edge_flags = env->CallIntMethod(event, methods.edge_flags);
+    input.down_time = env->CallLongMethod(event, methods.down_time);
+    input.event_time = env->CallLongMethod(event, methods.event_time);
+    // The whole axis space: the platform keeps every axis an input device
+    // reports, and which ones matter is the archive's decision.
+    for (int axis = 0; axis < 64; ++axis) {
+        input.axes[axis] = env->CallFloatMethod(event, methods.axis_value, axis);
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return JNI_FALSE;
+    }
+    // A generic motion event still names one pointer on the platform, at the
+    // origin of the axis space; the archive reads the axes, not the pointer.
+    armbat::InputPointer pointer;
+    pointer.x = env->CallFloatMethod(event, methods.x, 0);
+    pointer.y = env->CallFloatMethod(event, methods.y, 0);
+    pointer.raw_x = pointer.x;
+    pointer.raw_y = pointer.y;
+    pointer.tool_type = env->CallIntMethod(event, methods.tool_type, 0);
+    input.pointers.push_back(pointer);
+    return armbat::GuestInputQueue::Instance().Push(std::move(input)) ? JNI_TRUE : JNI_FALSE;
+}
+
+// ---- Lenix client ---------------------------------------------------------
+//
+// The in-game overlay's knobs. The swap path reads them as atomics, so this
+// only stores the values; a change is in force from the next presented frame.
+extern "C" JNIEXPORT void JNICALL
+Java_dev_armbat_GuestNatives_lenix(JNIEnv*, jobject /*self*/, jint fps_limit, jboolean vsync,
+                                   jint priority) {
+    armbat::lenix::SetFpsLimit(static_cast<int>(fps_limit));
+    armbat::lenix::SetVsync(vsync == JNI_TRUE);
+    armbat::lenix::SetPriority(static_cast<int>(priority));
+}
+
+// Presented frames, which is what the HUD turns into FPS: it keeps the previous
+// count and the elapsed time and answers the difference.
+extern "C" JNIEXPORT jlong JNICALL
+Java_dev_armbat_GuestNatives_swaps(JNIEnv*, jobject /*self*/) {
+    return static_cast<jlong>(armbat::lenix::Swaps());
 }
 
 // Android's activity lifecycle, forwarded to the archive's callbacks in the
