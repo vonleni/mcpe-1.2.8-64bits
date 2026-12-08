@@ -25,7 +25,9 @@ class HleCall;
 // new thread makes it current, and a failure puts it back on the caller and
 // leaves the container on the direct path for good.
 //
-// Off unless `debug.armbat.renderbridge` is 2 (or starts with "thread"/"queue").
+// Off unless `debug.armbat.renderbridge` is 2 (or starts with "thread"/"queue"),
+// and refused even then: see ThreadRequested() in render_queue.cpp for the
+// measurement that took the mode off the table.
 // The direct path stays the default because every mistake in a queue like this is
 // a hang or a wrong-thread GL call, and none of it has been exercised on a device
 // yet.

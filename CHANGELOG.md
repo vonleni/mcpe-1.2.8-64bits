@@ -29,9 +29,10 @@ Todas as mudanças relevantes deste projeto. O formato segue
   por padrão): `debug.armbat.renderbridge=1` liga o `RenderBridge`, que guarda a
   janela com referência e geração próprias e faz `eglSwapBuffers` recusar o
   frame quando a superfície já foi destruída, em vez de entregar uma janela
-  morta ao driver. `=2` liga também o `RenderQueue`: o contexto EGL é movido
-  para uma thread de render no primeiro `eglMakeCurrent` e todo import gráfico
-  passa a ser executado nela, com o chamador bloqueado.
+  morta ao driver. `=2` ligava também o `RenderQueue`, que movia o contexto
+  para uma thread de render no primeiro `eglMakeCurrent`: em aparelho real ele
+  fez ~10 fps contra 60 do caminho direto e desenhou com artefatos, então o
+  pedido passou a ser recusado com aviso no log e o container fica direto.
 
 ### Alterado
 

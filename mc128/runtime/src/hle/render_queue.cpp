@@ -9,8 +9,15 @@
 namespace armbat {
 namespace {
 
-// Phase 3 of docs/PLAN-NATIVE-RENDER.md. `1` asks for the surface bridge alone,
-// `2` (or the words below) for the thread as well.
+// Phase 3 of docs/PLAN-NATIVE-RENDER.md. `1` asks for the surface bridge alone;
+// `2` (or the words below) used to ask for the render thread as well.
+//
+// On a real device (SM-A576B, Android 16) the thread measured about 10 fps
+// against the 60 fps of the direct path, and drew with artefacts: every graphics
+// import becomes a blocking round trip and a frame issues thousands of them, so
+// the queue costs far more than the swap it takes off the caller. Until the
+// queue carries whole batches instead of one call, the request is refused here
+// and the container stays direct.
 bool ThreadRequested() {
     // 92 is the platform's PROPERTY_VALUE_MAX, which the NDK no longer advertises
     // on every API level.
@@ -19,8 +26,14 @@ bool ThreadRequested() {
     if (length <= 0) {
         return false;
     }
-    return value[0] == '2' || value[0] == 't' || value[0] == 'T' || value[0] == 'q' ||
-           value[0] == 'Q';
+    const bool asked = value[0] == '2' || value[0] == 't' || value[0] == 'T' || value[0] == 'q' ||
+                       value[0] == 'Q';
+    if (asked) {
+        ARMBAT_LOG_WARN("Armbat",
+                        "render thread: refused, one round trip per import costs more than it "
+                        "saves; staying on the direct path");
+    }
+    return false;
 }
 
 }  // namespace
