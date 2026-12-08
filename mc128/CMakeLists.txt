@@ -67,6 +67,16 @@ set(Boost_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/boost" CACHE PATH
 set(Boost_NO_SYSTEM_PATHS ON CACHE BOOL "" FORCE)
 add_subdirectory(third_party/dynarmic EXCLUDE_FROM_ALL)
 
+# Dynarmic is the emulator's hot code: the register allocator, the IR passes and
+# the block emitter all run on the host for every guest block, and the JIT'ed
+# guest then calls into its memory callbacks. The vendored build sets no
+# optimisation level of its own, so it inherited this project's Debug flags (-O2,
+# see the top of this file); -O3 is measurable here and changes no behaviour.
+option(ARMBAT_OPTIMIZE "Build the hot code with -O3 and LTO (-ParmbatOptimize=OFF turns it off)" ON)
+if(ARMBAT_OPTIMIZE)
+    target_compile_options(dynarmic PRIVATE -O3)
+endif()
+
 # The selftest binary is cross-compiled for the device, so CTest cannot run it;
 # the suites are driven by the CLI over adb (see README). Keep the targets, drop
 # the testing machinery that would only ever report "exec format error".

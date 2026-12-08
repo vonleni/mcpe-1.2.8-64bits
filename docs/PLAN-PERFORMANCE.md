@@ -44,15 +44,31 @@ O [ZettaBridge](https://github.com/yxrxtskxy/mcpe-arm64) é a referência de
 tradução em processo e de metas para este jogo. A ideia não é copiar o código, é
 fechar a distância estrutural:
 
-| Item | Onde | Por quê |
-|---|---|---|
-| Page table no fastmem | `A32Machine::Config` hoje só passa `fastmem_pointer` | Sem tabela, um acesso a página nunca tocada vira SIGSEGV + recompilação do bloco. Com tabela, o bloco compila uma vez e o acesso resolve no próprio código |
-| Blocos maiores + inline cache de dispatch | `third_party/dynarmic` (o fork tem a branch `armbat-prelude`) | Menos retorno ao dispatcher por frame; hoje o block linking cobre só destino previsível |
-| `-O3` + LTO + PGO no `armbat_core` e no dynarmic | `runtime/CMakeLists.txt`, `CMakeLists.txt` | O caminho quente é C++ do runtime e do JIT; PGO com um trace de jogo real costuma dar 5–15% sozinho |
-| Diff contínuo contra o upstream (`dima-xd/armbat`) | `scripts/` | Cada otimização que o upstream faz chega de graça; hoje o fork divergiu sem um registro do que é local |
+| Item | Onde | Por quê | Estado |
+|---|---|---|---|
+| Page table no JIT | `GuestArena::EnableJitPageTable`, `A32Machine::Config` | Sem tabela, um acesso a página nunca tocada vira SIGSEGV + recompilação do bloco | **feito, opcional** (`debug.armbat.pagetable=1`) |
+| Blocos maiores + inline cache de dispatch | `third_party/dynarmic` (o fork tem a branch `armbat-prelude`) | Menos retorno ao dispatcher por frame; hoje o block linking cobre só destino previsível | pendente |
+| `-O3` + LTO no `armbat_core` e no dynarmic | `runtime/CMakeLists.txt`, `CMakeLists.txt` | O caminho quente é C++ do runtime e do JIT | **feito** (padrão ligado, `-ParmbatOptimize=OFF` reproduz o build antigo) |
+| PGO | `ARMBAT_PGO=generate` / `use` | 5–15% com um trace de jogo real | infraestrutura pronta, falta a rodada instrumentada no aparelho |
+| Diff contínuo contra o upstream (`dima-xd/armbat`) | `scripts/` | Cada otimização que o upstream faz chega de graça; hoje o fork divergiu sem um registro do que é local | pendente |
+
+Sobre a page table, o que o código do dynarmic mostra (e que muda a expectativa
+do plano): com `fastmem_pointer` configurado, ele **nunca** consulta a tabela —
+`ShouldFastmem` vem primeiro, e só um site que já deu fault é recompilado para o
+caminho da tabela. O acesso por fastmem é um único `LDR/STR [base + addr]`; pela
+tabela é `UBFX + LDR + CBZ (+ AND)`. Ou seja, a tabela não acelera o caminho
+quente nesta arena de 4 GiB espelhada: ela só troca, para sites que faultaram, a
+chamada ao host por três instruções. Por isso ficou **opcional e desligada por
+padrão**, com o A/B pronto (`./scripts/bench.sh --pagetable`) em vez de virar
+padrão por fé.
 
 Gate: perfil antes/depois dos dois builds com a mesma cena, mesma resolução e
 mesmo limite de FPS, no aparelho forte (onde a CPU é o limite) e no fraco.
+Bancada pronta em `scripts/bench.sh` (amostras na mesma sessão, FPS pelo contador
+de swaps e CPU por frame). Medido até agora, no SM-A576B, build `-O2` sem LTO,
+tela do jogo com 8 chunks: **89,4 / 71,6 / 69,6 FPS** e **16,6 / 18,2 / 21,1 ms
+de CPU por frame** em três amostras de 30 s. A rodada do build `-O3`+LTO ficou
+pendente (o aparelho foi desconectado no meio), então não há ganho a reportar.
 
 ### L2 — Onde o thread roda · feito (base)
 
@@ -196,6 +212,12 @@ Ver [PERFORMANCE-REVIEW.md](PERFORMANCE-REVIEW.md#como-medir-o-que-falta-para-de
 - Afinidade do thread que apresenta (L2, com opção no painel).
 - Fastmem com endereço direto, block linking, dispatch por índice, code cache de
   128 MB, pós-processamento desligado por padrão, `SurfaceView` sem cópia.
+- `-O3` + LTO (thin) no container e no dynarmic, com PGO pronto para a rodada
+  instrumentada.
+- Bancada de medir (`scripts/bench.sh`) e o inventário da ABI que o jogo exige
+  (`scripts/hle-surface.sh`, `docs/HLE-SURFACE.md`): 281 imports vão para o HLE,
+  68 para o sysroot, 83 se resolvem entre os `.so`, e 505 dos 828 handlers do HLE
+  nunca são chamados pelo Minecraft.
 - Medição: contador de swaps, perfil por import, Tracy opcional.
 
 O resto deste documento é o caminho entre este ponto e as metas da seção 1.

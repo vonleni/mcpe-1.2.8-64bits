@@ -109,6 +109,27 @@ maior ganho isolado em ambientes de teste. O ZettaBridge já possui backend x64 
 Dynarmic (usado no build de testes dele); falta empacotar o app com
 `abiFilters += "x86_64"`.
 
+## Bancada de medir
+
+`scripts/bench.sh` mede o container no aparelho sem nenhuma ferramenta externa:
+o FPS sai do contador de swaps que o próprio runtime incrementa, e o custo de CPU
+por frame sai de `/proc/<pid>/stat` do processo `:guest` (todos os threads). Com
+vsync ligado o FPS satura no painel, então o número que compara builds é o CPU
+por frame.
+
+```bash
+./scripts/bench.sh 30 --samples 3 --label antes     # 3 amostras, mesma sessão
+./scripts/bench.sh 30 --pagetable                   # A/B da page table do JIT
+./scripts/bench.sh 30 --settle 60                   # esperar mais o carregamento
+```
+
+Para comparar flags de compilação, o mesmo comando nos dois builds:
+
+```bash
+./gradlew :app:assembleDebug -ParmbatOptimize=OFF   # -O2 sem LTO (o de antes)
+./gradlew :app:assembleDebug                        # -O3 + LTO (o de agora)
+```
+
 ## Perfil
 
 O build aceita Tracy (`third_party/tracy`). Para perfil de CPU:

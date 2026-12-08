@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -131,6 +132,28 @@ public:
     std::byte* Ptr(std::uint32_t addr) { return base_ + addr; }
     const std::byte* Ptr(std::uint32_t addr) const { return base_ + addr; }
 
+    // --- JIT inline page table ------------------------------------------------
+    //
+    // Opt-in (debug.armbat.pagetable=1), and off by default because it is not a
+    // win on this arena: a 4 GiB reservation mirrored at a fixed offset makes the
+    // fastmem access a single LDR/STR [base + addr], while the page table pays an
+    // UBFX + LDR + CBZ on every access. What the table does buy is the *fallback*
+    // path: a site where fastmem faulted is recompiled against the table instead
+    // of the memory callbacks, so the block still runs without leaving the JIT.
+    // Whether that matters at all is a measurement, which is why the switch
+    // exists.
+    //
+    // 4 KiB is the JIT's page size (Dynarmic::A32::UserConfig::PAGE_BITS), so the
+    // table is only usable when the host page size is 4096 -- EnableJitPageTable
+    // refuses otherwise.
+    static constexpr std::size_t kJitPageShift = 12;
+    static constexpr std::size_t kJitPageTableEntries = std::size_t{1} << 20;
+    using JitPageTable = std::array<std::uint8_t*, kJitPageTableEntries>;
+
+    // Allocates the table and fills it from the pages already committed.
+    bool EnableJitPageTable();
+    JitPageTable* JitPages() { return jit_pages_.get(); }
+
 private:
     void Normalize();
 
@@ -157,6 +180,12 @@ private:
     // mutex on the hottest path in the emulator. Mapping still goes through the
     // range list below, which is what MappedEnd answers from.
     std::unique_ptr<std::atomic<std::uint8_t>[]> pages_;
+    // One host pointer per guest page for the JIT, in the arena's absolute-offset
+    // form: every committed entry is the arena base, because the JIT adds the
+    // guest address to it. Only null/non-null carries information here; the
+    // array exists so a block that already faults once does not pay a host call
+    // on every later access.
+    std::unique_ptr<JitPageTable> jit_pages_;
     // Guest threads map and query ranges concurrently: mmap from one thread while
     // another faults into the callbacks. Readers are the common case.
     mutable std::shared_mutex ranges_mutex_;

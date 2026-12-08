@@ -65,6 +65,15 @@ android {
                         } else {
                             "OFF"
                         },
+                    // -O3 + LTO are on by default; -ParmbatOptimize=OFF rebuilds
+                    // the way the container was built before them, so the two can
+                    // be measured against each other with scripts/bench.sh.
+                    "-DARMBAT_OPTIMIZE=" +
+                        if ((project.findProperty("armbatOptimize") as String?) == "OFF") {
+                            "OFF"
+                        } else {
+                            "ON"
+                        },
                 )
             }
         }

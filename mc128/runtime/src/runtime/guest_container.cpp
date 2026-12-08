@@ -21,6 +21,7 @@
 #include <dynarmic/interface/exclusive_monitor.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/system_properties.h>
 #include <unistd.h>
 #include <array>
 #include <memory>
@@ -240,6 +241,22 @@ struct GuestContainer::Impl {
         if (!arena.Ok()) {
             *error = arena.Error() != nullptr ? arena.Error() : "cannot reserve the arena";
             return false;
+        }
+        // A/B switch for the JIT's inline page table. Off unless asked, because
+        // the fastmem path is already a single LDR/STR against the mirrored arena
+        // and the table only changes what a *faulted* site does. It has to be on
+        // before the first Jit exists: the table pointer is read when the Jit is
+        // built.
+        {
+            char value[92] = {};
+            if (::__system_property_get("debug.armbat.pagetable", value) > 0 && value[0] == '1') {
+                if (arena.EnableJitPageTable()) {
+                    ARMBAT_LOG_INFO("Armbat", "arena: JIT page table enabled (4 KiB pages)");
+                } else {
+                    ARMBAT_LOG_WARN("Armbat",
+                                    "arena: JIT page table refused (the host page is not 4 KiB)");
+                }
+            }
         }
         if (!arena.Map(kTrapAddr, 0x1000) || !arena.Map(kMainStackAddr, kMainStackSize) ||
             !arena.Map(kDataAddr, 0x1000)) {

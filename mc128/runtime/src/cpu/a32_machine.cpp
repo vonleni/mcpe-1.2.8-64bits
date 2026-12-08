@@ -708,6 +708,26 @@ struct A32Machine::Impl {
         if (config.fastmem && arena.Ok()) {
             user_config.fastmem_pointer = reinterpret_cast<std::uintptr_t>(arena.Base());
         }
+        // The inline page table is the *fallback* the fastmem sites get
+        // recompiled against when they fault: with both configured, the steady
+        // state is still one LDR/STR [base + addr], and a block that has faulted
+        // once stops calling into the container for every later access. It is
+        // opt-in (debug.armbat.pagetable=1) because on a fully mirrored arena the
+        // table itself has nothing to add to the fast path.
+        if (auto* pages = arena.JitPages(); pages != nullptr) {
+            static_assert(GuestArena::kJitPageTableEntries ==
+                              Dynarmic::A32::UserConfig::NUM_PAGE_TABLE_ENTRIES,
+                          "the arena's table must have one entry per JIT page");
+            user_config.page_table = pages;
+            // Every committed entry is the arena base; the JIT adds the guest
+            // address to it.
+            user_config.absolute_offset_page_table = true;
+            // An access that straddles two pages is the one case the table cannot
+            // answer alone: the entry belongs to the first page and the bytes may
+            // spill into an uncommitted second one, so those go to the callbacks.
+            user_config.detect_misaligned_access_via_page_table = 8 | 16 | 32 | 64;
+            user_config.only_detect_misalignment_via_page_table_on_page_boundary = true;
+        }
         if (!config.block_linking) {
             user_config.optimizations &= ~Dynarmic::OptimizationFlag::BlockLinking;
         }

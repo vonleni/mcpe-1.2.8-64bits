@@ -58,6 +58,54 @@ target_compile_features(armbat_core PUBLIC cxx_std_20)
 # JNI functions, so dead code and the symbol table can be trimmed at link time.
 target_compile_options(armbat_core PRIVATE
     -ffunction-sections -fdata-sections -fvisibility=hidden)
+
+# The frame path is this file plus Dynarmic's interpreter and register allocator:
+# every one of those is compiled C++ that runs on every guest block, so the
+# optimisation level is a frame-time setting, not a preference. -O3 is safe here
+# (no -ffast-math: the guest's floats are the guest's floats). LTO and PGO follow
+# from the options below.
+option(ARMBAT_OPTIMIZE "Build the hot code with -O3 and LTO" ON)
+if(ARMBAT_OPTIMIZE)
+    target_compile_options(armbat_core PRIVATE -O3)
+endif()
+
+# LTO across the container and Dynarmic: a guest block calls into the runtime's
+# memory callbacks and its HLE trampolines thousands of times per frame, and
+# without LTO each of those is a call the compiler could not see through.
+option(ARMBAT_LTO "Link-time optimisation for the container and Dynarmic" ON)
+if(ARMBAT_LTO AND ARMBAT_OPTIMIZE)
+    set_property(TARGET armbat_core PROPERTY INTERPROCEDURAL_OPTIMIZATION ON)
+    if(TARGET dynarmic)
+        set_property(TARGET dynarmic PROPERTY INTERPROCEDURAL_OPTIMIZATION ON)
+    endif()
+endif()
+
+# PGO is a three-step measurement, not a build flag: build with `generate`, run
+# the game on the device so the profile is written, then build with `use`. The
+# profile directory has to survive between the two builds, which is why the path
+# is an option instead of a temp file.
+#   cmake -DARMBAT_PGO=generate -DARMBAT_PGO_PROFILE=<dir>
+#   ...install/run... then
+#   cmake -DARMBAT_PGO=use      -DARMBAT_PGO_PROFILE=<dir>
+set(ARMBAT_PGO "off" CACHE STRING "Profile-guided optimisation: off, generate or use")
+set(ARMBAT_PGO_PROFILE "" CACHE STRING "Directory the PGO profile is written to and read from")
+if(NOT ARMBAT_PGO STREQUAL "off")
+    if(ARMBAT_PGO_PROFILE STREQUAL "")
+        message(FATAL_ERROR "ARMBAT_PGO needs ARMBAT_PGO_PROFILE")
+    endif()
+    if(ARMBAT_PGO STREQUAL "generate")
+        target_compile_options(armbat_core PRIVATE "-fprofile-generate=${ARMBAT_PGO_PROFILE}")
+        target_link_options(armbat_core PRIVATE "-fprofile-generate=${ARMBAT_PGO_PROFILE}")
+    elseif(ARMBAT_PGO STREQUAL "use")
+        target_compile_options(armbat_core PRIVATE "-fprofile-use=${ARMBAT_PGO_PROFILE}"
+                                                    -fprofile-correction
+                                                    -Wno-profile-instr-out-of-date
+                                                    -Wno-profile-instr-unprofiled)
+        target_link_options(armbat_core PRIVATE "-fprofile-use=${ARMBAT_PGO_PROFILE}")
+    else()
+        message(FATAL_ERROR "ARMBAT_PGO must be off, generate or use")
+    endif()
+endif()
 add_dependencies(armbat_core guest_unwind guest_sysroot)
 
 # The profiler is a build-time switch, not a runtime one: with it off the zones

@@ -71,6 +71,13 @@ bool GuestArena::Map(std::uint32_t addr, std::uint64_t len) {
     // mapped must be able to touch it.
     for (std::uint64_t index = start / page; index < end / page; ++index) {
         pages_[index].store(kPageReadWrite, std::memory_order_release);
+        // Same order for the JIT's table: with the absolute-offset form the
+        // entry is the arena base and the JIT adds the guest address, so a page
+        // only has to say whether it may be touched at all.
+        if (jit_pages_ != nullptr) {
+            __atomic_store_n(&(*jit_pages_)[index],
+                             reinterpret_cast<std::uint8_t*>(base_), __ATOMIC_RELEASE);
+        }
     }
     {
         const std::unique_lock lock(ranges_mutex_);
@@ -95,6 +102,28 @@ bool GuestArena::Map(std::uint32_t addr, std::uint64_t len) {
     return true;
 }
 
+bool GuestArena::EnableJitPageTable() {
+    if (!Ok() || jit_pages_ != nullptr) {
+        return jit_pages_ != nullptr;
+    }
+    // The JIT's page size is fixed at 4 KiB, so a 16 KiB-page host could not be
+    // described by this table at all.
+    if (page_shift_ != kJitPageShift) {
+        return false;
+    }
+    // Zeroed on construction: every entry starts as "not committed", which is
+    // what the JIT reads as "use the callbacks".
+    jit_pages_ = std::make_unique<JitPageTable>();
+    std::uint8_t* const base = reinterpret_cast<std::uint8_t*>(base_);
+    for (std::uint64_t index = 0; index < kJitPageTableEntries; ++index) {
+        const std::uint8_t state = pages_[index].load(std::memory_order_acquire);
+        if (state == kPageReadWrite || state == kPageReadOnly) {
+            (*jit_pages_)[index] = base;
+        }
+    }
+    return true;
+}
+
 bool GuestArena::Unmap(std::uint32_t addr, std::uint64_t len) {
     if (!Ok() || len == 0) {
         return false;
@@ -111,6 +140,10 @@ bool GuestArena::Unmap(std::uint32_t addr, std::uint64_t len) {
     // usable while it is already PROT_NONE.
     for (std::uint64_t index = start / page; index < end / page; ++index) {
         pages_[index].store(kPageFree, std::memory_order_release);
+        if (jit_pages_ != nullptr) {
+            __atomic_store_n(&(*jit_pages_)[index], static_cast<std::uint8_t*>(nullptr),
+                             __ATOMIC_RELEASE);
+        }
     }
     if (mprotect(base_ + start, static_cast<std::size_t>(end - start), PROT_NONE) != 0) {
         return false;
