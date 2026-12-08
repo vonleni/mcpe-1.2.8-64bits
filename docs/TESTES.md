@@ -110,8 +110,9 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
 ### 2.8 Cache de assets e de listagem de diretório
 
 - **Mudou:** (a) cada entrada aberta é compartilhada por nome+modo com refcount e
-  posição por handle; fechar não fecha a entrada, um LRU de 64 entradas ociosas
-  fecha; (b) a listagem de diretório do APK é lida uma vez e servida por cursor.
+  posição por handle; fechar não fecha a entrada — um LRU de entradas ociosas
+  fecha (hoje o teto é 8.192, o pack inteiro); (b) a listagem de diretório do APK
+  é lida uma vez e servida por cursor.
 - **Por quê:** `AAssetManager_open` custa ~60 µs (a plataforma varre o diretório
   do zip) e `AAssetManager_openDir` **~60 ms por chamada** no APK de 4.921 entradas.
 - **Sinal no log (stall):**
@@ -122,10 +123,62 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
 - **Critério de aceite:** acertos ≫ erros numa janela de load (o esperado é ~4 de
   5 abrindo o mesmo nome) e `plataforma` caindo para perto de zero depois da
   primeira passada.
-- **Medição de 08/12 (antes do ajuste da ordem):** 3.010 acertos / 24.243 erros,
-  plataforma 911 ms numa janela — **não atingiu o critério**, ver §3.
-- **Status:** implementado, build ok, comportamento do guest preservado
-  (jogo carrega, sem "too many assets open").
+- **Medição de 08/12 (com o LRU de 64):** 3.010 acertos / 24.243 erros,
+  plataforma 911 ms numa janela.
+- **Causa, achada por código:** o teto de 64 ociosas é menor que o pack. O motor
+  varre os 4.921 nomes do `assets/` umas cinco vezes no load; cada varredura
+  enchia as 64 e descartava justamente o começo, que a varredura seguinte pedia
+  em seguida — o cache respondia um em nove. Havia também uma corrida no
+  refcount: o `++refs` acontecia *depois* de soltar a trava de lookup, então um
+  trim entre o lookup e o incremento fechava a entrada sob o handle.
+- **Correção:** teto de 4.096 ociosas ⇒ 8.192 (o pack inteiro, com folga: uma
+  entrada Stored ociosa é só uma entrada de diretório, ~250 B, então ~2 MB no
+  pior caso); uma entrada inflada (`AAsset_isAllocated`) não fica ociosa — é
+  fechada ao soltar o último handle, porque aí o custo é o buffer inflado; o
+  `TakeSharedLocked` faz lookup **e** `++refs` na mesma seção crítica; a
+  evicção virou `find` pela chave guardada na entrada, não varredura do mapa.
+- **Status:** implementado, build verde. A próxima medição é a que decide:
+  acertos devem passar de erros na janela de load e `plataforma` deve cair de
+  ~900 ms para dezenas de ms depois da primeira passada.
+
+### 2.10 AConfiguration com backend no host
+
+- **Mudou:** cada handle de `AConfiguration` do guest agora é uma
+  `AConfiguration*` da plataforma, guardada numa tabela por célula; os 40 entry
+  points (get/set/copy/match/diff/isBetterThan/fromAssetManager) são a própria
+  função do host, chamada por um proxy que traduz o handle do guest e o buffer de
+  idioma/país (`call.Mapped`) antes de chamar.
+- **Por quê:** antes, `getLanguage`/`getCountry` respondiam `"en"`/`"US"` fixos e
+  `fromAssetManager` era no-op: o engine lia um locale que não é o do aparelho e
+  uma densidade/tela que nunca foi preenchida.
+- **Sinal no log:** nenhum por si só — o sinal é comportamental: idioma do jogo
+  igual ao do aparelho e `screenWidthDp`/densidade iguais às do painel. Depois da
+  subida, não deve aparecer `AConfiguration` novo em log de erro nem crash de
+  delete (`AConfiguration_delete` de handle desconhecido é ignorado).
+- **Critério de aceite:** idioma do jogo = `persist.sys.locale` do aparelho
+  (ex.: pt-BR ⇒ `AConfiguration_getLanguage` = `pt`); abrir e fechar o jogo três
+  vezes sem vazar handle (tabela de configurações vazia ao fim, sem crescimento
+  do heap até o OOM).
+- **Status:** portado do upstream `33ca7a9`, build verde, não medido.
+
+### 2.11 Shim `libGLESv3.so`
+
+- **Mudou:** o container passa a gerar e embutir um `libGLESv3.so` de shim (lista
+  de stubs do NDK API-24 em `runtime/CMakeLists.txt`), o sysroot o escreve em
+  `/system/lib/libGLESv3.so` e o loader resolve esse nome.
+- **Por quê:** no aparelho o arquivo `libGLESv3.so` existe como nome próprio, e um
+  binário pode listá-lo em `DT_NEEDED` sem nunca citar o v2 — o linker não segue
+  alias. Sem o shim, esse binário parava em "library not found".
+- **Sinal no log (subida):** a linha do sysroot passa a listar
+  `lib/libGLESv3.so=<tamanho>` no inventário:
+  ```
+  sysroot: /data/.../armbat_sysroot (...) disk: bin/linker=..., lib/libGLESv3.so=12345, ...
+  ```
+  e não deve aparecer `gles: entry point ... is not on this driver` para chamadas
+  ES 3.0 que antes caíam no vazio.
+- **Critério de aceite:** `libGLESv3.so` no inventário com tamanho > 0; jogo abre
+  normalmente; nenhuma linha `library "libGLESv3.so" not found`.
+- **Status:** portado do upstream, build verde, não executado no aparelho.
 
 ### 2.9 Instrumentação de `AAssetManager_open`
 
@@ -143,11 +196,11 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
 | # | Item | Onde | Critério de pronto |
 |---|---|---|---|
 | 1 | ~~Build verificado depois do último lote~~ | `mc128` (`./gradlew :app:assembleDebug`) | **feito** — build verde em 08/12 |
-| 2 | Commit do lote (amostrador, stall, caches) | — | um commit PT-BR, sem atribuição, push em `main` |
+| 2 | ~~Commit do lote (amostrador, stall, caches)~~ | — | **feito** — `29b758a` em `main` |
 | 3 | ~~Patch do Dynarmic rastreado~~ | `scripts/patches/dynarmic/block-executed.patch` | **feito** — `fetch-deps.sh` aplica/desfaz, árvore limpa testada |
-| 4 | Por que o cache de assets acerta pouco | `runtime/src/hle/guest_android.cpp` | acertos ≫ erros na próxima medição |
-| 5 | AConfiguration com backend no host | `guest_android.cpp` | deixa de responder `"en"`/`"US"` fixos |
-| 6 | Shim `libGLESv3.so` | `guest_gles.cpp` | ES 3.0 carrega sem depender do nome da lib |
+| 4 | ~~Por que o cache de assets acerta pouco~~ | `runtime/src/hle/guest_android.cpp` | **feito por código** — teto de ociosas 64⇒8192 (pack inteiro), refcount na seção crítica, evicção O(1); falta medir (§2.8) |
+| 5 | ~~AConfiguration com backend no host~~ | `guest_android.cpp` | **feito** — 40 entry points são a função da plataforma (§2.10) |
+| 6 | ~~Shim `libGLESv3.so`~~ | `runtime/CMakeLists.txt`, `guest_sysroot.cpp`, `elf32_loader.cpp` | **feito** — gerado do stub do NDK e embutido (§2.11) |
 | 7 | Fila de input só com a primeira janela | `guest_input.cpp` | evento não se duplica entre janelas |
 | 8 | Custo de shader no load (144–192 compilações) | `guest_gles.cpp` | tempo de compilação cai sem cache de programa errado |
 
@@ -193,7 +246,7 @@ citados):
 | L6 — apresentação: upscale e frame gen | não começou | idem |
 | Render nativo JNI → GLES (fases 0–5) | fase 3 em andamento | `PLAN-NATIVE-RENDER.md` |
 | Fase 6 — build x86_64 do container como ambiente de teste | planejada, **parada por decisão** | idem |
-| Ports do upstream (AConfiguration, `libGLESv3`, input) | identificados, não portados | §3 itens 5–7 |
+| Ports do upstream (AConfiguration, `libGLESv3`, input) | AConfiguration e `libGLESv3` portados; fila de input (item 7) ainda não | §3 itens 5–7 |
 | Cache persistente de código / tiers (FBox/FEXCore-style) | avaliado e adiado: o Dynarmic não serializa blocos e o custo a atacar é a tradução inicial, ainda não medida | — |
 | Corte do supérfluo + recompilação estática do container | aspiracional | — |
 

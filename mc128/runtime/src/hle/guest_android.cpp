@@ -1,5 +1,6 @@
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
+#include <android/configuration.h>
 #include <android/log.h>
 #include <sys/resource.h>
 #include <sys/system_properties.h>
@@ -16,12 +17,16 @@
 #include <cerrno>
 #include <cstdint>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <string>
+#include <tuple>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "armbat/a32_machine.h"
@@ -33,6 +38,7 @@
 #include "armbat/guest_kernel.h"
 #include "armbat/lenix.h"
 #include "armbat/guest_memory.h"
+#include "armbat/guest_properties.h"
 #include "armbat/guest_modules.h"
 #include "armbat/handles.h"
 #include "armbat/hle.h"
@@ -158,6 +164,14 @@ std::unordered_map<std::uint32_t, int> g_window_extra;
 // had to reproduce all of it, and every difference was a way for an archive to
 // be handed bytes the platform would not have handed it.
 
+// Every asset entry point can be reached from any guest thread at once: the
+// engine reads resource packs on a pool of its own. The vectors here are shared
+// state, and an unsynchronised push_back reallocating under another thread's
+// read is a use-after-free of the host heap, not a guest error.
+// Named for the profiler: every asset open takes this, and a pack being inflated
+// while the engine waits for its files is exactly the shape of a startup stall.
+ARMBAT_LOCKABLE(std::mutex, g_asset_mutex);
+
 // One open archive entry, shared by every guest handle that names it.
 //
 // The platform's open walks the archive's directory to find the entry, which
@@ -172,6 +186,9 @@ std::unordered_map<std::uint32_t, int> g_window_extra;
 struct SharedAsset {
     AAsset* asset = nullptr;
     std::string name;
+    // The cache key this entry lives under, so evicting it is a lookup and not a
+    // scan of every open asset.
+    std::string key;
     std::int64_t length = 0;
     // Where the platform's own reader stands, so a handle whose position differs
     // does not pay a seek before every read.
@@ -183,24 +200,40 @@ struct SharedAsset {
     std::mutex mutex;
 };
 
-// Idle entries kept open. Each is one directory entry's worth of container state,
-// and a stored entry holds no copy of the file at all; a compressed one keeps its
-// inflated buffer, which is why the idle set is bounded and evicted least
-// recently used.
-constexpr std::size_t kAssetCacheIdle = 64;
+// Idle entries kept open.
+//
+// The number is the working set, not a guess: the engine walks every entry of the
+// pack (4.921 in this archive) about five times while it loads, so a sweep has to
+// fit whole for the next one to hit. With the sixty-four this started as, each
+// sweep evicted what the next one was about to ask for and the cache answered one
+// open in nine -- the measurement that sent this back here.
+//
+// Keeping an idle entry is cheap because it is nothing but a directory entry: a
+// stored asset holds no copy of the file. A compressed one does hold its inflated
+// buffer, so those are not kept idle at all (see ReleaseShared).
+constexpr std::size_t kAssetCacheIdle = 8192;
 std::unordered_map<std::string, std::shared_ptr<SharedAsset>> g_asset_cache;
 std::uint64_t g_asset_cache_clock = 0;
+// Entries in the map with no handle holding them. Kept as a counter because the
+// trim runs on every close, and rescanning thousands of entries there would cost
+// more than the opens it saves.
+std::size_t g_asset_cache_idle = 0;
 
-// Closes and drops every idle (unreferenced) entry beyond the bound. The caller
-// holds g_asset_mutex.
-void TrimAssetCache() {
-    std::size_t idle = 0;
-    for (const auto& entry : g_asset_cache) {
-        if (entry.second->refs == 0) {
-            ++idle;
-        }
+// Drops one entry and closes what the platform gave us. The caller holds
+// g_asset_mutex and has already checked that no handle references it.
+void EvictShared(std::unordered_map<std::string, std::shared_ptr<SharedAsset>>::iterator it) {
+    const bool was_idle = it->second->refs == 0;
+    AAsset_close(it->second->asset);
+    g_asset_cache.erase(it);
+    if (was_idle && g_asset_cache_idle > 0) {
+        --g_asset_cache_idle;
     }
-    while (idle > kAssetCacheIdle) {
+}
+
+// Closes and drops idle (unreferenced) entries beyond the bound, oldest first. The
+// caller holds g_asset_mutex.
+void TrimAssetCache() {
+    while (g_asset_cache_idle > kAssetCacheIdle) {
         auto oldest = g_asset_cache.end();
         for (auto it = g_asset_cache.begin(); it != g_asset_cache.end(); ++it) {
             if (it->second->refs != 0) {
@@ -211,12 +244,54 @@ void TrimAssetCache() {
             }
         }
         if (oldest == g_asset_cache.end()) {
+            g_asset_cache_idle = 0;
             return;
         }
-        AAsset_close(oldest->second->asset);
-        g_asset_cache.erase(oldest);
-        --idle;
+        EvictShared(oldest);
     }
+}
+
+// Takes a reference to a cached entry. The caller holds g_asset_mutex, and the
+// reference is taken in the same critical section as the lookup on purpose: a
+// lookup that released the lock before counting would let a trim close the asset
+// under the handle that was about to use it.
+std::shared_ptr<SharedAsset> TakeSharedLocked(const std::string& key) {
+    const auto it = g_asset_cache.find(key);
+    if (it == g_asset_cache.end()) {
+        return nullptr;
+    }
+    SharedAsset& shared = *it->second;
+    if (shared.refs == 0 && g_asset_cache_idle > 0) {
+        --g_asset_cache_idle;
+    }
+    ++shared.refs;
+    shared.last_use = ++g_asset_cache_clock;
+    return it->second;
+}
+
+// Drops a reference. A released stored entry stays in the cache for the next sweep
+// of the pack; a released compressed one is closed at once, because keeping its
+// inflated buffer is the one thing an idle entry can cost real memory.
+void ReleaseShared(std::shared_ptr<SharedAsset> shared) {
+    const std::lock_guard table(g_asset_mutex);
+    if (shared->refs > 0) {
+        --shared->refs;
+    }
+    if (shared->refs != 0) {
+        return;
+    }
+    if (AAsset_isAllocated(shared->asset)) {
+        const auto it = g_asset_cache.find(shared->key);
+        if (it != g_asset_cache.end()) {
+            // Counted idle for the length of the eviction so the counter the trim
+            // keeps stays consistent with the map.
+            ++g_asset_cache_idle;
+            EvictShared(it);
+        }
+        return;
+    }
+    ++g_asset_cache_idle;
+    TrimAssetCache();
 }
 
 // One guest view of an open asset: the slot's serial, the guest's own position
@@ -265,13 +340,7 @@ struct ManagerEntry {
 
 std::vector<ManagerEntry> g_managers;
 
-// Every asset entry point can be reached from any guest thread at once: the
-// engine reads resource packs on a pool of its own. The vectors here are shared
-// state, and an unsynchronised push_back reallocating under another thread's
-// read is a use-after-free of the host heap, not a guest error.
-// Named for the profiler: every asset open takes this, and a pack being inflated
-// while the engine waits for its files is exactly the shape of a startup stall.
-ARMBAT_LOCKABLE(std::mutex, g_asset_mutex);
+
 
 // A handle that leaves the container is a table slot plus one, tagged with the
 // slot's serial, and never zero: the guest compares what the platform returned
@@ -994,6 +1063,90 @@ void DetachGuestLooperSource(std::uint32_t fd) {
     }
 }
 
+
+// ---- AConfiguration --------------------------------------------------------
+//
+// The guest's configurations are the host's own. Every field the platform can
+// store, compare and fill is therefore the platform's answer -- the fixed
+// "en"/"US" this replaced was wrong on any other phone, and a locale the engine
+// read from a dangling handle was worse.
+//
+// Every entry point holds the lock across its host call, so a delete on another
+// thread cannot free a configuration that is in use.
+ARMBAT_LOCKABLE(std::mutex, g_configuration_mutex);
+std::unordered_map<std::uint32_t, AConfiguration*> g_configurations;
+
+// Caller holds g_configuration_mutex. Null for a handle the table does not hold.
+AConfiguration* ConfigurationOf(std::uint32_t cell) {
+    const auto found = g_configurations.find(cell);
+    return found != g_configurations.end() ? found->second : nullptr;
+}
+
+// One argument of a forwarded call, read from its guest register. A guest
+// AConfiguration* is a handle and becomes the host configuration behind it. A
+// language or country code stays in guest memory and the host reads or writes
+// its two bytes in place. `known` drops to false for a handle the table does not
+// hold or a code that is not mapped.
+template <typename T>
+T ConfigurationArgument(HleCall& call, std::size_t index, bool& known) {
+    const std::uint32_t word = call.Arg(index);
+    if constexpr (std::is_same_v<T, AConfiguration*>) {
+        AConfiguration* const config = ConfigurationOf(word);
+        known = known && config != nullptr;
+        return config;
+    } else if constexpr (std::is_same_v<T, char*> || std::is_same_v<T, const char*>) {
+        const T code = reinterpret_cast<T>(call.Mapped(word, 2));
+        known = known && code != nullptr;
+        return code;
+    } else {
+        static_assert(std::is_same_v<T, std::int32_t>);
+        return static_cast<std::int32_t>(word);
+    }
+}
+
+// Calls the host's own function with the guest's arguments. An argument that
+// cannot be translated never reaches the host: the call answers zero, as a fresh
+// configuration reads.
+template <typename R, typename... A>
+void ForwardConfiguration(R (*function)(A...), HleCall& call) {
+    const std::lock_guard lock(g_configuration_mutex);
+    bool known = true;
+    const auto arguments = [&]<std::size_t... I>(std::index_sequence<I...>) {
+        return std::tuple<A...>{ConfigurationArgument<A>(call, I, known)...};
+    }(std::index_sequence_for<A...>{});
+    if constexpr (std::is_void_v<R>) {
+        if (known) {
+            std::apply(function, arguments);
+        }
+    } else {
+        call.Return(known ? static_cast<std::uint32_t>(std::apply(function, arguments)) : 0);
+    }
+}
+
+// The HLE handler for one host function.
+template <auto Function>
+void ConfigurationProxy(HleCall& call) {
+    ForwardConfiguration(Function, call);
+}
+
+// AConfiguration_diff cut to the bits API 24 reports, ACONFIGURATION_MCC through
+// ACONFIGURATION_SCREEN_ROUND. This host adds colour mode and grammatical gender,
+// which a guest of that level cannot name.
+std::int32_t GuestDiff(AConfiguration* first, AConfiguration* second) {
+    return AConfiguration_diff(first, second) & 0xffff;
+}
+
+// The API level the guest is told it runs on. A configuration the host fills names
+// this phone's level instead, contradicting ro.build.version.sdk.
+std::int32_t GuestSdkVersion() {
+    static const std::int32_t sdk = [] {
+        std::string value;
+        ResolveGuestProperty("ro.build.version.sdk", &value);
+        return static_cast<std::int32_t>(std::strtol(value.c_str(), nullptr, 10));
+    }();
+    return sdk;
+}
+
 void RegisterAndroidFunctions(HleRegistry& registry) {
     // ---- AAssetManager ----------------------------------------------------
     //
@@ -1067,11 +1220,9 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         AAsset* opened = nullptr;
         {
             const std::lock_guard table(g_asset_mutex);
-            const auto cached = g_asset_cache.find(cache_key);
-            if (cached != g_asset_cache.end()) {
+            shared = TakeSharedLocked(cache_key);
+            if (shared != nullptr) {
                 // The whole point: a repeat open never walks the archive.
-                shared = cached->second;
-                shared->last_use = ++g_asset_cache_clock;
                 armbat::stats::asset_cache_hits.fetch_add(1, std::memory_order_relaxed);
             }
         }
@@ -1099,20 +1250,20 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
             armbat::stats::asset_cache_misses.fetch_add(1, std::memory_order_relaxed);
             if (opened != nullptr) {
                 const std::lock_guard table(g_asset_mutex);
-                const auto raced = g_asset_cache.find(cache_key);
-                if (raced != g_asset_cache.end()) {
-                    // Another thread opened the same entry while this one was in
-                    // the platform: keep the one already cached.
+                // Another thread may have opened the same entry while this one was
+                // inside the platform: it wins, and this handle joins it.
+                shared = TakeSharedLocked(cache_key);
+                if (shared != nullptr) {
                     AAsset_close(opened);
                     opened = nullptr;
-                    shared = raced->second;
-                    shared->last_use = ++g_asset_cache_clock;
                 } else {
                     shared = std::make_shared<SharedAsset>();
                     shared->asset = opened;
                     shared->name = name;
+                    shared->key = cache_key;
                     shared->length = AAsset_getLength64(opened);
                     shared->last_use = ++g_asset_cache_clock;
+                    shared->refs = 1;
                     g_asset_cache.emplace(cache_key, shared);
                 }
             }
@@ -1134,10 +1285,8 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
             call.Return(0);
             return;
         }
-        {
-            const std::lock_guard table(g_asset_mutex);
-            ++shared->refs;
-        }
+        // The reference was taken with the lookup (or with the insertion above),
+        // so from here on every exit path has to release exactly one.
         // A closed slot is a free one. The engine opens thousands of assets and
         // closes them as it goes, so without reuse the table grows with every
         // file the archive holds.
@@ -1152,12 +1301,7 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         // take more assets open at once than the platform has descriptors, and
         // aliasing two of them is worse than answering failure.
         if (slot >= kAssetSlotMask) {
-            {
-                const std::lock_guard table(g_asset_mutex);
-                if (shared->refs > 0) {
-                    --shared->refs;
-                }
-            }
+            ReleaseShared(shared);
             Log("asset: too many assets open at once");
             call.Return(0);
             return;
@@ -1473,13 +1617,7 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         // and opens the same file again a moment later, and the walk to find it
         // is the expensive half. TrimAssetCache closes the idle ones.
         if (holder.shared != nullptr) {
-            {
-                const std::lock_guard table(g_asset_mutex);
-                if (holder.shared->refs > 0) {
-                    --holder.shared->refs;
-                }
-                TrimAssetCache();
-            }
+            ReleaseShared(holder.shared);
             holder.shared.reset();
         }
         holder.closed = true;
@@ -1576,17 +1714,116 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
     });
 
     // ---- AConfiguration ---------------------------------------------------
+    // Each guest configuration is a host one, so the platform stores, compares
+    // and fills every field. The AssetManager the archive opened is configured
+    // for the guest's screen (ApkResources.kt): native code reads what its Java
+    // reads.
     registry.Add("AConfiguration_new", [&registry](HleCall& call) {
-        call.Return(registry.AllocateData(8));
+        AConfiguration* const config = AConfiguration_new();
+        const std::uint32_t cell = config != nullptr ? registry.AllocateData(8) : 0;
+        if (cell == 0) {
+            if (config != nullptr) {
+                AConfiguration_delete(config);
+            }
+            call.Return(0);
+            return;
+        }
+        const std::lock_guard lock(g_configuration_mutex);
+        g_configurations[cell] = config;
+        call.Return(cell);
     });
-    registry.Add("AConfiguration_delete", [](HleCall&) {});
-    registry.Add("AConfiguration_fromAssetManager", [](HleCall& call) { call.Return(0); });
-    for (const char* name : {"AConfiguration_getLanguage", "AConfiguration_getCountry"}) {
-        const bool language = std::strcmp(name, "AConfiguration_getLanguage") == 0;
-        registry.Add(name, [language](HleCall& call) {
-            const char* text = language ? "en" : "US";
-            call.CopyOut(call.Arg(1), text, 2);
-        });
+    registry.Add("AConfiguration_delete", [&registry](HleCall& call) {
+        AConfiguration* config = nullptr;
+        {
+            const std::lock_guard lock(g_configuration_mutex);
+            const auto found = g_configurations.find(call.Arg(0));
+            if (found == g_configurations.end()) {
+                return;
+            }
+            config = found->second;
+            g_configurations.erase(found);
+        }
+        AConfiguration_delete(config);
+        registry.ReleaseData(call.Arg(0));
+    });
+    registry.Add("AConfiguration_fromAssetManager", [](HleCall& call) {
+        AAssetManager* manager = nullptr;
+        {
+            const std::lock_guard table(g_asset_mutex);
+            manager = ManagerOf(call.Arg(1));
+        }
+        const std::lock_guard lock(g_configuration_mutex);
+        AConfiguration* const config = ConfigurationOf(call.Arg(0));
+        if (config == nullptr || manager == nullptr) {
+            return;
+        }
+        AConfiguration_fromAssetManager(config, manager);
+        AConfiguration_setSdkVersion(config, GuestSdkVersion());
+    });
+    registry.Add("AConfiguration_isBetterThan", [](HleCall& call) {
+        const std::lock_guard lock(g_configuration_mutex);
+        AConfiguration* const base = ConfigurationOf(call.Arg(0));
+        AConfiguration* const test = ConfigurationOf(call.Arg(1));
+        // A null request is legal: the platform then ranks by specificity alone.
+        AConfiguration* const requested = ConfigurationOf(call.Arg(2));
+        const bool known = base != nullptr && test != nullptr &&
+                           (requested != nullptr || call.Arg(2) == 0);
+        call.Return(known ? static_cast<std::uint32_t>(
+                                AConfiguration_isBetterThan(base, test, requested))
+                          : 0);
+    });
+    // Everything else is the host's own function behind the proxy.
+    static constexpr std::pair<const char*, void (*)(HleCall&)> kForwarded[] = {
+        {"AConfiguration_copy", ConfigurationProxy<AConfiguration_copy>},
+        {"AConfiguration_diff", ConfigurationProxy<GuestDiff>},
+        {"AConfiguration_match", ConfigurationProxy<AConfiguration_match>},
+        {"AConfiguration_getMcc", ConfigurationProxy<AConfiguration_getMcc>},
+        {"AConfiguration_setMcc", ConfigurationProxy<AConfiguration_setMcc>},
+        {"AConfiguration_getMnc", ConfigurationProxy<AConfiguration_getMnc>},
+        {"AConfiguration_setMnc", ConfigurationProxy<AConfiguration_setMnc>},
+        {"AConfiguration_getLanguage", ConfigurationProxy<AConfiguration_getLanguage>},
+        {"AConfiguration_setLanguage", ConfigurationProxy<AConfiguration_setLanguage>},
+        {"AConfiguration_getCountry", ConfigurationProxy<AConfiguration_getCountry>},
+        {"AConfiguration_setCountry", ConfigurationProxy<AConfiguration_setCountry>},
+        {"AConfiguration_getOrientation", ConfigurationProxy<AConfiguration_getOrientation>},
+        {"AConfiguration_setOrientation", ConfigurationProxy<AConfiguration_setOrientation>},
+        {"AConfiguration_getTouchscreen", ConfigurationProxy<AConfiguration_getTouchscreen>},
+        {"AConfiguration_setTouchscreen", ConfigurationProxy<AConfiguration_setTouchscreen>},
+        {"AConfiguration_getDensity", ConfigurationProxy<AConfiguration_getDensity>},
+        {"AConfiguration_setDensity", ConfigurationProxy<AConfiguration_setDensity>},
+        {"AConfiguration_getKeyboard", ConfigurationProxy<AConfiguration_getKeyboard>},
+        {"AConfiguration_setKeyboard", ConfigurationProxy<AConfiguration_setKeyboard>},
+        {"AConfiguration_getNavigation", ConfigurationProxy<AConfiguration_getNavigation>},
+        {"AConfiguration_setNavigation", ConfigurationProxy<AConfiguration_setNavigation>},
+        {"AConfiguration_getKeysHidden", ConfigurationProxy<AConfiguration_getKeysHidden>},
+        {"AConfiguration_setKeysHidden", ConfigurationProxy<AConfiguration_setKeysHidden>},
+        {"AConfiguration_getNavHidden", ConfigurationProxy<AConfiguration_getNavHidden>},
+        {"AConfiguration_setNavHidden", ConfigurationProxy<AConfiguration_setNavHidden>},
+        {"AConfiguration_getSdkVersion", ConfigurationProxy<AConfiguration_getSdkVersion>},
+        {"AConfiguration_setSdkVersion", ConfigurationProxy<AConfiguration_setSdkVersion>},
+        {"AConfiguration_getScreenSize", ConfigurationProxy<AConfiguration_getScreenSize>},
+        {"AConfiguration_setScreenSize", ConfigurationProxy<AConfiguration_setScreenSize>},
+        {"AConfiguration_getScreenLong", ConfigurationProxy<AConfiguration_getScreenLong>},
+        {"AConfiguration_setScreenLong", ConfigurationProxy<AConfiguration_setScreenLong>},
+        {"AConfiguration_getUiModeType", ConfigurationProxy<AConfiguration_getUiModeType>},
+        {"AConfiguration_setUiModeType", ConfigurationProxy<AConfiguration_setUiModeType>},
+        {"AConfiguration_getUiModeNight", ConfigurationProxy<AConfiguration_getUiModeNight>},
+        {"AConfiguration_setUiModeNight", ConfigurationProxy<AConfiguration_setUiModeNight>},
+        {"AConfiguration_getScreenWidthDp", ConfigurationProxy<AConfiguration_getScreenWidthDp>},
+        {"AConfiguration_setScreenWidthDp", ConfigurationProxy<AConfiguration_setScreenWidthDp>},
+        {"AConfiguration_getScreenHeightDp", ConfigurationProxy<AConfiguration_getScreenHeightDp>},
+        {"AConfiguration_setScreenHeightDp", ConfigurationProxy<AConfiguration_setScreenHeightDp>},
+        {"AConfiguration_getSmallestScreenWidthDp",
+         ConfigurationProxy<AConfiguration_getSmallestScreenWidthDp>},
+        {"AConfiguration_setSmallestScreenWidthDp",
+         ConfigurationProxy<AConfiguration_setSmallestScreenWidthDp>},
+        {"AConfiguration_getLayoutDirection",
+         ConfigurationProxy<AConfiguration_getLayoutDirection>},
+        {"AConfiguration_setLayoutDirection",
+         ConfigurationProxy<AConfiguration_setLayoutDirection>},
+    };
+    for (const auto& [name, function] : kForwarded) {
+        registry.Add(name, function);
     }
 
     // ---- window and activity ---------------------------------------------

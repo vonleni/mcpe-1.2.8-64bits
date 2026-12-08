@@ -434,8 +434,8 @@ add_custom_target(guest_sysroot DEPENDS ${_sysroot_header_list} "${_boot_header}
 # the generator, because no NDK stub carries it.
 set(_shim_work "${CMAKE_BINARY_DIR}/shims")
 set(_shim_libraries
-    libEGL libGLESv1_CM libGLESv2 libandroid libjnigraphics liblog libOpenSLES libart libdvm
-    libtsec_wrapper)
+    libEGL libGLESv1_CM libGLESv2 libGLESv3 libandroid libjnigraphics liblog libOpenSLES libart
+    libdvm libtsec_wrapper)
 set(_shim_outputs "")
 # The generator reads the NDK stubs; a re-installed NDK has to rebuild the shims.
 set(_shim_stub_deps "")
@@ -462,6 +462,7 @@ set(_shim_embeds
     "libEGL:libegl:kEgl"
     "libGLESv1_CM:libglesv1:kGlesv1"
     "libGLESv2:libglesv2:kGlesv2"
+    "libGLESv3:libglesv3:kGlesv3"
     "libandroid:libandroid:kAndroid"
     "libjnigraphics:libjnigraphics:kJnigraphics"
     "liblog:liblog:kLog"
