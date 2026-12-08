@@ -6,6 +6,8 @@
 #include <android/native_window_jni.h>
 
 #include "armbat/render_bridge.h"
+#include "armbat/guest_arena.h"
+#include "armbat/guest_heap.h"
 
 #include "armbat/log.h"
 
@@ -1237,6 +1239,74 @@ Java_dev_armbat_GuestNatives_feedMouse(JNIEnv*, jobject /*self*/, jint button, j
         }
     }
     return JNI_TRUE;
+}
+
+// ---- teclado do motor -----------------------------------------------------
+//
+// O 1.2.8 é legacy: `Keyboard::_inputs` é um std::vector de eventos de 12
+// bytes (evento, tecla, controllerId), como em symbols.h do mcpelauncher. O
+// motor troca para o modo teclado-e-mouse quando vê eventos de teclado; sem
+// isso o Mouse::feed move o cursor do menu, mas o mundo continua em toque.
+// O buffer do vetor é alocado no heap do guest, então o ponteiro continua
+// válido no espaço do guest.
+extern "C" JNIEXPORT void JNICALL
+Java_dev_armbat_GuestNatives_feedKey(JNIEnv*, jobject /*self*/, jint key, jint down) {
+    if (!g_container) {
+        return;
+    }
+    static std::uint32_t inputs = 0;
+    static std::uint32_t states = 0;
+    static std::uint32_t controller = 0;
+    static std::uint32_t buffer = 0;
+    static std::uint32_t capacity = 0;
+    if (inputs == 0) {
+        inputs = g_container->Export("_ZN8Keyboard7_inputsE");
+        states = g_container->Export("_ZN8Keyboard7_statesE");
+        controller = g_container->Export("_ZN8Keyboard17_gameControllerIdE");
+        ARMBAT_LOG_INFO("Armbat", "input: Keyboard inputs=0x%08x states=0x%08x",
+                        static_cast<unsigned>(inputs), static_cast<unsigned>(states));
+    }
+    if (inputs == 0 || states == 0) {
+        return;
+    }
+    armbat::GuestArena& arena = g_container->Arena();
+    auto* vector = reinterpret_cast<std::uint32_t*>(arena.Ptr(inputs));
+    std::uint32_t begin = vector[0];
+    std::uint32_t end = vector[1];
+    std::uint32_t cap = vector[2];
+    // O vetor encolhendo entre duas teclas prova que o motor consumiu eventos.
+    static int writes = 0;
+    if (writes < 6) {
+        ++writes;
+        ARMBAT_LOG_INFO("Armbat", "input: Keyboard key=%d begin=%u end=%u cap=%u",
+                        static_cast<int>(key), static_cast<unsigned>(begin),
+                        static_cast<unsigned>(end), static_cast<unsigned>(cap));
+    }
+    if (cap == 0 || end + 12 > cap) {
+        if (buffer == 0) {
+            capacity = 4096;
+            buffer = g_container->Heap().Allocate(capacity);
+        }
+        if (buffer == 0) {
+            return;
+        }
+        const std::uint32_t count = end > begin ? end - begin : 0;
+        if (begin != 0 && count != 0 && count <= capacity) {
+            std::memcpy(arena.Ptr(buffer), arena.Ptr(begin), count);
+        }
+        vector[0] = buffer;
+        vector[1] = buffer + (count <= capacity ? count : 0);
+        vector[2] = buffer + capacity;
+        end = vector[1];
+    }
+    auto* event = reinterpret_cast<std::int32_t*>(arena.Ptr(end));
+    event[0] = down ? 1 : 0;
+    event[1] = key & 0xff;
+    event[2] = controller != 0
+                   ? *reinterpret_cast<std::int32_t*>(arena.Ptr(controller))
+                   : 0;
+    vector[1] = end + 12;
+    *reinterpret_cast<std::int32_t*>(arena.Ptr(states + (key & 0xff) * 4)) = down ? 1 : 0;
 }
 
 // ---- Lenix client ---------------------------------------------------------

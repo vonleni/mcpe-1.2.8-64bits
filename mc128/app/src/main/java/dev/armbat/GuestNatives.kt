@@ -208,6 +208,9 @@ internal object GuestNatives {
      * É a entrada que o modo teclado-e-mouse do 1.2.8 lê, a mesma que o
      * mcpelauncher usa no Linux. Não passa por evento Android nenhum.
      */
+    /** Um evento de teclado na fila do motor (`Keyboard::_inputs`). */
+    external fun feedKey(keyCode: Int, down: Int)
+
     external fun feedMouse(
         button: Int,
         state: Int,

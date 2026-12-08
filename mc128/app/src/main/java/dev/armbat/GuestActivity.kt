@@ -382,8 +382,16 @@ class GuestActivity : ComponentActivity() {
         // activity, so the event goes there before the view tree sees it.
         if (guest.isRunning()) {
             val config = Lenix.cached(this)
-            if ((config.keyboard || config.gamepad) && guest.forwardKey(event)) {
-                return true
+            if (config.keyboard || config.gamepad) {
+                // A fila do motor é o que faz o jogo entrar no modo
+                // teclado-e-mouse; a fila da atividade sozinha não muda o modo.
+                GuestNatives.feedKey(
+                    event.keyCode,
+                    if (event.action == KeyEvent.ACTION_UP) 0 else 1,
+                )
+                if (guest.forwardKey(event)) {
+                    return true
+                }
             }
         }
         return super.dispatchKeyEvent(event)

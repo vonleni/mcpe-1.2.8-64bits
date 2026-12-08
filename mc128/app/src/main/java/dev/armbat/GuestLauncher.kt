@@ -2538,10 +2538,12 @@ class GuestLauncher(private val host: Activity) {
                 logMouse(event, stepX.toFloat(), stepY.toFloat(), fed)
                 return fed
             }
+            // O Linux entrega os botões 1-based (GLFW left = 0, a janela soma
+            // 1): esquerdo é 1, direito 2, meio 3. Botão 0 não é botão.
             MotionEvent.ACTION_DOWN ->
-                return GuestNatives.feedMouse(0, 1, cursorX, cursorY, 0, 0)
+                return GuestNatives.feedMouse(1, 1, cursorX, cursorY, 0, 0)
             MotionEvent.ACTION_UP ->
-                return GuestNatives.feedMouse(0, 0, cursorX, cursorY, 0, 0)
+                return GuestNatives.feedMouse(1, 0, cursorX, cursorY, 0, 0)
             MotionEvent.ACTION_SCROLL -> {
                 val scroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL).toInt()
                 return GuestNatives.feedMouse(4, scroll, 0, 0, 0, 0)
