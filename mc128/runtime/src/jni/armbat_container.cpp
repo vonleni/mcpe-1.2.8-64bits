@@ -1161,11 +1161,16 @@ Java_dev_armbat_GuestNatives_motion(JNIEnv* env, jobject /*self*/, jobject event
     input.pointers.push_back(pointer);
     const int mouse_action = input.action;
     const int mouse_source = input.source;
+    // Device 0: o guest não conhece os ids de dispositivo do host, e o
+    // caminho do Android procura o dispositivo pelo id.
+    input.device_id = 0;
     const bool pushed = armbat::GuestInputQueue::Instance().Push(std::move(input));
     // A click, not every move: a real mouse reports hundreds of moves a second
     // and the log would be the slowest part of the input path. Moves are
     // throttled on the Java side.
-    if ((mouse_action & 0xff) != 2) {  // AMOTION_EVENT_ACTION_MOVE
+    static int motion_logs = 0;
+    if (motion_logs < 3) {
+        ++motion_logs;
         ARMBAT_LOG_INFO("Armbat",
                         "input: mouse action=%d source=0x%x x=%.1f y=%.1f rel=%.1f,%.1f pushed=%d",
                         mouse_action, mouse_source, pointer.x, pointer.y, relative_x,

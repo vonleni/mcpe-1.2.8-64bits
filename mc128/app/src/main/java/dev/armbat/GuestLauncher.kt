@@ -2525,18 +2525,10 @@ class GuestLauncher(private val host: Activity) {
                 if (lastX.isNaN()) {
                     return true
                 }
-                // O mcpelauncher no Linux faz duas chamadas por movimento:
-                // primeiro a posição do cursor, depois o delta do olhar.
-                GuestNatives.feedMouse(0, 0, cursorX, cursorY, 0, 0)
-                mouseRemainderX += deltaX
-                mouseRemainderY += deltaY
-                val stepX = mouseRemainderX.toInt()
-                val stepY = mouseRemainderY.toInt()
-                mouseRemainderX -= stepX
-                mouseRemainderY -= stepY
-                val fed = GuestNatives.feedMouse(0, 0, 0, 0, stepX, stepY)
-                logMouse(event, stepX.toFloat(), stepY.toFloat(), fed)
-                return fed
+                // O hover entra na fila do Android do guest como um mouse de
+                // verdade: ACTION_HOVER_MOVE com AXIS_RELATIVE_X/Y. É esse
+                // evento que o motor lê para girar a câmera sem botão.
+                return GuestNatives.motion(event, deltaX, deltaY)
             }
             // O Linux entrega os botões 1-based (GLFW left = 0, a janela soma
             // 1): esquerdo é 1, direito 2, meio 3. Botão 0 não é botão.
