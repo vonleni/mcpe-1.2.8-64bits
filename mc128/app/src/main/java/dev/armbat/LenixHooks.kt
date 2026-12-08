@@ -73,6 +73,8 @@ object LenixHooks {
                 ArmbatLog.i("Armbat", "lenix: hooks desarmados (hooks.arm=false)")
                 return count
             }
+            val probes = context.getSharedPreferences("lenix.client", Context.MODE_PRIVATE)
+                .getBoolean("hooks.probe", false)
             if (count > 0) {
                 val target = GuestNatives.captureThis(LOCAL_PLAYER, NORMAL_TICK)
                 ArmbatLog.i(
@@ -84,7 +86,7 @@ object LenixHooks {
                     },
                 )
             }
-            if (count > 0) {
+            if (probes && count > 0) {
                 GuestNatives.probeValue(ARMOR, NORMAL_TICK, GET_ARMOR, false)
             }
             if (count > 0) {
