@@ -7,6 +7,7 @@
 #include <atomic>
 #include <array>
 #include <cstddef>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -16,6 +17,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "armbat/a32_machine.h"
@@ -23,6 +25,7 @@
 #include "armbat/guest_modules.h"
 #include "armbat/hle.h"
 #include "armbat/handles.h"
+#include "armbat/stats.h"
 #include "armbat/image_enhance.h"
 
 // GLES is forwarded to the host driver. The guest address space is the
@@ -1638,6 +1641,124 @@ std::string MatchPrecision(std::string source, const std::vector<UniformDecl>& d
     return source;
 }
 
+// ---- the shader text the container remembers -------------------------------
+//
+// A world load compiles its materials one at a time, and the engine builds the
+// same material more than once: once per uniform set, per pass, per dimension.
+// When one of those builds cannot link because the two stages declare a uniform
+// at different precisions, MatchUniformPrecision below patches the text, links
+// again, and puts the guest's text back -- and the next build of the same
+// material pays that whole compile, link and recompile cycle again. On a phone
+// where each compile is close to a millisecond, that is most of the time a load
+// spends in the driver's compiler.
+//
+// What the patch learned is kept here: the guest's text of the stage, and the
+// patched text that made its program link. A later build handing the same text to
+// glShaderSource gets the patched version straight away, so the stage compiles
+// once and the program links on the first try. The table is keyed on the guest's
+// own text, so a build whose partner stage differs finds nothing here and takes
+// the old path -- the patch is never applied to text it was not learned on.
+// The GL calls all come from the thread that holds the context, so this only
+// guards a second guest thread that shares it; the tables are tiny and the lock is
+// never held across a driver call.
+std::mutex g_shader_text_mutex;
+
+struct ShaderText {
+    // The text the guest handed to glShaderSource.
+    std::string guest;
+    // The text the driver was given: the guest's own, or the patched one.
+    std::string placed;
+    bool patched = false;
+};
+
+// Keyed by shader name and dropped with the shader, so a name the guest reuses
+// after deleting it never reads the old text.
+std::unordered_map<unsigned, ShaderText> g_shader_text;
+
+struct LearnedRewrite {
+    std::string guest;
+    std::string patched;
+};
+
+// Keyed by the hash of the guest's text. Small on purpose: a session fixes a
+// handful of materials, and an entry is only trusted when the full text matches.
+std::unordered_map<std::uint64_t, LearnedRewrite> g_shader_rewrites;
+constexpr std::size_t kMaxLearnedRewrites = 256;
+
+// Text the driver has already compiled this session, so a compile that repeats it
+// is counted as such: the work a cache of the learned text removes.
+std::unordered_set<std::uint64_t> g_compiled_texts;
+constexpr std::size_t kMaxCompiledTexts = 4096;
+
+// FNV-1a over the whole text. A collision only costs a full-text comparison.
+std::uint64_t TextHash(const std::string& text) {
+    std::uint64_t hash = 1469598103934665603ULL;
+    for (const char byte : text) {
+        hash ^= static_cast<unsigned char>(byte);
+        hash *= 1099511628211ULL;
+    }
+    return hash;
+}
+
+// The patched text an earlier link learned for this guest text, if any. Caller
+// does not hold the lock.
+bool FindLearnedRewrite(const std::string& guest, std::string* patched) {
+    const std::lock_guard lock(g_shader_text_mutex);
+    const auto found = g_shader_rewrites.find(TextHash(guest));
+    if (found == g_shader_rewrites.end() || found->second.guest != guest) {
+        return false;
+    }
+    *patched = found->second.patched;
+    return true;
+}
+
+void RememberShaderText(unsigned shader, const std::string& guest, const std::string& placed,
+                        bool patched) {
+    const std::lock_guard lock(g_shader_text_mutex);
+    ShaderText& text = g_shader_text[shader];
+    text.guest = guest;
+    text.placed = placed;
+    text.patched = patched;
+}
+
+void ForgetShaderText(unsigned shader) {
+    const std::lock_guard lock(g_shader_text_mutex);
+    g_shader_text.erase(shader);
+}
+
+// The guest's own text for a shader, as handed to glShaderSource. False when the
+// container never saw that call.
+bool GuestShaderText(unsigned shader, std::string* guest) {
+    const std::lock_guard lock(g_shader_text_mutex);
+    const auto found = g_shader_text.find(shader);
+    if (found == g_shader_text.end()) {
+        return false;
+    }
+    *guest = found->second.guest;
+    return true;
+}
+
+// Records that this text is what the driver has to be given for the stage to
+// link with the stage it was built against.
+void RememberRewrite(const std::string& guest, const std::string& patched) {
+    const std::lock_guard lock(g_shader_text_mutex);
+    if (g_shader_rewrites.size() >= kMaxLearnedRewrites) {
+        return;  // a pathological archive stops learning; it never stops working
+    }
+    g_shader_rewrites[TextHash(guest)] = LearnedRewrite{guest, patched};
+}
+
+// Counts a compile of text the driver had not been given yet.
+void NoteCompiledText(const std::string& guest) {
+    const std::lock_guard lock(g_shader_text_mutex);
+    if (g_compiled_texts.size() >= kMaxCompiledTexts) {
+        return;
+    }
+    if (g_compiled_texts.insert(TextHash(guest)).second) {
+        armbat::stats::shader_new_texts.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
 }  // namespace
 
 // Runs after every link and costs one status query when it succeeded. When the
@@ -1742,14 +1863,15 @@ void MatchUniformPrecision(unsigned int program, void (*link)(unsigned int)) {
         compile(stage.shader);
         int compiled = 0;
         get_shader(stage.shader, 0x8b81 /* GL_COMPILE_STATUS */, &compiled);
+        armbat::stats::shader_recompiles.fetch_add(1, std::memory_order_relaxed);
         return compiled != 0;
     };
-    std::vector<const Stage*> changed;
+    std::vector<std::pair<const Stage*, std::string>> changed;
     bool compiled = true;
     for (const Stage& stage : stages) {
         const std::string text = MatchPrecision(stage.source, stage.uniforms, wanted);
         if (text != stage.source) {
-            changed.push_back(&stage);
+            changed.emplace_back(&stage, text);
             if (!recompile(stage, text)) {
                 compiled = false;
                 break;
@@ -1763,10 +1885,22 @@ void MatchUniformPrecision(unsigned int program, void (*link)(unsigned int)) {
     // A shader can be attached to other programs too, so it gets back the source
     // the guest gave it. A program already linked keeps its executable when its
     // shaders are recompiled (GLES 2.0.25 section 2.10.3).
-    for (const Stage* stage : changed) {
+    for (const auto& [stage, text] : changed) {
         recompile(*stage, stage->source);
     }
     if (linked != 0) {
+        // What made this material link is kept, so the next build of it compiles
+        // the patched text once instead of paying the refused link and the two
+        // recompiles again. The guest's own text is the key: the patch is only
+        // ever applied to the text it was learned on.
+        for (const auto& [stage, text] : changed) {
+            std::string guest;
+            if (GuestShaderText(stage->shader, &guest)) {
+                RememberRewrite(guest, text);
+                RememberShaderText(stage->shader, guest, stage->source,
+                                   stage->source != guest);
+            }
+        }
         // An archive builds the same material many times over: once per uniform.
         for (const auto& [name, rank] : wanted) {
             if (LogAllowed(("gles-precision:" + name).c_str(), 1)) {
@@ -2802,14 +2936,51 @@ void RegisterGlesFunctions(HleRegistry& registry) {
             sizes[static_cast<std::size_t>(i)] =
                 static_cast<int>(copies[static_cast<std::size_t>(i)].size());
         }
+        // The text the guest handed over, and the text the driver is given. The
+        // second is the first unless an earlier link learned how this stage's
+        // text has to read for the material to link, which saves a compile and a
+        // refused link on every later build of that material.
+        std::string guest_text;
+        for (int i = 0; i < count; ++i) {
+            if (strings[static_cast<std::size_t>(i)] != nullptr) {
+                guest_text.append(strings[static_cast<std::size_t>(i)],
+                                  static_cast<std::size_t>(sizes[static_cast<std::size_t>(i)]));
+            }
+        }
+        std::string learned;
+        if (FindLearnedRewrite(guest_text, &learned) && learned != guest_text) {
+            const char* data = learned.data();
+            const int size = static_cast<int>(learned.size());
+            function(call.Arg(0), 1, &data, &size);
+            RememberShaderText(call.Arg(0), guest_text, learned, true);
+            armbat::stats::shader_prewritten.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
         function(call.Arg(0), count, strings.data(), sizes.data());
+        RememberShaderText(call.Arg(0), guest_text, guest_text, false);
     });
     registry.Add("glCompileShader", [](HleCall& call) {
         static const auto function = Gl<void (*)(unsigned int)>("glCompileShader");
         if (function == nullptr) {
             return;
         }
+        // Counted here rather than through the import profiler, which samples one
+        // call in sixteen: a load's compile cost has to be an exact number before
+        // anything is done about it.
+        const auto started = std::chrono::steady_clock::now();
         function(call.Arg(0));
+        armbat::stats::shader_compile_ns.fetch_add(
+            static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                           std::chrono::steady_clock::now() - started)
+                                           .count()),
+            std::memory_order_relaxed);
+        armbat::stats::shader_compiles.fetch_add(1, std::memory_order_relaxed);
+        {
+            std::string guest;
+            if (GuestShaderText(call.Arg(0), &guest)) {
+                NoteCompiledText(guest);
+            }
+        }
         // The verdict is taken here, not when the engine asks: a failed shader
         // is often deleted before its status is queried, and then the only
         // trace left is a subsystem that silently turns itself off.
@@ -2928,7 +3099,14 @@ void RegisterGlesFunctions(HleRegistry& registry) {
         if (function == nullptr) {
             return;
         }
+        const auto started = std::chrono::steady_clock::now();
         function(call.Arg(0));
+        armbat::stats::shader_link_ns.fetch_add(
+            static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                           std::chrono::steady_clock::now() - started)
+                                           .count()),
+            std::memory_order_relaxed);
+        armbat::stats::shader_links.fetch_add(1, std::memory_order_relaxed);
         MatchUniformPrecision(call.Arg(0), function);
     });
     registry.Add("glValidateProgram", [](HleCall& call) {
@@ -2942,6 +3120,8 @@ void RegisterGlesFunctions(HleRegistry& registry) {
     registry.Add("glDeleteShader", [](HleCall& call) {
         static const auto function = Gl<void (*)(unsigned int)>("glDeleteShader");
         if (function != nullptr) function(call.Arg(0));
+        // A name the guest reuses after this must not read the old text.
+        ForgetShaderText(call.Arg(0));
     });
     registry.Add("glDeleteProgram", [](HleCall& call) {
         static const auto function = Gl<void (*)(unsigned int)>("glDeleteProgram");

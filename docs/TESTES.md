@@ -105,6 +105,13 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
 - **Sinal esperado num load de mundo:** um stall de 5–8 s com `AAssetManager_open`
   na casa de 1–2 s, `AAsset_getBuffer`, `AAsset_close` e `glCompileShader`
   (144–192 compilações, ~140 ms) completando a lista.
+- **Sinal de shader (contagem exata, não amostrada):**
+  ```
+  gles: shader <compiles> compiles (<novos> texto novo, <pre-escritos>, <recompilados>) <ms> ms, <links> links <ms> ms
+  ```
+  `texto novo` = compilações de texto que a sessão ainda não tinha compilado. A
+  diferença para `compiles` é material construído de novo — o que o cache de
+  §2.13 remove.
 - **Status:** rodando; números de 08/12 registrados abaixo.
 
 ### 2.8 Cache de assets e de listagem de diretório
@@ -211,6 +218,38 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
   antes da janela preservada do nosso lado), build verde, não executado no
   aparelho.
 
+### 2.13 Custo de shader no load
+
+- **Mudou:** duas coisas, uma de medida e uma de trabalho:
+  1. contagem **exata** de compilação e link (`stats::shader_*`), impressa no
+     resumo de stall junto com o tempo dentro do driver (ver §2.7). O profiler de
+     import amostra 1 em 16 e multiplica; não dá para decidir cache com esse
+     número.
+  2. o texto que fez um material linkar fica guardado. Quando o link de uma
+     `glLinkProgram` é recusado porque as duas etapas declaram um uniform com
+     precisões diferentes, `MatchUniformPrecision` reescreve o texto, compila,
+     linka e **recompila de volta** o texto do guest — e a próxima construção do
+     mesmo material pagava tudo isso outra vez. Agora, na primeira vez que esse
+     par linka, o texto reescrito é anotado por hash do texto do guest
+     (`g_shader_rewrites`, máx. 256 entradas). Quando o guest entrega o **mesmo
+     texto** a `glShaderSource`, o driver recebe direto o texto já reescrito: uma
+     compilação, um link, sem recusa. Texto diferente não casa — a reescrita nunca
+     é aplicada a texto em que ela não foi aprendida.
+- **Por quê:** o engine constrói o mesmo material muitas vezes (por conjunto de
+  uniforms, por passe, por dimensão); hoje cada construção repetida de um material
+  "difícil" custava 1 link recusado + 2 compilações extras.
+- **Sinal no log:** no `gles: shader ...` da §2.7, `pre-escritos` > 0 e
+  `recompilados` caindo ao longo do load; `texto novo` deve ficar bem abaixo de
+  `compiles`.
+- **Critério de aceite:** numa carga de mundo, `compiles` menor que a medição
+  anterior (144–192, amostrada) na mesma cena, `pre-escritos` > 0 quando houver
+  material repetido, e **nenhuma** mudança visual (mesmos shaders, mesma imagem) —
+  a reescrita é a que já era aplicada hoje, só aplicada antes.
+- **Status:** implementado, build verde, não medido no aparelho. Se
+  `texto novo == compiles` no aparelho, não há material repetido e o cache não
+  tem o que salvar (aí o ganho teria de vir de cache de programa binário, que é
+  outro risco).
+
 ---
 
 ## 3. Fila de código (sem aparelho)
@@ -224,7 +263,7 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
 | 5 | ~~AConfiguration com backend no host~~ | `guest_android.cpp` | **feito** — 40 entry points são a função da plataforma (§2.10) |
 | 6 | ~~Shim `libGLESv3.so`~~ | `runtime/CMakeLists.txt`, `guest_sysroot.cpp`, `elf32_loader.cpp` | **feito** — gerado do stub do NDK e embutido (§2.11) |
 | 7 | ~~Fila de input só com a primeira janela~~ | `guest_container.cpp` (`SetNativeWindow`) | **feito** — um callback 11 por lançamento (§2.12) |
-| 8 | Custo de shader no load (144–192 compilações) | `guest_gles.cpp` | tempo de compilação cai sem cache de programa errado |
+| 8 | ~~Custo de shader no load (144–192 compilações)~~ | `guest_gles.cpp` | **feito** — contagem exata + texto aprendido aplicado no `glShaderSource` (§2.13); falta medir |
 
 Itens 4–8 entram aqui de novo, um por um, com o sinal que os prova.
 

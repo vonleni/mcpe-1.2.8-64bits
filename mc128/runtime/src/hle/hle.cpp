@@ -926,6 +926,52 @@ void HleRegistry::ReportStall() const {
                 previous_overhead = overhead_ns;
             }
         }
+        {
+            // Shader work counted exactly, not sampled: the import profiler sees
+            // one call in sixteen and multiplies, which cannot tell a compile of
+            // new text from the same material built again.
+            static thread_local std::uint64_t previous_compiles = 0;
+            static thread_local std::uint64_t previous_compile_ns = 0;
+            static thread_local std::uint64_t previous_new = 0;
+            static thread_local std::uint64_t previous_links = 0;
+            static thread_local std::uint64_t previous_link_ns = 0;
+            static thread_local std::uint64_t previous_recompiles = 0;
+            static thread_local std::uint64_t previous_prewritten = 0;
+            const std::uint64_t compiles =
+                armbat::stats::shader_compiles.load(std::memory_order_relaxed);
+            const std::uint64_t compile_ns =
+                armbat::stats::shader_compile_ns.load(std::memory_order_relaxed);
+            const std::uint64_t new_texts =
+                armbat::stats::shader_new_texts.load(std::memory_order_relaxed);
+            const std::uint64_t links =
+                armbat::stats::shader_links.load(std::memory_order_relaxed);
+            const std::uint64_t link_ns =
+                armbat::stats::shader_link_ns.load(std::memory_order_relaxed);
+            const std::uint64_t recompiles =
+                armbat::stats::shader_recompiles.load(std::memory_order_relaxed);
+            const std::uint64_t prewritten =
+                armbat::stats::shader_prewritten.load(std::memory_order_relaxed);
+            if (compiles != previous_compiles || links != previous_links) {
+                ARMBAT_LOG_INFO(
+                    "Armbat",
+                    "gles: shader %llu compiles (%llu texto novo, %llu pre-escritos, %llu "
+                    "recompilados) %llu ms, %llu links %llu ms",
+                    static_cast<unsigned long long>(compiles - previous_compiles),
+                    static_cast<unsigned long long>(new_texts - previous_new),
+                    static_cast<unsigned long long>(prewritten - previous_prewritten),
+                    static_cast<unsigned long long>(recompiles - previous_recompiles),
+                    static_cast<unsigned long long>((compile_ns - previous_compile_ns) / 1000000),
+                    static_cast<unsigned long long>(links - previous_links),
+                    static_cast<unsigned long long>((link_ns - previous_link_ns) / 1000000));
+                previous_compiles = compiles;
+                previous_compile_ns = compile_ns;
+                previous_new = new_texts;
+                previous_links = links;
+                previous_link_ns = link_ns;
+                previous_recompiles = recompiles;
+                previous_prewritten = prewritten;
+            }
+        }
         ARMBAT_LOG_INFO("Armbat", "gfx: stall %lld ms (jit %llu insn, %llu ms): %s",
                         static_cast<long long>(gap / 1000000),
                         static_cast<unsigned long long>(translated - previous_translated),

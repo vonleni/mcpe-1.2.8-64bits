@@ -35,4 +35,21 @@ inline std::atomic<std::uint64_t> asset_open_overhead_ns{0};
 inline std::atomic<std::uint64_t> asset_cache_hits{0};
 inline std::atomic<std::uint64_t> asset_cache_misses{0};
 
+// What building a world's shaders costs, counted exactly instead of sampled: the
+// import profiler sees one call in sixteen and multiplies, so it cannot say how
+// many of those compiles were text the driver had already been given.
+inline std::atomic<std::uint64_t> shader_compiles{0};
+inline std::atomic<std::uint64_t> shader_compile_ns{0};
+// Compiles of text this session had not compiled before. The rest are a material
+// built again, which is the work a cache of the learned text removes.
+inline std::atomic<std::uint64_t> shader_new_texts{0};
+inline std::atomic<std::uint64_t> shader_links{0};
+inline std::atomic<std::uint64_t> shader_link_ns{0};
+// Compiles the container itself added while patching a uniform's precision:
+// recompiling a stage with the patch and recompiling it back to the guest's text.
+inline std::atomic<std::uint64_t> shader_recompiles{0};
+// Compiles answered with text learned from an earlier patched link, so the
+// program it belongs to links on the first try.
+inline std::atomic<std::uint64_t> shader_prewritten{0};
+
 }  // namespace armbat::stats
