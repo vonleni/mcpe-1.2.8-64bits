@@ -190,6 +190,13 @@ internal object GuestNatives {
      * does. An archive without a native input loop is an ordinary Java window,
      * and the caller dispatches the key to the activity itself.
      */
+    /**
+     * Carrega o mapa de símbolos do jogo (offset por nome, gerado no Ghidra) e
+     * devolve quantos nomes entraram. Versão diferente da instalada não carrega
+     * nada: deslocamento de outro build cai no meio de instrução qualquer.
+     */
+    external fun loadHooks(path: String, version: String): Int
+
     external fun key(event: KeyEvent): Boolean
 
     /**

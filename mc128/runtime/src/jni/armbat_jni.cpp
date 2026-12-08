@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "armbat/guest_stdio.h"
+#include "armbat/game_hooks.h"
 #include "armbat/log.h"
 #if ARMBAT_SELFTEST_IN_APK
 #include "armbat/selftest.h"
@@ -65,6 +66,13 @@ Java_dev_armbat_Native_runSelfTest(JNIEnv* env, jobject /*self*/) {
 // The Java side logs through the same pipeline as the runtime, so one file
 // holds the launch, the guest's output and the fault that followed. A logger
 // per side would interleave two clocks and two formats in one session.
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_armbat_GuestNatives_loadHooks(JNIEnv* env, jobject /*self*/, jstring path, jstring version) {
+    const std::string file = StringOf(env, path);
+    const std::string expected = version == nullptr ? std::string() : StringOf(env, version);
+    return static_cast<jint>(armbat::LoadGameHooks(file, expected));
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_dev_armbat_ArmbatLog_nativeStart(JNIEnv* env, jobject /*self*/, jstring directory) {
     const std::string path = StringOf(env, directory);
