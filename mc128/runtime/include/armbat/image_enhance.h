@@ -46,6 +46,40 @@ void Configure(int mode);
 Mode Current();
 bool Enabled();
 
+// The fraction of the window the guest's own drawing is rasterised into, and
+// the pass that puts it back on the panel.
+//
+// Zero keeps everything as it was: the guest draws into the whole window and
+// the buffer handed to the compositor carries a pixel for every pixel on the
+// panel. Above zero the window surface keeps the panel's size -- so nothing is
+// handed to the platform to stretch with its own bilinear filter -- and instead
+// the guest's glViewport and glScissor are shrunk to this percentage of it, with
+// one Catmull-Rom pass stretching what it drew back over the whole frame. The
+// guest keeps believing framebuffer zero is its window, which is what its
+// interface and its scissor rectangles are written against.
+//
+// Unlike asking the guest for a smaller canvas, the layout still happens for the
+// panel's own screen: this is the same saving in rasterised pixels without the
+// menu being laid out for a smaller phone.
+void ConfigureUpscale(int percent);
+int UpscalePercent();
+
+// Whether the guest's frame covers only a fraction of the window right now.
+bool Upscaled();
+
+// What the guest's window coordinates have to be multiplied by to land in the
+// frame that will be read back. 1.0f whenever the window is not redirected.
+float WindowScale();
+
+// The rectangle of the frame the guest drew into, in fractions of the window,
+// as its own glViewport described it. The pass that stretches the frame back
+// reads exactly this much of it, so an engine that draws into a corner of its
+// window keeps its picture where it belongs instead of being cropped.
+void NoteWindowViewport(float x, float y, float width, float height);
+
+// The window this thread's frame belongs to, or false while there is none.
+bool WindowSize(int* width, int* height);
+
 // A window surface was created from `config`. The offscreen target has to carry
 // the depth and stencil the guest's own configuration promised, or a 3D scene
 // quietly loses its depth test the moment the frame is redirected.

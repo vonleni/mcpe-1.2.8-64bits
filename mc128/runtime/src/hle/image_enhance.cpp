@@ -4,6 +4,7 @@
 #include <sys/system_properties.h>
 
 #include <cstddef>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -138,6 +139,59 @@ const char* const kFragmentSource =
     "    vec3 weight = amp * u_peak;\n"
     "    vec3 sum = weight * (n + s + w + e) + c.rgb;\n"
     "    gl_FragColor = vec4(clamp(sum / (vec3(1.0) + 4.0 * weight), 0.0, 1.0), 1.0);\n"
+    "}\n";
+
+// Catmull-Rom through a frame that covers only a fraction of the window.
+//
+// The guest drew into `u_uv` of the frame; this pass covers all of it. Sixteen
+// taps of the Catmull-Rom kernel (a = -0.5) reconstruct what the stretch turns
+// into a two-pixel ramp, and they land on texel centres, so the driver's
+// bilinear filter returns each source texel exactly. The weights are the cubic
+// basis for the offsets -1, 0, 1 and 2, and they sum to one on each axis.
+//
+// A 4x4 kernel instead of the two-tap filters every compositor uses is the
+// whole point: the frame reaching the panel is the one the guest drew, with its
+// edges where they were, rather than a bilinear smear of it.
+const char* const kUpscaleSource =
+    "precision mediump float;\n"
+    "varying vec2 v_uv;\n"
+    "uniform sampler2D u_frame;\n"
+    "uniform vec2 u_texel;\n"
+    "uniform vec2 u_uv;\n"
+    "uniform vec2 u_uv_span;\n"
+    "vec4 Weights(float f) {\n"
+    "    float f2 = f * f;\n"
+    "    float f3 = f2 * f;\n"
+    "    return vec4(-0.5 * f3 + f2 - 0.5 * f,\n"
+    "                1.5 * f3 - 2.5 * f2 + 1.0,\n"
+    "                -1.5 * f3 + 2.0 * f2 + 0.5 * f,\n"
+    "                0.5 * f3 - 0.5 * f2);\n"
+    "}\n"
+    "void main() {\n"
+    "    vec2 p = (u_uv + v_uv * u_uv_span) / u_texel - 0.5;\n"
+    "    vec2 base = floor(p);\n"
+    "    vec2 f = p - base;\n"
+    "    vec4 wx = Weights(f.x);\n"
+    "    vec4 wy = Weights(f.y);\n"
+    "    vec2 o = (base + 0.5) * u_texel;\n"
+    "    vec3 c = vec3(0.0);\n"
+    "    c += wx.x * wy.x * texture2D(u_frame, o + u_texel * vec2(-1.0, -1.0)).rgb;\n"
+    "    c += wx.y * wy.x * texture2D(u_frame, o + u_texel * vec2(0.0, -1.0)).rgb;\n"
+    "    c += wx.z * wy.x * texture2D(u_frame, o + u_texel * vec2(1.0, -1.0)).rgb;\n"
+    "    c += wx.w * wy.x * texture2D(u_frame, o + u_texel * vec2(2.0, -1.0)).rgb;\n"
+    "    c += wx.x * wy.y * texture2D(u_frame, o + u_texel * vec2(-1.0, 0.0)).rgb;\n"
+    "    c += wx.y * wy.y * texture2D(u_frame, o + u_texel * vec2(0.0, 0.0)).rgb;\n"
+    "    c += wx.z * wy.y * texture2D(u_frame, o + u_texel * vec2(1.0, 0.0)).rgb;\n"
+    "    c += wx.w * wy.y * texture2D(u_frame, o + u_texel * vec2(2.0, 0.0)).rgb;\n"
+    "    c += wx.x * wy.z * texture2D(u_frame, o + u_texel * vec2(-1.0, 1.0)).rgb;\n"
+    "    c += wx.y * wy.z * texture2D(u_frame, o + u_texel * vec2(0.0, 1.0)).rgb;\n"
+    "    c += wx.z * wy.z * texture2D(u_frame, o + u_texel * vec2(1.0, 1.0)).rgb;\n"
+    "    c += wx.w * wy.z * texture2D(u_frame, o + u_texel * vec2(2.0, 1.0)).rgb;\n"
+    "    c += wx.x * wy.w * texture2D(u_frame, o + u_texel * vec2(-1.0, 2.0)).rgb;\n"
+    "    c += wx.y * wy.w * texture2D(u_frame, o + u_texel * vec2(0.0, 2.0)).rgb;\n"
+    "    c += wx.z * wy.w * texture2D(u_frame, o + u_texel * vec2(1.0, 2.0)).rgb;\n"
+    "    c += wx.w * wy.w * texture2D(u_frame, o + u_texel * vec2(2.0, 2.0)).rgb;\n"
+    "    gl_FragColor = vec4(c, 1.0);\n"
     "}\n";
 
 // --- SMAA 1x (MIT, Jorge Jimenez et al.) ---------------------------------
@@ -687,6 +741,8 @@ struct Program {
     unsigned id = 0;
     int texel = -1;
     int frame = -1;
+    int uv = -1;
+    int uv_span = -1;
     int peak = -1;
     int threshold = -1;
     int area = -1;
@@ -718,6 +774,13 @@ struct Smaa {
 
 struct State {
     Mode mode = Mode::Off;
+    // Percentage of the window the guest's own drawing is rasterised into, and
+    // zero while the frame covers the window as it always did.
+    int upscale = 0;
+    // The part of the frame the guest's own viewport covers, in fractions of
+    // the window. It is what the stretch reads, and it starts whole so a frame
+    // drawn before any viewport arrived is never cropped.
+    float uv[4] = {0.0f, 0.0f, 1.0f, 1.0f};
     void* display = nullptr;
     void* surface = nullptr;
     void* current = nullptr;
@@ -729,6 +792,7 @@ struct State {
     std::thread::id owner{};
     Target target;
     Program program;
+    Program upscale_program;
     Smaa smaa;
 };
 
@@ -753,6 +817,40 @@ thread_local bool t_presenting = false;
 // frame tells the pass the size of the window, and from the next
 // glBindFramebuffer(0) on this thread the frame is drawn here instead.
 thread_local Target t_java;
+
+// Whether the guest's frame covers only a fraction of the window. It says
+// nothing about whether that frame is the one being presented: a guest that
+// draws into targets of its own presents what it drew, at whatever size it
+// chose.
+bool FrameScaled() {
+    return g_state.upscale > 0 && g_state.upscale < 100;
+}
+
+// The factor the guest's window coordinates are multiplied by. It stays 1.0
+// until the container really is standing in for the window: the same condition
+// FramebufferFor uses, or a frame would be drawn small into a window that was
+// never redirected and would land in a corner of the panel.
+// Whether the guest's frame covers less than the window it belongs to. This is
+// what the stretch reads, and it only becomes true once a viewport that small
+// was really set: an engine that sets its viewport once, before the container
+// took the window over, is never cropped.
+bool FrameStretched() {
+    return g_state.uv[2] < 0.999f || g_state.uv[3] < 0.999f;
+}
+
+float FrameScale() {
+    if (!FrameScaled()) {
+        return 1.0f;
+    }
+    const float scale = static_cast<float>(g_state.upscale) / 100.0f;
+    if (g_state.surface == nullptr) {
+        return t_java.ready ? scale : 1.0f;
+    }
+    if (g_state.current != g_state.surface) {
+        return 1.0f;
+    }
+    return g_state.target.ready ? scale : 1.0f;
+}
 
 // Live contexts and the version each was created with. A share group may hold
 // several, and only the ones this module saw created are known; an unknown one
@@ -976,6 +1074,20 @@ void DrawBlend(Gl& gl, unsigned texture, unsigned weights, int x, int y, int wid
                  1.0f / static_cast<float>(height));
     BindSampler(gl, 0, program.frame, texture);
     BindSampler(gl, 1, program.blend, weights);
+    EndPass(gl);
+}
+
+// Stretches the fraction of `texture` the guest filled over the whole window.
+// The pass covers the destination; `u_uv` says how much of the frame it reads.
+void DrawUpscaled(Gl& gl, unsigned texture, int x, int y, int width, int height,
+                  int source_width, int source_height) {
+    const Program& program = g_state.upscale_program;
+    BeginPass(gl, program, x, y, width, height);
+    gl.Uniform2f(program.texel, 1.0f / static_cast<float>(source_width),
+                 1.0f / static_cast<float>(source_height));
+    gl.Uniform2f(program.uv, g_state.uv[0], g_state.uv[1]);
+    gl.Uniform2f(program.uv_span, g_state.uv[2], g_state.uv[3]);
+    BindSampler(gl, 0, program.frame, texture);
     EndPass(gl);
 }
 
@@ -1303,8 +1415,35 @@ bool EnsureSmaa(Gl& gl, int width, int height) {
     return true;
 }
 
+// The pass that stretches a reduced frame back to the panel. The kernel is
+// fixed, so the program is built once per context like the sharpening one.
+bool EnsureUpscale(Gl& gl) {
+    Program& program = g_state.upscale_program;
+    if (program.tried) {
+        return program.id != 0;
+    }
+    program.tried = true;
+    const unsigned id = LinkProgram(gl, kUpscaleSource, "upscale");
+    if (id == 0) {
+        return false;
+    }
+    program.id = id;
+    program.frame = gl.GetUniformLocation(id, "u_frame");
+    program.texel = gl.GetUniformLocation(id, "u_texel");
+    program.uv = gl.GetUniformLocation(id, "u_uv");
+    program.uv_span = gl.GetUniformLocation(id, "u_uv_span");
+    ARMBAT_LOG_INFO("Armbat", "image: upscale pass ready");
+    return true;
+}
+
 // Whether the effect the user chose is ready to draw.
 bool EnsureEffect(Gl& gl, int width, int height) {
+    // The stretch replaces the effect rather than following it: a CAS kernel or
+    // SMAA's edge mask assume the frame it reads and the frame it writes share
+    // a pixel grid, which is exactly what a reduced frame no longer does.
+    if (FrameStretched()) {
+        return EnsureUpscale(gl);
+    }
     if (g_state.mode == Mode::Sharpen) {
         return EnsureProgram(gl);
     }
@@ -1335,7 +1474,79 @@ Mode Current() {
 }
 
 bool Enabled() {
-    return g_state.mode != Mode::Off;
+    // A reduced frame is a reason to sit between the guest and its window even
+    // with the effect itself switched off: the pass is what puts the picture
+    // back on the panel without the compositor's own stretch.
+    return g_state.mode != Mode::Off || FrameScaled();
+}
+
+void ConfigureUpscale(int percent) {
+    // A frame under half the window is a smear no kernel puts back, and the
+    // guest's own canvas setting is the better tool below that.
+    int next = percent;
+    if (next < 50) {
+        next = 0;
+    }
+    if (next > 100) {
+        next = 100;
+    }
+    if (next == g_state.upscale) {
+        return;
+    }
+    g_state.upscale = next;
+    if (next == 0) {
+        ARMBAT_LOG_INFO("Armbat", "image: upscale off, the frame covers the window");
+    } else {
+        ARMBAT_LOG_INFO("Armbat", "image: upscale at %d%% of the window", next);
+        if (g_state.mode != Mode::Off) {
+            ARMBAT_LOG_INFO("Armbat",
+                            "image: the upscale pass replaces the output effect");
+        }
+    }
+}
+
+int UpscalePercent() {
+    return g_state.upscale;
+}
+
+bool Upscaled() {
+    return FrameScaled();
+}
+
+float WindowScale() {
+    return FrameScale();
+}
+
+void NoteWindowViewport(float x, float y, float width, float height) {
+    // A viewport inside the window, kept as fractions so the pass does not need
+    // the window's size: it reads what was drawn where it was drawn.
+    auto clamp01 = [](float value) {
+        return value < 0.0f ? 0.0f : value > 1.0f ? 1.0f : value;
+    };
+    g_state.uv[0] = clamp01(x);
+    g_state.uv[1] = clamp01(y);
+    g_state.uv[2] = clamp01(width);
+    g_state.uv[3] = clamp01(height);
+}
+
+bool WindowSize(int* width, int* height) {
+    if (width == nullptr || height == nullptr) {
+        return false;
+    }
+    if (g_state.surface == nullptr) {
+        if (!t_java.ready) {
+            return false;
+        }
+        *width = t_java.width;
+        *height = t_java.height;
+        return true;
+    }
+    if (!g_state.target.ready) {
+        return false;
+    }
+    *width = g_state.target.width;
+    *height = g_state.target.height;
+    return true;
 }
 
 namespace {
@@ -1544,16 +1755,24 @@ void Present(void* /*display*/, void* surface) {
     DrawState saved;
     Capture(gl, saved, units);
     gl.BindFramebuffer(kFramebuffer, 0);
-    DrawEffect(gl, target.color, 0, 0, target.width, target.height);
+    if (FrameStretched()) {
+        DrawUpscaled(gl, target.color, 0, 0, target.width, target.height, target.width,
+                     target.height);
+    } else {
+        DrawEffect(gl, target.color, 0, 0, target.width, target.height);
+    }
     Restore(gl, saved, units);
     // One line, once: without it the log cannot tell a pass that runs from a
     // setting that never reached the window.
     static bool announced = false;
     if (!announced) {
         announced = true;
-        ARMBAT_LOG_INFO("Armbat", "image: %s the presented frame %dx%d",
-                        g_state.mode == Mode::Smaa ? "smoothing" : "sharpening",
-                        static_cast<int>(target.width), static_cast<int>(target.height));
+        ARMBAT_LOG_INFO("Armbat", "image: %s the presented frame %dx%d%s",
+                        FrameStretched()
+                            ? "upscaling"
+                            : g_state.mode == Mode::Smaa ? "smoothing" : "sharpening",
+                        static_cast<int>(target.width), static_cast<int>(target.height),
+                        FrameStretched() ? " from a reduced frame" : "");
     }
 }
 
@@ -1610,6 +1829,18 @@ void PresentNow() {
     if (width <= 0 || height <= 0) {
         return;
     }
+    // The viewport is the guest's window, except when that window is being
+    // rasterised at a fraction of it: then the window is the rectangle this
+    // rectangle belongs to, and that is the size the target is built at.
+    const float frame_scale = FrameScale();
+    const int window_width =
+        frame_scale < 1.0f
+            ? static_cast<int>(std::lround(static_cast<float>(width) / frame_scale))
+            : width;
+    const int window_height =
+        frame_scale < 1.0f
+            ? static_cast<int>(std::lround(static_cast<float>(height) / frame_scale))
+            : height;
     int bound = 0;
     gl.GetIntegerv(kFramebufferBinding, &bound);
     if (bound != 0 && static_cast<unsigned>(bound) != t_java.framebuffer) {
@@ -1643,19 +1874,20 @@ void PresentNow() {
         int stencil = 0;
         gl.GetIntegerv(0x0d56 /* GL_DEPTH_BITS */, &depth);
         gl.GetIntegerv(0x0d57 /* GL_STENCIL_BITS */, &stencil);
-        const bool built = BuildTarget(gl, t_java, width, height, depth, stencil);
+        const bool built =
+            BuildTarget(gl, t_java, window_width, window_height, depth, stencil);
         Restore(gl, saved);
         if (!built) {
             t_java.failed = true;
             return;
         }
         ARMBAT_LOG_INFO("Armbat", "image: java window %dx%d taken over, %s from the next frame",
-                        width, height,
+                        window_width, window_height,
                         g_state.mode == Mode::Smaa ? "smoothed" : "sharpened");
         adopt();
         return;
     }
-    if (width != t_java.width || height != t_java.height) {
+    if (window_width != t_java.width || window_height != t_java.height) {
         // The window changed size, a rotation most likely. The target is rebuilt
         // on the next frame; this one stays the size it was drawn at.
         DrawState saved;
@@ -1674,15 +1906,23 @@ void PresentNow() {
         DrawState saved;
         Capture(gl, saved, units);
         gl.BindFramebuffer(kFramebuffer, 0);
-        DrawEffect(gl, t_java.color, x, y, width, height);
+        if (FrameStretched()) {
+            // The whole window, not the reduced rectangle the guest drew in.
+            DrawUpscaled(gl, t_java.color, 0, 0, t_java.width, t_java.height, t_java.width,
+                         t_java.height);
+        } else {
+            DrawEffect(gl, t_java.color, x, y, width, height);
+        }
         Restore(gl, saved, units);
         t_presenting = false;
         static bool announced = false;
         if (!announced) {
             announced = true;
             ARMBAT_LOG_INFO("Armbat", "image: %s the presented java frame %dx%d",
-                            g_state.mode == Mode::Smaa ? "smoothing" : "sharpening", width,
-                            height);
+                            frame_scale < 1.0f
+                                ? "upscaling"
+                                : g_state.mode == Mode::Smaa ? "smoothing" : "sharpening",
+                            t_java.width, t_java.height);
         }
         adopt();
         return;

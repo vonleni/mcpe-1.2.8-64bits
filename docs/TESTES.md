@@ -374,6 +374,41 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
   temperatura/consumo e de frametime com a bancada (§4), com e sem a prop.
 - **Status:** compilado; **não medido no aparelho**.
 
+### 2.18 Upscale Catmull-Rom (escala de render dentro do container)
+
+- **Pergunta:** a "escala de renderização" reduz pixels, mas quem estica é o
+  compositor com filtro bilinear — e o jogo ainda precisa ser *layoutado* para uma
+  tela menor. Dá para reduzir os pixels desenhados e ampliar aqui dentro?
+- **Mudou:**
+  1. `guest_gles.cpp`: com a opção ligada, `glViewport` e `glScissor` são
+     reduzidos por `escala/100` **só quando o framebuffer lógico do jogo é 0** (a
+     janela). O retângulo que o jogo cobriu vira `image::NoteWindowViewport`, em
+     frações da janela. Dentro dos FBOs do próprio jogo nada é tocado.
+  2. `image_enhance.cpp`: um pass de tela cheia lê exatamente esse retângulo
+     (16 taps Catmull-Rom, `u_uv` + `u_uv_span`) e escreve na janela inteira. A
+     superfície entregue ao compositor volta a ser do tamanho do painel.
+  3. `Enabled()` passou a incluir o upscale: com a opção ligada o alvo offscreen
+     é interposto mesmo com efeito de imagem "Off".
+  4. Painel (aba **Tela**): switch **Upscale Catmull-Rom**. A porcentagem é a
+     mesma da "Escala de renderização".
+- **Por que é melhor que o caminho antigo (canvas menor):** o layout e a
+  densidade continuam os do painel (menu não é desenhado para um celular menor),
+  o esticamento é cúbico em vez de bilinear, e o pass só estica quando o jogo
+  realmente desenhou menor — um jogo que define o viewport uma única vez, antes de
+  o container assumir a janela, aparece inteiro em vez de recortado.
+- **Sinal:** `image: upscale at N% of the window`, `image: upscale pass ready`,
+  `image: upscaling the presented frame WxH from a reduced frame`.
+- **Interação:** ligado, o pass **substitui** nitidez/SMAA (o log avisa:
+  `image: the upscale pass replaces the output effect`). Um kernel CAS ou a
+  máscara de bordas do SMAA pressupõem que origem e destino têm a mesma grade de
+  pixels.
+- **Custo:** 16 amostras por pixel de saída num pass de tela cheia; o raster do
+  jogo cai com o quadrado da escala (75% ⇒ ~44% dos pixels).
+- **Critério de aceite:** menu e mundo com a mesma composição de antes (nada
+  recortado, nada em canto), texto do menu legível com 75%, e frametime menor que
+  com a escala antiga na mesma porcentagem.
+- **Status:** compilado; **não medido no aparelho**.
+
 ---
 
 ## 3. Fila de código (sem aparelho)
@@ -390,6 +425,7 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
 | 8 | ~~Custo de shader no load (144–192 compilações)~~ | `guest_gles.cpp` | **feito** — contagem exata + texto aprendido aplicado no `glShaderSource` (§2.13); falta medir |
 | 9 | ~~O que domina o stall além de assets e shaders~~ | `hle.cpp`, `guest_kernel.cpp` | **feito** — orçamento por thread (import/gl/sys/guest) e buckets de syscall (§2.14); falta medir |
 | 10 | ~~Custo de upload de textura: container × driver~~ | `guest_gles.cpp` | **feito** — tempo separado por upload, uploads/KB contados e estágio reaproveitado (§2.15); falta medir |
+| 11 | ~~Upscale espacial no composite~~ | `guest_gles.cpp`, `image_enhance.cpp`, painel | **feito** — Catmull-Rom 4×4 sobre o retângulo que o jogo desenhou, canvas do tamanho do painel (§2.18); falta medir |
 
 Itens 4–8 entram aqui de novo, um por um, com o sinal que os prova.
 
@@ -418,6 +454,7 @@ erro em vez de seguir com um build que não corresponde ao código.
 | G | Upload de textura: container ou driver | `tex: ... container ... driver ...` (§2.15) |
 | H | Menu a 30 fps: o veredito acerta menu e mundo | `gfx: frame de menu/de mundo ...` (§2.16) |
 | I | Invalidação de depth/stencil: ganho de banda | A/B com `debug.armbat.preservedepth=1` (§2.17) |
+| J | Upscale Catmull-Rom: nitidez e frametime | `image: upscaling ... from a reduced frame` + bancada com 100% e 75% (§2.18) |
 | E | Zerar as props ao fim de cada sessão | `debug.armbat.profile`, `.pcsample`, `.pagetable`, `.ticks` |
 
 ---
@@ -434,7 +471,7 @@ citados):
 | L3 — ANGLE: GLES 3.0 sobre Vulkan | não começou | idem |
 | L4 — AOT das funções quentes ("recompilação estática" aplicada ao jogo) | não começou; precisa do perfil com símbolos fechado | idem |
 | L5 — LOD e algoritmos no binário | não começou | idem |
-| L6 — apresentação: upscale e frame gen | não começou | idem |
+| L6 — apresentação: upscale espacial **feito** (§2.18), falta medir; frame gen não começou | falta medir | idem |
 | Render nativo JNI → GLES (fases 0–5) | fase 3 em andamento | `PLAN-NATIVE-RENDER.md` |
 | Fase 6 — build x86_64 do container como ambiente de teste | planejada, **parada por decisão** | idem |
 | Ports do upstream (AConfiguration, `libGLESv3`, input) | os três portados (§2.10–§2.12) | §3 itens 5–7 |
@@ -448,3 +485,140 @@ citados):
    número), **critério de aceite** e **status**.
 3. Se o sinal só existe com aparelho, mande para §4 em vez de §2.
 4. Nunca marque "medido" sem o número colado aqui.
+
+## 7. Roteiro de medição no aparelho (§2.14 a §2.18)
+
+Uma sessão de logcat responde todos eles. O que muda entre os itens é a prop e a
+linha que se procura.
+
+### 7.0 Preparação (uma vez por sessão)
+
+```bash
+pkg=com.mojang.minecrlenix
+adb shell setprop debug.armbat.log info
+adb shell setprop debug.armbat.profile 1        # liga o relógio por import e o orçamento
+adb logcat -c
+adb logcat -v time -s Armbat > /tmp/sessao.log &   # ou: adb shell tail -f /sdcard/armbat/logs/current.log
+adb shell am force-stop $pkg
+adb shell am start -n $pkg/dev.armbat.MainActivity
+```
+
+- `debug.armbat.profile 1` é o que **faz existir** `gfx: budget`, `gfx: imports`,
+  `tex:` e `sys:` — sem ele o relógio por chamada fica desligado e essas linhas não
+  aparecem.
+- O relógio por import custa caro: **não** compare frametime com a prop ligada.
+  Para FPS/consumo use `./scripts/bench.sh` (que a desliga).
+- O trabalho é do processo `:guest` (`pidof $pkg:guest`), não da Activity.
+
+### 7.1 §2.14 — orçamento do stall (guest × import × gl × sys)
+
+1. Deixe o jogo abrir até o menu **sem tocar na tela** (o stall de load é o que se
+   quer medir) e espere uma linha `gfx: stall` com valor ≥ 1000 ms.
+2. Copie a linha `gfx: stall` **e as três seguintes** (`gfx: budget`,
+   `gfx: imports`, `tex:`), mais a linha `sys:` quando existir.
+
+```bash
+grep -E "gfx: stall|gfx: budget|gfx: imports|tex:|sys:" /tmp/sessao.log | tail -20
+```
+
+Critério: `import + gl + sys + jit` devem somar perto do `gfx: budget`; a
+diferença é `guest` (código do jogo). Se `guest` dominar, não há mais o que tirar
+do container naquele stall.
+
+### 7.2 §2.15 — upload de textura (container × driver)
+
+Mesma captura da 7.1. A linha é:
+
+```
+tex: <n> uploads <KB> KB: container <ms> ms, driver <ms> ms
+```
+
+- `container` é o custo **nosso** (o que a otimização pode remover);
+  `driver` é o `glTexSubImage2D` em si.
+- Cole duas linhas consecutivas de load e uma de mundo (pós-load). Critério: o
+  `container` por upload deve ser fração de milissegundo depois do estágio
+  reaproveitado; se o `driver` dominar, o gargalo é banda e não há o que fazer no
+  HLE.
+
+### 7.3 §2.16 — menu a 30 fps: o veredito acerta?
+
+1. Painel (aba **Desempenho**): "Menu a 30 fps" ligado; limite de FPS **Livre**.
+2. Fique 30 s no menu, abra um mundo, fique 30 s parado, abra o inventário, volte
+   ao mundo.
+3. Cole **todas** as transições de veredito:
+
+```bash
+grep "gfx: frame " /tmp/sessao.log
+```
+
+```
+gfx: frame de menu (37 draws, 812 vertices): limitado pelo menu
+gfx: frame de mundo (214 draws, 41820 vertices): sem limite de menu
+```
+
+Critério: durante o menu nenhuma linha "de mundo" (e o HUD mostra ~30 fps); ao
+entrar no mundo, uma linha "de mundo" e o FPS sobe. Se o menu imprimir "de mundo",
+os números da linha dizem qual dos dois limiares (`4096` vértices / `512` draws)
+está errado — anote a linha e o momento.
+
+### 7.4 §2.17 — invalidação de depth/stencil: ganho de banda
+
+Não há contador para isso: mede-se consumo/temperatura e frametime, com e sem.
+
+1. `adb shell setprop debug.armbat.preservedepth 0` (padrão: invalida) e rode a
+   bancada: `./scripts/bench.sh 60 --settle 95 --samples 3 --label invalidando`.
+2. `adb shell setprop debug.armbat.preservedepth 1` (preserva, como era antes) e
+   rode de novo: `--label preservando`.
+3. Cole os dois blocos de resultado e o modelo/SoC que o script imprime.
+
+Critério: mesmo FPS (a bancada fixa a cena); o que muda é `CPU/frame` e o consumo
+medido fora do script (bateria/temperatura depois de 10 min). Sinal de regressão
+visual — qualquer coisa preta ou faltando — significa que algum driver precisava
+do depth; aí a prop fica em `1` para aquele aparelho.
+
+### 7.5 §2.18 — upscale Catmull-Rom
+
+1. Painel (aba **Tela**): "Escala de renderização" em **75%** e "Upscale
+   Catmull-Rom" **ligado**. Reabra o jogo.
+2. Cole as linhas:
+
+```bash
+grep "image: " /tmp/sessao.log
+```
+
+```
+image: upscale at 75% of the window
+image: upscale pass ready
+image: upscaling the presented frame 1080x2400 from a reduced frame
+```
+
+3. Compare, na mesma cena e mesma posição: (a) 100% sem upscale, (b) 75% com
+   upscale, (c) 75% sem upscale (caminho antigo, canvas menor). Use
+   `./scripts/bench.sh 45 --settle 95 --samples 2 --label 75-upscale` para cada.
+4. Cole os três resultados e um print da tela do menu em cada caso.
+
+Critério: (b) deve ser visivelmente mais nítido que (c) e com frametime próximo;
+se `image: upscaling ...` não aparecer, o jogo não redefiniu o viewport depois de
+o container assumir a janela (anote: significa gargalo no `glViewport` do motor,
+não no pass).
+
+### 7.6 O que colar em cada item
+
+Para cada medição, cole no fim da seção correspondente:
+
+1. modelo e SoC (primeira linha do `bench.sh`);
+2. as linhas de log do item (§7.1–§7.5);
+3. o bloco `resultado [label]` inteiro da bancada;
+4. versão do app (`adb shell dumpsys package $pkg | grep versionName`) e o commit
+   (`git -C mc128 log --oneline -1`).
+
+### 7.7 Limpar as props ao fim
+
+```bash
+for p in profile pcsample pagetable ticks preservedepth; do
+    adb shell setprop debug.armbat.$p 0
+done
+adb shell setprop debug.armbat.log warn
+```
+
+Deixar `profile` ligado muda o frametime de toda sessão seguinte.

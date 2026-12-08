@@ -711,6 +711,19 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             note("aplica ao reabrir o jogo")
         })
         content.addView(subtitle("Menos pixels por quadro é o que mais reduz o tempo de quadro."))
+        content.addView(divider())
+        content.addView(switchRow(
+            "Upscale Catmull-Rom",
+            "Amplia no container em vez de deixar o sistema esticar; a tela do jogo fica do tamanho do painel",
+            GuestImage.upscale(context),
+        ) { on ->
+            GuestImage.setUpscale(context, on)
+            note(if (on) "aplica ao reabrir o jogo" else "volta ao esticamento do sistema")
+        })
+        content.addView(subtitle(
+            "Ligado, a escala acima é aplicada dentro do container: o layout continua o do painel e o " +
+                "quadro chega ampliado por Catmull-Rom. Substitui o efeito de imagem (nitidez/SMAA).",
+        ))
     }
 
     private fun inputTab() {

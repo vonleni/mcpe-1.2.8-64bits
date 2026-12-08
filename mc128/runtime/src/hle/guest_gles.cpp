@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -243,6 +244,31 @@ int KeepDepthStencil(const unsigned int* listed, int count, unsigned int* kept) 
         }
     }
     return kept_count;
+}
+
+// The framebuffer the guest believes it is drawing into. Zero is its window,
+// which the container may be standing in for with a frame of its own -- and
+// which it may be rasterising at a fraction of the window's size when the
+// picture is upscaled. The driver binding is not asked: the container rebinds
+// the window to its own frame without the guest ever seeing it.
+thread_local unsigned t_guest_framebuffer = 0;
+
+// A window coordinate, and a window length, as they land in a frame that covers
+// only `scale` of the window. The length never collapses to nothing, and an
+// offset rounds to the pixel the guest meant.
+int ScaledOffset(int value, float scale) {
+    return static_cast<int>(std::lround(static_cast<float>(value) * scale));
+}
+
+int ScaledLength(int value, float scale) {
+    return std::max(1, static_cast<int>(std::lround(static_cast<float>(value) * scale)));
+}
+
+// The factor a rectangle given in window pixels has to be multiplied by before
+// it is handed to the driver. A rectangle inside a target of the guest's own is
+// already in the pixels that target has; only the window is ever reduced.
+float WindowScaleFactor() {
+    return t_guest_framebuffer == 0 ? image::WindowScale() : 1.0f;
 }
 
 std::uint32_t GuestAddress(GuestArena& arena, const void* pointer) {
@@ -2350,19 +2376,66 @@ void RegisterGlesFunctions(HleRegistry& registry) {
                      static_cast<unsigned char>(call.Arg(3)));
         }
     });
+    // The guest still believes its window is framebuffer zero, and its
+    // viewport, its scissor rectangles and its interface are all written in
+    // window pixels. When the container rasterises that window at a fraction of
+    // its size -- the upscale setting -- the rectangle has to shrink with it:
+    // the pass that stretches the frame back to the panel reads only the corner
+    // that was really drawn.
     registry.Add("glViewport", [](HleCall& call) {
         static const auto function = Gl<void (*)(int, int, int, int)>("glViewport");
-        if (function != nullptr) {
-            function(static_cast<int>(call.Arg(0)), static_cast<int>(call.Arg(1)),
-                     static_cast<int>(call.Arg(2)), static_cast<int>(call.Arg(3)));
+        if (function == nullptr) {
+            return;
         }
+        int x = static_cast<int>(call.Arg(0));
+        int y = static_cast<int>(call.Arg(1));
+        int width = static_cast<int>(call.Arg(2));
+        int height = static_cast<int>(call.Arg(3));
+        const float scale = WindowScaleFactor();
+        if (t_guest_framebuffer == 0) {
+            // The pass that stretches the frame back reads exactly the corner
+            // that was drawn, so what the guest says it covers is worth
+            // recording whether it shrinks or not. A viewport inside one of the
+            // guest's own targets says nothing about the window and is left
+            // alone.
+            int window_width = 0;
+            int window_height = 0;
+            if (scale < 1.0f && image::WindowSize(&window_width, &window_height) &&
+                window_width > 0 && window_height > 0) {
+                image::NoteWindowViewport(
+                    static_cast<float>(x) * scale / static_cast<float>(window_width),
+                    static_cast<float>(y) * scale / static_cast<float>(window_height),
+                    static_cast<float>(width) * scale / static_cast<float>(window_width),
+                    static_cast<float>(height) * scale / static_cast<float>(window_height));
+            } else if (scale >= 1.0f) {
+                image::NoteWindowViewport(0.0f, 0.0f, 1.0f, 1.0f);
+            }
+        }
+        if (scale < 1.0f) {
+            x = ScaledOffset(x, scale);
+            y = ScaledOffset(y, scale);
+            width = ScaledLength(width, scale);
+            height = ScaledLength(height, scale);
+        }
+        function(x, y, width, height);
     });
     registry.Add("glScissor", [](HleCall& call) {
         static const auto function = Gl<void (*)(int, int, int, int)>("glScissor");
-        if (function != nullptr) {
-            function(static_cast<int>(call.Arg(0)), static_cast<int>(call.Arg(1)),
-                     static_cast<int>(call.Arg(2)), static_cast<int>(call.Arg(3)));
+        if (function == nullptr) {
+            return;
         }
+        int x = static_cast<int>(call.Arg(0));
+        int y = static_cast<int>(call.Arg(1));
+        int width = static_cast<int>(call.Arg(2));
+        int height = static_cast<int>(call.Arg(3));
+        const float scale = WindowScaleFactor();
+        if (scale < 1.0f) {
+            x = ScaledOffset(x, scale);
+            y = ScaledOffset(y, scale);
+            width = ScaledLength(width, scale);
+            height = ScaledLength(height, scale);
+        }
+        function(x, y, width, height);
     });
     registry.Add("glBlendFunc", [](HleCall& call) {
         static const auto function = Gl<void (*)(unsigned int, unsigned int)>("glBlendFunc");
@@ -6141,7 +6214,12 @@ private:
         // The window may be an offscreen frame the container interposes so the
         // finished picture can be sharpened on its way to the panel. The guest
         // asked for its window and gets it; only the id underneath differs.
-        function(call.Arg(0), image::FramebufferFor(call.Arg(1)));
+        const unsigned target = call.Arg(0);
+        if (target == 0x8D40u /* GL_FRAMEBUFFER */ ||
+            target == 0x8CA9u /* GL_DRAW_FRAMEBUFFER */) {
+            t_guest_framebuffer = call.Arg(1);
+        }
+        function(target, image::FramebufferFor(call.Arg(1)));
     });
     registry.Add("glFramebufferTexture2D", [](HleCall& call) {
         static const auto function =

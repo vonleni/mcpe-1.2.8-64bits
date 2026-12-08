@@ -1731,8 +1731,11 @@ Java_dev_armbat_GuestNatives_network(JNIEnv* /*env*/, jclass /*self*/, jboolean 
 // shows it, so turning the setting on is not a guess.
 extern "C" JNIEXPORT void JNICALL
 Java_dev_armbat_GuestNatives_imageEnhance(JNIEnv* env, jclass /*self*/, jint mode,
-                                          jstring probe_path) {
+                                          jint upscale, jstring probe_path) {
     armbat::image::Configure(mode);
+    // A porcentagem do quadro que o jogo rasteriza. Zero mantém o que sempre
+    // foi: o quadro cobre a janela inteira e o compositor não estica nada.
+    armbat::image::ConfigureUpscale(static_cast<int>(upscale));
     armbat::image::ProbeFile(StringOf(env, probe_path).c_str());
 }
 

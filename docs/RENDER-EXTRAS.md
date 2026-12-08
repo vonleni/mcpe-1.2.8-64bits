@@ -90,16 +90,17 @@ as duas metades** desse caminho:
   é exatamente o ponto onde um upscaler espacial entra;
 - `scale`: o jogo pode renderizar menos pixels que o painel.
 
-O que falta para virar "upscaler leve" de verdade, e é o próximo passo natural:
+Isso virou o **upscale Catmull-Rom** (detalhe em `TESTES.md` §2.18):
 
-1. manter a superfície no tamanho do painel e o **alvo** em `scale%` (hoje o
-   alvo acompanha a superfície);
-2. no composite, trocar o `GL_LINEAR` por **Catmull-Rom/Lanczos 4 taps** com
-   nitidez leve — 4 a 9 amostras por pixel, custo desprezível em GPU tile-based;
-3. expor como modo do painel (`Off` / `Bilinear` / `Catmull-Rom` / `Nitidez`).
+1. a superfície entregue ao compositor tem o tamanho do painel;
+2. o `glViewport`/`glScissor` do jogo é reduzido à `scale%` da janela e o
+   composite estica exatamente o retângulo desenhado com um kernel **Catmull-Rom
+   4×4** (16 taps) em vez do bilinear do compositor;
+3. a opção está no painel (aba Tela), junto da escala que já existia.
 
-Isso dá o efeito visual de um upscaler espacial sem SDK, sem Vulkan e sem licença,
-e sem tocar no que o jogo desenha.
+Dá o efeito visual de um upscaler espacial sem SDK, sem Vulkan e sem licença, e
+sem tocar no que o jogo desenha. Liga-se um ao outro: com a opção desligada, a
+escala continua sendo o canvas menor esticado pelo sistema.
 
 ## 5. O que já foi feito nesta direção
 
@@ -114,7 +115,7 @@ e sem tocar no que o jogo desenha.
 | Ordem | Item | Custo | Risco | Ganho esperado |
 |---|---|---|---|---|
 | 1 | Medir §2.14–§2.17 no aparelho | baixo | nenhum | saber onde atacar em seguida |
-| 2 | Upscale espacial Catmull-Rom no composite | médio | baixo (só visual, opt-in) | nitidez com `scale` < 100 |
+| 2 | ~~Upscale espacial Catmull-Rom no composite~~ (feito, §2.18) | médio | baixo (só visual, opt-in) | nitidez com `scale` < 100 |
 | 3 | Repassar mais invalidações seguras (cor só quando o alvo não for amostrado) | médio | médio | banda |
 | 4 | Culling / LOD | — | — | fora de alcance sem o motor |
 | 5 | ASR / GSR | — | — | fora de alcance sem o motor (ASR) ou sem Vulkan + licença (GSR) |

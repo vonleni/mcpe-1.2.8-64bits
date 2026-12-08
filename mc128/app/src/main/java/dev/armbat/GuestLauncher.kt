@@ -1488,6 +1488,9 @@ class GuestLauncher(private val host: Activity) {
         // the run writes down the GL API it found, for the archive's page.
         GuestNatives.imageEnhance(
             GuestImage.mode(host),
+            // The percentage the frame is rasterised at, or zero for "the frame
+            // covers the window": the scale the guest's canvas used to carry.
+            if (GuestImage.upscale(host)) Lenix.cached(host).scale.coerceIn(50, 100) else 0,
             GuestImage.record(host, prepared.packageName),
         )
         // Guest code reads /proc/self/cmdline to learn which of its own
@@ -3218,7 +3221,13 @@ class GuestLauncher(private val host: Activity) {
         // The render scale is a percentage of the canvas: the guest draws into
         // fewer pixels and the compositor stretches the frame to the panel, so
         // the GPU cost of every frame follows the canvas, not the screen.
-        val scale = client.scale.coerceIn(40, 100) / 100f
+        //
+        // With the container's own upscale the canvas stays the panel's size
+        // and the same percentage is applied inside: the guest still lays its
+        // interface out for this screen, the frame is rasterised in fewer
+        // pixels, and the stretch is a Catmull-Rom pass here instead of the
+        // platform's bilinear filter.
+        val scale = if (GuestImage.upscale(host)) 1f else client.scale.coerceIn(40, 100) / 100f
         Lenix.resolutionHint(client, GuestScreen.panelSize(host))?.let { hint ->
             val (hintShort, hintLong) = hint
             val scaledShort = (hintShort * scale).toInt()

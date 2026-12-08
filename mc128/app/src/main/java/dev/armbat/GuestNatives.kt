@@ -367,7 +367,7 @@ internal object GuestNatives {
      * for (see GuestImage.record), so the archive's page can say whether the
      * pass can do anything for it.
      */
-    external fun imageEnhance(mode: Int, probePath: String)
+    external fun imageEnhance(mode: Int, upscale: Int, probePath: String)
 
     private val directReleases = ReferenceQueue<ByteBuffer>()
     private val directBlocks = HashMap<PhantomReference<ByteBuffer>, Long>()

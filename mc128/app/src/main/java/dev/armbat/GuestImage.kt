@@ -26,6 +26,7 @@ import java.util.zip.ZipFile
 object GuestImage {
     private const val PREFS = "armbat.image"
     private const val KEY_MODE = "mode"
+    private const val KEY_UPSCALE = "upscale"
     private const val KEY_SHARPEN = "sharpen"
     private const val KEY_ARCHIVE = "glApi"
     private const val KEY_STAMP = "glStamp"
@@ -81,6 +82,21 @@ object GuestImage {
 
     fun setMode(context: Context, mode: Int) {
         prefs(context).edit().putInt(KEY_MODE, mode).apply()
+    }
+
+    /**
+     * Whether the container stretches the frame instead of the compositor.
+     *
+     * The guest's canvas keeps the panel's size, so nothing changes for its
+     * layout: the container shrinks the viewport to the render scale, upscales
+     * what was drawn with a Catmull-Rom kernel and hands the panel a buffer of
+     * its own size. Off, the render scale still works the way it always did --
+     * a smaller canvas stretched by the platform's bilinear filter.
+     */
+    fun upscale(context: Context): Boolean = prefs(context).getBoolean(KEY_UPSCALE, false)
+
+    fun setUpscale(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(KEY_UPSCALE, on).apply()
     }
 
     /**
