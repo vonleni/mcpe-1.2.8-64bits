@@ -18,7 +18,7 @@ escondido em **Aparência → Botão do Lenix**.
 | Seção | Opções |
 | --- | --- |
 | HUD | liga/desliga; FPS; tempo de quadro; RAM residente; bateria; canto (4 posições); opacidade (15–100%); tamanho (70–180%) |
-| Desempenho | limite de FPS (livre, 30, 45, 60, 90, 120, 144); vsync; prioridade do processo (−10 a 0) |
+| Desempenho | limite de FPS (livre, 30, 45, 60, 90, 120, 144); vsync; prioridade do processo (−10 a 0); núcleos rápidos |
 | Tela | preencher a tela (sem barras); resolução (auto, nativa, 1080p, 720p) |
 | Toque | toque sem buffer (entrega cada movimento na hora) |
 | Controles | teclado; mouse; controle |
@@ -36,6 +36,12 @@ a prioridade e o toque são aplicados na hora.
   o que o archive pediu.
 - **Prioridade**: aplicada no primeiro swap e reaplicada quando o slider muda
   (`setpriority(PRIO_PROCESS, 0, nice)`).
+- **Núcleos rápidos**: o thread que apresenta é o que o frame inteiro depende.
+  Quando a opção está ligada, no primeiro swap ele lê a capacidade de cada CPU
+  (`cpu_capacity`, ou a frequência máxima como reserva) e se fixa no cluster
+  mais rápido com `sched_setaffinity` — só ele, o resto do processo continua
+  livre. Um kernel que não descreve os clusters, ou um aparelho de núcleos
+  iguais, deixa tudo como está; a recusa também não é repetida a cada quadro.
 - **FPS do HUD**: vem do contador de swaps do container, não de um timer; a
   taxa é a diferença entre duas leituras, então é o que o guest realmente
   apresentou.

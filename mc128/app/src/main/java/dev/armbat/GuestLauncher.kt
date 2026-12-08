@@ -3194,7 +3194,20 @@ class GuestLauncher(private val host: Activity) {
             else -> when {
                 targetSdk <= Build.VERSION_CODES.KITKAT -> 480 to 800
                 targetSdk <= Build.VERSION_CODES.LOLLIPOP_MR1 -> 720 to 1280
-                else -> 1080 to 1920
+                // O canvas padrão segue o painel até 1080p em vez de ser 1080p
+                // fixo. Num aparelho de 720p o jogo desenhava 2,4 milhões de
+                // pixels para o compositor reduzir de volta para 0,9 milhão —
+                // mais que o dobro do trabalho de GPU por frame sem nenhum
+                // pixel a mais na tela. A densidade acompanha o lado curto
+                // (ver virtualDensity), então o layout em dp fica idêntico: o
+                // que muda é só quantos pixels ele ocupa. Acima de 1080p o
+                // teto mantém o custo onde estava, porque lá o limitador é a
+                // CPU do JIT e não a GPU.
+                else -> {
+                    val panelShort = GuestScreen.panelSize(host).first
+                    val shortSide = minOf(panelShort, 1080)
+                    shortSide to shortSide * 16 / 9
+                }
             }
         }
         // Lenix Client: the player's own canvas wins over the archive's, and
@@ -3247,6 +3260,10 @@ class GuestLauncher(private val host: Activity) {
         if (resolution == GuestScreen.Resolution.NATIVE) {
             return host.resources.displayMetrics.densityDpi
         }
+        // AUTO acompanha o lado curto do painel, e o bucket mais próximo é o
+        // que mantém o layout em dp: 720px em 320 dpi e 1080px em 480 dpi dão
+        // os mesmos 360dp de largura, então reduzir o canvas não muda o
+        // tamanho de nenhum elemento da interface.
         val wanted = shortSide * 320 / 720
         return DENSITY_BUCKETS.minByOrNull { kotlin.math.abs(it - wanted) } ?: 320
     }

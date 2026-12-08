@@ -1,9 +1,15 @@
 #include "armbat/lenix.h"
 
+#include <sched.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <thread>
+
+#include "armbat/log.h"
 
 namespace armbat::lenix {
 namespace {
@@ -11,7 +17,98 @@ namespace {
 std::atomic<int> g_fps_limit{0};
 std::atomic<bool> g_vsync{true};
 std::atomic<int> g_priority{-4};
+std::atomic<bool> g_fast_cores{true};
 std::atomic<std::uint64_t> g_swaps{0};
+
+// Every CPU the kernel can describe. SoCs with more than 32 cores do not run
+// this game, and a fixed array keeps the swap path free of allocation.
+constexpr int kMaxCpus = 32;
+
+long ReadLong(const char* path) {
+    FILE* file = std::fopen(path, "re");
+    if (file == nullptr) {
+        return 0;
+    }
+    long value = 0;
+    if (std::fscanf(file, "%ld", &value) != 1) {
+        value = 0;
+    }
+    std::fclose(file);
+    return value;
+}
+
+bool CpuOnline(int cpu) {
+    char path[96];
+    std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/online", cpu);
+    FILE* file = std::fopen(path, "re");
+    if (file == nullptr) {
+        // cpu0 has no online file: it is the one CPU that is never off.
+        return cpu == 0;
+    }
+    long value = 0;
+    if (std::fscanf(file, "%ld", &value) != 1) {
+        value = 0;
+    }
+    std::fclose(file);
+    return value != 0;
+}
+
+// How much work a CPU can take. cpu_capacity is the scheduler's own number for
+// exactly that and is readable without root on every Android kernel; the
+// maximum frequency is the fallback for kernels that hide it.
+long CpuCapacity(int cpu) {
+    char path[96];
+    std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpu_capacity", cpu);
+    const long capacity = ReadLong(path);
+    if (capacity > 0) {
+        return capacity;
+    }
+    std::snprintf(path, sizeof(path),
+                  "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", cpu);
+    return ReadLong(path);
+}
+
+// The mask of the fastest cluster, or false when the kernel says nothing or
+// every CPU is the same.
+bool FastCoreMask(cpu_set_t* mask, int* chosen, int* total) {
+    long capacity[kMaxCpus] = {};
+    long best = 0;
+    int online = 0;
+    const int described = std::min(static_cast<int>(::sysconf(_SC_NPROCESSORS_CONF)), kMaxCpus);
+    for (int cpu = 0; cpu < described; ++cpu) {
+        if (!CpuOnline(cpu)) {
+            continue;
+        }
+        capacity[cpu] = CpuCapacity(cpu);
+        if (capacity[cpu] <= 0) {
+            continue;
+        }
+        ++online;
+        best = std::max(best, capacity[cpu]);
+    }
+    if (online < 2 || best <= 0) {
+        return false;
+    }
+    CPU_ZERO(mask);
+    int count = 0;
+    for (int cpu = 0; cpu < described; ++cpu) {
+        // Within 15% of the best core, so a cluster whose units differ by a
+        // bin or two still counts as one cluster instead of a single core.
+        if (capacity[cpu] > 0 && capacity[cpu] * 100 >= best * 85) {
+            CPU_SET(cpu, mask);
+            ++count;
+        }
+    }
+    *chosen = count;
+    *total = online;
+    return count > 0 && count < online;
+}
+
+bool SetThisThreadAffinity(const cpu_set_t& mask) {
+    // pid 0 is the calling thread: the rest of the process keeps whatever the
+    // scheduler wants for it.
+    return ::sched_setaffinity(0, sizeof(mask), &mask) == 0;
+}
 
 std::int64_t NowNs() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -44,6 +141,66 @@ void SetPriority(int nice) {
 }
 
 int Priority() { return g_priority.load(std::memory_order_relaxed); }
+
+void SetFastCores(bool on) { g_fast_cores.store(on, std::memory_order_relaxed); }
+
+bool FastCores() { return g_fast_cores.load(std::memory_order_relaxed); }
+
+void ApplyCoreAffinity() {
+    // The setting is read once per swap and acted on only when it differs from
+    // what is already in force: a failed call must not become a syscall per
+    // frame, so the attempt itself is what gets remembered.
+    static std::atomic<int> applied{-1};
+    const int wanted = g_fast_cores.load(std::memory_order_relaxed) ? 1 : 0;
+    if (applied.load(std::memory_order_relaxed) == wanted) {
+        return;
+    }
+    applied.store(wanted, std::memory_order_relaxed);
+
+    if (wanted == 0) {
+        cpu_set_t all;
+        CPU_ZERO(&all);
+        const int described =
+            std::min(static_cast<int>(::sysconf(_SC_NPROCESSORS_CONF)), kMaxCpus);
+        for (int cpu = 0; cpu < described; ++cpu) {
+            if (CpuOnline(cpu)) {
+                CPU_SET(cpu, &all);
+            }
+        }
+        if (SetThisThreadAffinity(all)) {
+            ARMBAT_LOG_INFO("Armbat", "gfx: affinity restored to every core");
+        }
+        return;
+    }
+
+    cpu_set_t fast;
+    CPU_ZERO(&fast);
+    int chosen = 0;
+    int total = 0;
+    if (!FastCoreMask(&fast, &chosen, &total)) {
+        ARMBAT_LOG_INFO("Armbat",
+                        "gfx: core affinity left alone (the kernel does not describe the clusters, "
+                        "or every CPU is the same)");
+        return;
+    }
+    if (!SetThisThreadAffinity(fast)) {
+        ARMBAT_LOG_INFO("Armbat", "gfx: core affinity refused by the platform");
+        return;
+    }
+    char list[96] = {};
+    std::size_t used = 0;
+    for (int cpu = 0; cpu < kMaxCpus; ++cpu) {
+        if (CPU_ISSET(cpu, &fast) && used + 4 < sizeof(list)) {
+            const int written = std::snprintf(list + used, sizeof(list) - used, "%s%d",
+                                              used == 0 ? "" : ",", cpu);
+            if (written > 0) {
+                used += static_cast<std::size_t>(written);
+            }
+        }
+    }
+    ARMBAT_LOG_INFO("Armbat", "gfx: presenting thread pinned to the fast cores (%s: %d of %d)",
+                    list, chosen, total);
+}
 
 std::uint64_t Swaps() { return g_swaps.load(std::memory_order_relaxed); }
 

@@ -2077,6 +2077,10 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         // The client's priority is applied on the first frame and again
         // whenever the player moves the slider; a refusal is not an error and
         // costs this one call.
+        // The thread that presents is also the one the whole frame depends on,
+        // so it is the one asked to sit on the fast cores (the setting is a
+        // toggle; a kernel that does not describe its clusters leaves it alone).
+        armbat::lenix::ApplyCoreAffinity();
         static std::atomic<int> applied_priority{-1000};
         const int wanted_priority = armbat::lenix::Priority();
         if (wanted_priority != applied_priority.load(std::memory_order_relaxed)) {

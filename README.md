@@ -134,7 +134,10 @@ carregamento de chunks, não em jogo contínuo.
 
 O caminho quente é CPU, não GPU: cada frame passa pelo JIT antes de chegar ao
 driver. As alavancas conhecidas — e o que já foi feito — estão em
-[docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md); a revisão e o plano de otimização
+(ANGLE sobre Vulkan, AOT das funções quentes, LOD, apresentação) em
+[docs/PERFORMANCE-REVIEW.md](docs/PERFORMANCE-REVIEW.md) e
+[docs/PLAN-PERFORMANCE.md](docs/PLAN-PERFORMANCE.md).
 
 ## Compatibilidade
 

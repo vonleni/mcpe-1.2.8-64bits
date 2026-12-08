@@ -63,6 +63,11 @@ object Lenix {
         val fpsLimit: Int = 0,
         val vsync: Boolean = true,
         val priority: Int = -4,
+        // O thread que apresenta é o que o quadro inteiro depende; num SoC
+        // big.LITTLE ele pode acabar num núcleo pequeno com um grande ocioso.
+        // Fixar esse thread no cluster mais rápido vale mais que qualquer
+        // micro-otimização, e não mexe em qualidade de imagem.
+        val fastCores: Boolean = true,
         // Screen
         val fill: Boolean = true,
         val resolution: Int = 0,
@@ -130,6 +135,7 @@ object Lenix {
             fpsLimit = prefs.getInt("fps_limit", defaults.fpsLimit),
             vsync = prefs.getBoolean("vsync", defaults.vsync),
             priority = prefs.getInt("priority", defaults.priority),
+            fastCores = prefs.getBoolean("fast_cores", defaults.fastCores),
             fill = prefs.getBoolean("fill", defaults.fill),
             resolution = prefs.getInt("resolution", defaults.resolution),
             scale = prefs.getInt("scale", defaults.scale),
@@ -168,6 +174,7 @@ object Lenix {
             putInt("fps_limit", config.fpsLimit)
             putBoolean("vsync", config.vsync)
             putInt("priority", config.priority)
+            putBoolean("fast_cores", config.fastCores)
             putBoolean("fill", config.fill)
             putInt("resolution", config.resolution)
             putInt("scale", config.scale)
@@ -186,7 +193,9 @@ object Lenix {
 
     /** Hands the frame-path settings to native. */
     fun push(config: Config) {
-        runCatching { GuestNatives.lenix(config.fpsLimit, config.vsync, config.priority) }
+        runCatching {
+            GuestNatives.lenix(config.fpsLimit, config.vsync, config.priority, config.fastCores)
+        }
     }
 
     /** The guest screen a launch should get, from the client's own choice. */

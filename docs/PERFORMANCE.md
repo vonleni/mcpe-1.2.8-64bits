@@ -69,6 +69,10 @@ propriedade, `profile` fica `none` e o caminho quente não lê relógio nenhum.
 - Strings de versão coerentes com o contexto (ES 2.0), o que evita caminhos de
   código ES 3 do jogo no driver.
 - `image_enhance` desligado por padrão (custo de cópia por frame sem ganho).
+- Canvas `auto` segue o lado curto do painel (teto 1080p) em vez de 1080p fixo:
+  numa tela 720p isso é 2,59 MP → 1,15 MP por frame, com o mesmo layout em dp.
+- O thread que apresenta pode ser fixado no cluster mais rápido do aparelho
+  (opção **Núcleos rápidos** no painel, ligada por padrão).
 - O caminho de GL/EGL saiu do anel de chamadas recentes: eram milhares de
   registros por frame empurrando para fora as chamadas do sistema que um
   relatório de falha precisa ler.
@@ -82,6 +86,11 @@ propriedade, `profile` fica `none` e o caminho quente não lê relógio nenhum.
   Sem perfil medido ainda, o efeito é desconhecido: nos aparelhos em que o limite
   de `nice` do processo permite, reduz jitter; onde não permite, a chamada é
   recusada e registrada em `debug`.
+
+O plano completo — paridade com o ZettaBridge, ANGLE sobre Vulkan, AOT das
+funções quentes do binário, LOD e apresentação — está em
+[PLAN-PERFORMANCE.md](PLAN-PERFORMANCE.md). A revisão que o originou está em
+[PERFORMANCE-REVIEW.md](PERFORMANCE-REVIEW.md).
 
 ## Próximas alavancas
 

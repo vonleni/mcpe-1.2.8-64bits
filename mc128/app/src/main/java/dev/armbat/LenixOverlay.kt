@@ -672,6 +672,15 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             update(config.copy(priority = it - 10), rebuild = false)
         })
         content.addView(subtitle("Prioridade menor = mais urgente. -4 é o padrão; -10 é agressiva."))
+        content.addView(divider())
+        content.addView(switchRow(
+            "Núcleos rápidos",
+            "Mantém o thread que desenha no cluster mais rápido do aparelho",
+            config.fastCores,
+        ) {
+            update(config.copy(fastCores = it))
+            note(if (it) "aplica no próximo quadro" else "volta a usar todos os núcleos")
+        })
     }
 
     private fun screenTab() {

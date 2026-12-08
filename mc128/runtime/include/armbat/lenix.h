@@ -26,6 +26,16 @@ bool Vsync();
 void SetPriority(int nice);
 int Priority();
 
+// Whether the thread that presents is kept on the fastest cluster. On a
+// heterogeneous SoC an even CPU load can leave the one thread the frame depends
+// on in a little core while a big one idles, and a 2.5x faster core is worth
+// more than any micro-optimisation in this file. Applied from the swap path
+// (ApplyCoreAffinity) and only for the thread that calls it; a kernel that does
+// not describe its clusters leaves the affinity untouched.
+void SetFastCores(bool on);
+bool FastCores();
+void ApplyCoreAffinity();
+
 // Counts of presented frames, for the client's HUD. One relaxed increment per
 // swap and one relaxed read per HUD tick.
 std::uint64_t Swaps();
