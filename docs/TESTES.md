@@ -141,6 +141,15 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
   acertos devem passar de erros na janela de load e `plataforma` deve cair de
   ~900 ms para dezenas de ms depois da primeira passada.
 
+### 2.9 Instrumentação de `AAssetManager_open`
+
+- **Mudou:** o handler mede separado o tempo dentro da plataforma e o tempo do
+  container (tabela, slot, cópia do nome).
+- **Como ler:** se `plataforma` domina, o custo é a varredura do zip (cache resolve);
+  se `container` domina, é a tabela de handles.
+- **Status:** medido: 583 ms plataforma × 11 ms container numa janela — o cache
+  foi feito em cima disso.
+
 ### 2.10 AConfiguration com backend no host
 
 - **Mudou:** cada handle de `AConfiguration` do guest agora é uma
@@ -180,14 +189,27 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
   normalmente; nenhuma linha `library "libGLESv3.so" not found`.
 - **Status:** portado do upstream, build verde, não executado no aparelho.
 
-### 2.9 Instrumentação de `AAssetManager_open`
+### 2.12 Fila de input anunciada só com a primeira janela
 
-- **Mudou:** o handler mede separado o tempo dentro da plataforma e o tempo do
-  container (tabela, slot, cópia do nome).
-- **Como ler:** se `plataforma` domina, o custo é a varredura do zip (cache resolve);
-  se `container` domina, é a tabela de handles.
-- **Status:** medido: 583 ms plataforma × 11 ms container numa janela — o cache
-  foi feito em cima disso.
+- **Mudou:** `GuestContainer::SetNativeWindow` anuncia a `AInputQueue` ao guest
+  (`APP_CMD_INPUT_CHANGED`, callback 11) **uma vez por lançamento**; janelas
+  seguintes recebem só `created`/`resized`/`redraw` (7/8/9). O estado vive em
+  `native_input_queue_with_window`, zerado quando a fila é alocada no onCreate.
+- **Por quê:** o `SurfaceView` do stand-in é destacado e reanexado sempre que
+  outra activity toma o conteúdo do host; a superfície que ele cria na volta é uma
+  janela nova para a **mesma** activity. Como no aparelho o canal de input
+  pertence à activity, e não à superfície, repetir a fila ali fazia o glue
+  destacar a fila que já tinha (encerrando-a) e anexar outra no looper em que o
+  callback rodasse — eventos caíam no vazio depois de qualquer ida e volta do
+  jogo para segundo plano.
+- **Sinal no log:** uma linha `native activity: callback 11 at 0x...` por
+  lançamento. Se aparecer uma segunda depois de trocar de app e voltar, a fila
+  foi reanunciada.
+- **Critério de aceite:** com a janela já criada, trocar de app e voltar: o toque
+  continua chegando (menu responde) e **não** aparece um segundo callback 11.
+- **Status:** portado do upstream `33ca7a9` (guardado no lugar, ordenação da fila
+  antes da janela preservada do nosso lado), build verde, não executado no
+  aparelho.
 
 ---
 
@@ -201,7 +223,7 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
 | 4 | ~~Por que o cache de assets acerta pouco~~ | `runtime/src/hle/guest_android.cpp` | **feito por código** — teto de ociosas 64⇒8192 (pack inteiro), refcount na seção crítica, evicção O(1); falta medir (§2.8) |
 | 5 | ~~AConfiguration com backend no host~~ | `guest_android.cpp` | **feito** — 40 entry points são a função da plataforma (§2.10) |
 | 6 | ~~Shim `libGLESv3.so`~~ | `runtime/CMakeLists.txt`, `guest_sysroot.cpp`, `elf32_loader.cpp` | **feito** — gerado do stub do NDK e embutido (§2.11) |
-| 7 | Fila de input só com a primeira janela | `guest_input.cpp` | evento não se duplica entre janelas |
+| 7 | ~~Fila de input só com a primeira janela~~ | `guest_container.cpp` (`SetNativeWindow`) | **feito** — um callback 11 por lançamento (§2.12) |
 | 8 | Custo de shader no load (144–192 compilações) | `guest_gles.cpp` | tempo de compilação cai sem cache de programa errado |
 
 Itens 4–8 entram aqui de novo, um por um, com o sinal que os prova.
@@ -246,7 +268,7 @@ citados):
 | L6 — apresentação: upscale e frame gen | não começou | idem |
 | Render nativo JNI → GLES (fases 0–5) | fase 3 em andamento | `PLAN-NATIVE-RENDER.md` |
 | Fase 6 — build x86_64 do container como ambiente de teste | planejada, **parada por decisão** | idem |
-| Ports do upstream (AConfiguration, `libGLESv3`, input) | AConfiguration e `libGLESv3` portados; fila de input (item 7) ainda não | §3 itens 5–7 |
+| Ports do upstream (AConfiguration, `libGLESv3`, input) | os três portados (§2.10–§2.12) | §3 itens 5–7 |
 | Cache persistente de código / tiers (FBox/FEXCore-style) | avaliado e adiado: o Dynarmic não serializa blocos e o custo a atacar é a tradução inicial, ainda não medida | — |
 | Corte do supérfluo + recompilação estática do container | aspiracional | — |
 

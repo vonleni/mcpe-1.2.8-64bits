@@ -1552,6 +1552,14 @@ struct GuestContainer::Impl {
     // The AInputQueue the archive was handed; the container's own object, only
     // ever passed back to it.
     std::uint32_t native_input_queue = 0;
+    // Whether the queue was already announced with a window. A device hands an
+    // activity its input channel once; the stand-in's SurfaceView is detached and
+    // attached again whenever another activity takes the host's content, and the
+    // surface it creates on its return is a new window for the *same* activity.
+    // Announced again there, the glue detaches the queue it holds -- which ends
+    // that queue -- and attaches a new one on whichever looper the callback runs
+    // on.
+    bool native_input_queue_with_window = false;
     // Handles the guest's own linker returned for the archive's libraries. The
     // HLE loader is empty on this path, so anything that has to look a symbol up
     // afterwards - ANativeActivity_onCreate above all - asks the guest.
@@ -1738,6 +1746,7 @@ std::string GuestContainer::SetNativeWindow(void* window) {
     }
 
     impl_->native_window = RegisterHostHandle(window);
+    std::string report;
     // The queue goes first, in the order the platform uses. Its NativeActivity is
     // the window's InputQueue.Callback (takeInputQueue in onCreate) and is told
     // about the queue when the window is added to the window manager -- before
@@ -1746,10 +1755,14 @@ std::string GuestContainer::SetNativeWindow(void* window) {
     // APP_CMD_INIT_WINDOW in that order, and the glue reads app->inputQueue while
     // handling the window: an archive that keeps the queue it finds there only
     // gets one because it arrived first.
-    std::string report = SetNativeInputQueue();
-    // The queue belongs to the window that was just accepted and is announced
-    // again for every new window, so the activity always has one when it handles
-    // the window; the window callbacks that follow are the commands its own loop
+    //
+    // Only the first window brings it: the queue belongs to the activity, not to
+    // the surface, so a window that replaces an earlier one must not repeat it.
+    if (!impl_->native_input_queue_with_window) {
+        impl_->native_input_queue_with_window = true;
+        report += SetNativeInputQueue();
+    }
+    // The window callbacks that follow are the commands the activity's own loop
     // picks up after the queue.
     report += NotifyNative(7, impl_->native_window, true);   // created
     report += NotifyNative(8, impl_->native_window, true);   // resized
@@ -1924,6 +1937,7 @@ std::string GuestContainer::StartNativeActivity(const std::string& data_path) {
     // still starting the engine -- the wait would never return. The pointer is
     // prepared here and handed over in SetNativeWindow.
     impl_->native_input_queue = impl_->hle->AllocateData(8);
+    impl_->native_input_queue_with_window = false;
 
     char line[192];
     std::snprintf(line, sizeof(line), "native activity: on_create 0x%08x returned 0x%08x (%s)\n",
