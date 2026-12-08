@@ -77,7 +77,9 @@ cp /path/to/minecraft-1.2.8.0.apk mc128/app/src/main/assets/minecraft.apk
 ```
 
 Output: `mc128/app/build/outputs/apk/debug/app-debug.apk`
-(`com.mojang.minecraftpe64bits`). Full steps in [docs/BUILDING.md](docs/BUILDING.md).
+(`com.mojang.minecrlenix`). Full steps in [docs/BUILDING.md](docs/BUILDING.md).
+
+Project site: <https://vonleni.github.io/mcpe-1.2.8-64bits/> · Releases: <https://github.com/vonleni/mcpe-1.2.8-64bits/releases> · Discord: <https://dsc.gg/leni> and <https://discord.gg/Xg6X4vbtyk>.
 
 ## Performance
 

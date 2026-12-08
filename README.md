@@ -12,9 +12,11 @@ Sem root, sem segundo Android, sem repack do jogo.
 [![JIT](https://img.shields.io/badge/CPU-Dynarmic%20A32%20JIT-8A2BE2)](docs/ARCHITECTURE.md)
 [![GPU](https://img.shields.io/badge/GPU-GLES%20nativo%20no%20host-orange)](docs/ARCHITECTURE.md)
 [![Status](https://img.shields.io/badge/status-jog%C3%A1vel-success)](#estado-atual)
-[![Versão](https://img.shields.io/badge/vers%C3%A3o-0.1.0-informational)](CHANGELOG.md)
+[![Versão](https://img.shields.io/badge/vers%C3%A3o-0.2.0-informational)](CHANGELOG.md)
+[![Site](https://img.shields.io/badge/site-vonleni.github.io-0A0B0C)](https://vonleni.github.io/mcpe-1.2.8-64bits/)
+[![Discord](https://img.shields.io/badge/Discord-Leni%20Multiplayer-5865F2?logo=discord&logoColor=white)](https://dsc.gg/leni)
 
-[English](README.en.md) · [Arquitetura](docs/ARCHITECTURE.md) · [Compilar](docs/BUILDING.md) · [Compatibilidade](docs/COMPATIBILITY.md) · [Performance](docs/PERFORMANCE.md) · [Notas de GLES](docs/GLES-NOTES.md) · [Discord](docs/DISCORD.md) · [Plano de render nativo](docs/PLAN-NATIVE-RENDER.md)
+[Site](https://vonleni.github.io/mcpe-1.2.8-64bits/) · [English](README.en.md) · [Arquitetura](docs/ARCHITECTURE.md) · [Compilar](docs/BUILDING.md) · [Compatibilidade](docs/COMPATIBILITY.md) · [Performance](docs/PERFORMANCE.md) · [Notas de GLES](docs/GLES-NOTES.md) · [Discord](docs/DISCORD.md) · [Plano de render nativo](docs/PLAN-NATIVE-RENDER.md)
 
 </div>
 
@@ -104,7 +106,7 @@ cp /caminho/para/minecraft-1.2.8.0.apk mc128/app/src/main/assets/minecraft.apk
 ```
 
 O APK sai em `mc128/app/build/outputs/apk/debug/app-debug.apk`
-(package `com.mojang.minecraftpe64bits`). Passo a passo completo, versões e
+(package `com.mojang.minecrlenix`). Passo a passo completo, versões e
 solução de problemas em [docs/BUILDING.md](docs/BUILDING.md).
 
 ## Instalar
@@ -153,9 +155,19 @@ mcpe-1.2.8-64bits/
 │   └── third_party/        # dependências (git submodule / scripts/fetch-deps.sh)
 ├── docs/                   # arquitetura, build, compatibilidade, performance, GLES
 ├── scripts/                # fetch-deps, build, install
+├── site/                   # site do projeto (GitHub Pages, sem build)
 ├── screenshots/
-└── .github/                # CI e templates de issue/PR
+└── .github/                # CI (Pages, changelog no Discord) e templates
 ```
+
+## Comunidade
+
+- **Discord do Leni Multiplayer** (o app da Play Store): <https://dsc.gg/leni>
+- **Discord de desenvolvimento**, onde os projetos ficam: <https://discord.gg/Xg6X4vbtyk>
+- **Site do projeto**: <https://vonleni.github.io/mcpe-1.2.8-64bits/>
+- **Builds**: <https://github.com/vonleni/mcpe-1.2.8-64bits/releases>
+
+Os mesmos links estão no painel do cliente, na aba **Sobre**.
 
 ## Créditos
 
