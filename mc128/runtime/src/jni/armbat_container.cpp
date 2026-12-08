@@ -1248,6 +1248,8 @@ Java_dev_armbat_GuestNatives_feedMouse(JNIEnv*, jobject /*self*/, jint button, j
 // O override do Android é um salto de duas instruções; a entrada passa a
 // devolver Mouse. A escrita é feita antes da atividade começar, quando nenhum
 // bloco de código foi traduzido ainda.
+namespace {
+
 std::atomic<bool> g_mouse_input{false};
 
 void ApplyMouseInputMode() {
@@ -1288,6 +1290,8 @@ void ApplyMouseInputMode() {
                         static_cast<unsigned>(address), static_cast<unsigned>(before));
     }
 }
+
+}  // namespace
 
 // A opção do cliente chega aqui bem antes de a atividade do archive começar: o
 // Kotlin a manda logo depois de carregar o archive (ver loadArchive). Só vale
