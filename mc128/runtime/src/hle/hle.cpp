@@ -1,4 +1,5 @@
 #include "armbat/hle.h"
+#include "armbat/stats.h"
 
 #include <algorithm>
 #include <atomic>
@@ -318,6 +319,9 @@ std::byte* HleCall::Mapped(std::uint32_t address, std::size_t length) {
 
 HleRegistry::HleRegistry(A32Machine& machine, GuestArena& arena, std::uint32_t stub_base)
     : machine_(machine), arena_(arena), stub_base_(stub_base), profiling_(ProfilingRequested()) {
+    // The translator counts only while someone is reading the counters.
+    armbat::stats::translation_timing.store(profiling_, std::memory_order_relaxed);
+    armbat::stats::asset_timing.store(profiling_, std::memory_order_relaxed);
     // Phase 3 of the render plan: when the EGL context moves to the render
     // thread, the queue runs handlers through the same table lookup Dispatch
     // uses. Installed once, before any handoff.
@@ -814,6 +818,13 @@ void HleRegistry::CensusCall(std::uint32_t index) const {
         if (count <= 3 || count % 60 == 0) {
             ARMBAT_LOG_INFO("Armbat", "gfx: eglSwapBuffers %u", count);
         }
+        // A frame that ran long is the one worth explaining, and the profile
+        // table already holds where the time went: the difference against the
+        // previous swap is that frame's platform cost, and the difference in
+        // translated instructions is the JIT compiling code it just reached.
+        if (profiling_) {
+            ReportStall();
+        }
         // One line per ten seconds at 60 Hz, and only with the profile armed.
         if (profiling_ && count % 600 == 0) {
             ARMBAT_LOG_INFO("Armbat", "gfx: profile %s", ProfileSummary().c_str());
@@ -823,6 +834,112 @@ void HleRegistry::CensusCall(std::uint32_t index) const {
     if (count == 1) {
         ARMBAT_LOG_INFO("Armbat", "gfx: first %s", names_[index].c_str());
     }
+}
+
+// Above this, a frame is not slow but stalled: the guest is loading something,
+// and the question is what it waited on.
+constexpr std::int64_t kStallNs = 120'000'000;
+
+void HleRegistry::ReportStall() const {
+    using Clock = std::chrono::steady_clock;
+    static thread_local Clock::time_point last = Clock::now();
+    static thread_local std::vector<std::uint64_t> previous_ns;
+    static thread_local std::vector<std::uint32_t> previous_samples;
+    static thread_local std::uint64_t previous_translated = 0;
+    static thread_local std::uint64_t previous_translation_ns = 0;
+
+    const auto now = Clock::now();
+    const std::int64_t gap = std::chrono::duration_cast<std::chrono::nanoseconds>(now - last).count();
+    if (previous_ns.size() != profile_size_) {
+        previous_ns.assign(profile_size_, 0);
+        previous_samples.assign(profile_size_, 0);
+        previous_translated = armbat::stats::translated_instructions.load(std::memory_order_relaxed);
+        previous_translation_ns = armbat::stats::translation_ns.load(std::memory_order_relaxed);
+    }
+    if (gap > kStallNs) {
+        struct Row {
+            std::uint64_t nanoseconds = 0;
+            std::uint32_t calls = 0;
+            const char* name = nullptr;
+        };
+        std::vector<Row> rows;
+        for (std::size_t i = 0; i < profile_size_ && i < names_.size(); ++i) {
+            const std::uint64_t total = profile_ns_[i].load(std::memory_order_relaxed);
+            const std::uint32_t samples = profile_samples_[i].load(std::memory_order_relaxed);
+            if (total <= previous_ns[i]) {
+                continue;
+            }
+            rows.push_back({total - previous_ns[i], samples - previous_samples[i],
+                            names_[i].c_str()});
+        }
+        std::sort(rows.begin(), rows.end(), [](const Row& left, const Row& right) {
+            return left.nanoseconds > right.nanoseconds;
+        });
+        if (rows.size() > 8) {
+            rows.resize(8);
+        }
+        // The profile samples one call in sixteen, so both the time and the call
+        // count of the window are sixteen times what was measured.
+        std::string text;
+        for (const Row& row : rows) {
+            if (!text.empty()) {
+                text += ' ';
+            }
+            text += row.name;
+            text += '=';
+            text += std::to_string(row.nanoseconds * 16 / 1000000);
+            text += "ms/";
+            text += std::to_string(row.calls * 16);
+        }
+        const std::uint64_t translated =
+            armbat::stats::translated_instructions.load(std::memory_order_relaxed);
+        const std::uint64_t translation_ns =
+            armbat::stats::translation_ns.load(std::memory_order_relaxed);
+        // Compile time only: the interval opens at a block's first translated
+        // instruction and closes when that block starts running. Blocks that were
+        // compiled and never entered are not counted, so this is a lower bound.
+        const std::uint64_t translating = translation_ns - previous_translation_ns;
+        {
+            // The archive's own directory walk is the platform's cost, not the
+            // container's: splitting it says whether caching the lookup pays.
+            static thread_local std::uint64_t previous_platform = 0;
+            static thread_local std::uint64_t previous_overhead = 0;
+            const std::uint64_t platform_ns =
+                armbat::stats::asset_open_platform_ns.load(std::memory_order_relaxed);
+            const std::uint64_t overhead_ns =
+                armbat::stats::asset_open_overhead_ns.load(std::memory_order_relaxed);
+            static thread_local std::uint64_t previous_hits = 0;
+            static thread_local std::uint64_t previous_misses = 0;
+            const std::uint64_t hits = armbat::stats::asset_cache_hits.load(std::memory_order_relaxed);
+            const std::uint64_t misses = armbat::stats::asset_cache_misses.load(std::memory_order_relaxed);
+            if (platform_ns != previous_platform || overhead_ns != previous_overhead ||
+                hits != previous_hits || misses != previous_misses) {
+                ARMBAT_LOG_INFO("Armbat", "asset: cache %llu acertos / %llu erros",
+                                static_cast<unsigned long long>(hits - previous_hits),
+                                static_cast<unsigned long long>(misses - previous_misses));
+                previous_hits = hits;
+                previous_misses = misses;
+                ARMBAT_LOG_INFO("Armbat", "asset: open dividido: plataforma %llu ms, container %llu ms",
+                                static_cast<unsigned long long>((platform_ns - previous_platform) / 1000000),
+                                static_cast<unsigned long long>((overhead_ns - previous_overhead) / 1000000));
+                previous_platform = platform_ns;
+                previous_overhead = overhead_ns;
+            }
+        }
+        ARMBAT_LOG_INFO("Armbat", "gfx: stall %lld ms (jit %llu insn, %llu ms): %s",
+                        static_cast<long long>(gap / 1000000),
+                        static_cast<unsigned long long>(translated - previous_translated),
+                        static_cast<unsigned long long>(translating / 1000000),
+                        text.empty() ? "no platform call" : text.c_str());
+    }
+
+    for (std::size_t i = 0; i < profile_size_; ++i) {
+        previous_ns[i] = profile_ns_[i].load(std::memory_order_relaxed);
+        previous_samples[i] = profile_samples_[i].load(std::memory_order_relaxed);
+    }
+    previous_translated = armbat::stats::translated_instructions.load(std::memory_order_relaxed);
+    previous_translation_ns = armbat::stats::translation_ns.load(std::memory_order_relaxed);
+    last = now;
 }
 
 std::string HleRegistry::ProfileSummary() const {

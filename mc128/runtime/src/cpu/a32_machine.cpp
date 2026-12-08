@@ -1,13 +1,16 @@
 #include "armbat/a32_machine.h"
 #include "armbat/crash_handler.h"
 #include "armbat/guest_modules.h"
+#include "armbat/guest_profiler.h"
 #include "armbat/guest_signal.h"
 #include "armbat/hle.h"
+#include "armbat/stats.h"
 #include "armbat/trace.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 
@@ -155,6 +158,41 @@ public:
         : arena_(arena), tick_budget_(tick_budget) {}
 
     void Attach(Dynarmic::A32::Jit* jit) { jit_ = jit; }
+
+    // Only called when UserConfig::profile_block_pcs is set, which only happens
+    // while the guest profiler is on.
+    void BlockExecuted(VAddr pc) override {
+        armbat::SampleGuestPc(pc);
+        // A block that was just translated starts running the moment the
+        // translator is done with it, so this closes the compile interval the
+        // first PreCodeTranslationHook of the block opened: what is measured is
+        // the JIT's own work, not the guest execution that follows it.
+        if (compile_open_) {
+            const auto now = std::chrono::steady_clock::now();
+            armbat::stats::translation_ns.fetch_add(
+                static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                               now - compile_started_)
+                                               .count()),
+                std::memory_order_relaxed);
+            compile_open_ = false;
+        }
+    }
+
+    // Called during translation, once per instruction. A long frame whose time
+    // is here is the JIT compiling new code, not the guest running it.
+    void PreCodeTranslationHook(bool /*is_thumb*/, VAddr /*pc*/,
+                                Dynarmic::A32::IREmitter& /*ir*/) override {
+        if (!armbat::stats::translation_timing.load(std::memory_order_relaxed)) {
+            return;
+        }
+        armbat::stats::translated_instructions.fetch_add(1, std::memory_order_relaxed);
+        // The first instruction of a block is the start of its compilation. A
+        // clock read per instruction would cost more than the translation of one.
+        if (!compile_open_) {
+            compile_open_ = true;
+            compile_started_ = std::chrono::steady_clock::now();
+        }
+    }
 
     std::uint8_t MemoryRead8(VAddr addr) override { return Read<std::uint8_t>(addr); }
     std::uint16_t MemoryRead16(VAddr addr) override { return Read<std::uint16_t>(addr); }
@@ -585,6 +623,12 @@ private:
     Dynarmic::A32::Jit* jit_ = nullptr;
     std::string error_;
 
+    // Open interval of JIT compilation: set at the first translated instruction
+    // of a block, closed when that block starts running. A Jit belongs to one
+    // thread, so these are only touched by the translator's own thread.
+    bool compile_open_ = false;
+    std::chrono::steady_clock::time_point compile_started_{};
+
 public:
     // Set by Impl; tried in order for SVC #n. First true wins.
     std::vector<A32Machine::SvcHandler>* svc_handlers = nullptr;
@@ -695,7 +739,13 @@ struct A32Machine::Impl {
         user_config.global_monitor = config.exclusive_monitor.get();
         user_config.processor_id = config.processor_id;
         user_config.arch_version = Dynarmic::A32::ArchVersion::v7;
-        user_config.enable_cycle_counting = config.cycle_counting;
+        // The PC sampler needs the tick path to get control back between slices;
+        // it costs a host call per block, which is exactly what profiling pays.
+        user_config.enable_cycle_counting = config.cycle_counting || armbat::GuestProfilingEnabled();
+        // The JIT cannot be asked for a PC (it keeps the registers in host
+        // registers), so the backend hands the block PC over instead. Off unless
+        // debug.armbat.pcsample=1: every block would pay a host call.
+        user_config.profile_block_pcs = armbat::GuestProfilingEnabled();
         user_config.always_little_endian = true;
         user_config.code_cache_size = code_cache_size;
         // A memory access the arena cannot serve has to end the block where it

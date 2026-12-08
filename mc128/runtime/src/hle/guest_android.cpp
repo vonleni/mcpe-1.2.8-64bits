@@ -15,6 +15,7 @@
 #include <bit>
 #include <cerrno>
 #include <cstdint>
+#include <chrono>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -35,6 +36,7 @@
 #include "armbat/guest_modules.h"
 #include "armbat/handles.h"
 #include "armbat/hle.h"
+#include "armbat/stats.h"
 #include "armbat/image_enhance.h"
 #include "armbat/jni_bridge.h"
 #include "armbat/render_bridge.h"
@@ -156,11 +158,75 @@ std::unordered_map<std::uint32_t, int> g_window_extra;
 // had to reproduce all of it, and every difference was a way for an archive to
 // be handed bytes the platform would not have handed it.
 
-// One open asset. The platform's pointer is the whole state; the buffer cell is
-// the guest's view of AAsset_getBuffer.
+// One open archive entry, shared by every guest handle that names it.
+//
+// The platform's open walks the archive's directory to find the entry, which
+// costs ~60 us on this APK, and the engine opens the same file five times on
+// average while it walks its resource packs. Measured during a world load: 583 ms
+// inside the platform's open against 11 ms in everything the container does
+// around it, so the walk is what is paid for -- once per name from here on.
+//
+// The platform's reader has one position, so each guest handle keeps its own and
+// the position is moved before an operation that needs it. Assets are read-only;
+// sharing one costs a refcount.
+struct SharedAsset {
+    AAsset* asset = nullptr;
+    std::string name;
+    std::int64_t length = 0;
+    // Where the platform's own reader stands, so a handle whose position differs
+    // does not pay a seek before every read.
+    std::int64_t position = 0;
+    int refs = 0;
+    std::uint64_t last_use = 0;
+    // Held for one operation, so two handles of the same asset (the loading
+    // thread and the render thread both read packs) do not interleave positions.
+    std::mutex mutex;
+};
+
+// Idle entries kept open. Each is one directory entry's worth of container state,
+// and a stored entry holds no copy of the file at all; a compressed one keeps its
+// inflated buffer, which is why the idle set is bounded and evicted least
+// recently used.
+constexpr std::size_t kAssetCacheIdle = 64;
+std::unordered_map<std::string, std::shared_ptr<SharedAsset>> g_asset_cache;
+std::uint64_t g_asset_cache_clock = 0;
+
+// Closes and drops every idle (unreferenced) entry beyond the bound. The caller
+// holds g_asset_mutex.
+void TrimAssetCache() {
+    std::size_t idle = 0;
+    for (const auto& entry : g_asset_cache) {
+        if (entry.second->refs == 0) {
+            ++idle;
+        }
+    }
+    while (idle > kAssetCacheIdle) {
+        auto oldest = g_asset_cache.end();
+        for (auto it = g_asset_cache.begin(); it != g_asset_cache.end(); ++it) {
+            if (it->second->refs != 0) {
+                continue;
+            }
+            if (oldest == g_asset_cache.end() || it->second->last_use < oldest->second->last_use) {
+                oldest = it;
+            }
+        }
+        if (oldest == g_asset_cache.end()) {
+            return;
+        }
+        AAsset_close(oldest->second->asset);
+        g_asset_cache.erase(oldest);
+        --idle;
+    }
+}
+
+// One guest view of an open asset: the slot's serial, the guest's own position
+// and the buffer cell AAsset_getBuffer handed out.
 struct Asset {
     std::string name;
-    AAsset* asset = nullptr;
+    std::shared_ptr<SharedAsset> shared;
+    // The guest's position in the file. A seek changes this and nothing else; a
+    // read moves the platform's reader here first if it stands elsewhere.
+    std::int64_t offset = 0;
     // AAsset_getBuffer answers with a pointer into the guest's address space
     // that stays valid until the asset is closed, so the copy is made once and
     // released with the handle. Handing out a fresh block per call exhausts the
@@ -270,7 +336,14 @@ public:
         if (candidate->closed) {
             return;
         }
+        // The platform's reader is shared by every handle of this name, so the
+        // operation is serialised on the shared entry, not only on the handle.
+        std::unique_lock<std::mutex> shared;
+        if (candidate->shared != nullptr) {
+            shared = std::unique_lock<std::mutex>(candidate->shared->mutex);
+        }
         lock_ = std::move(held);
+        shared_ = std::move(shared);
         asset_ = candidate;
     }
 
@@ -278,19 +351,29 @@ public:
 
 private:
     std::unique_lock<std::mutex> lock_;
+    std::unique_lock<std::mutex> shared_;
     Asset* asset_ = nullptr;
 };
 
 // AAssetDir is the platform's iterator plus the guest cell the next name is
 // written into: the platform owns the returned string until the next call.
+// A directory listing, read from the archive once.
+//
+// The platform's AAssetManager_openDir walks the archive's directory and builds
+// the whole listing; on this APK that costs ~60 ms a call, and the engine opens
+// the same handful of pack directories on every pass over its resource packs.
+// Assets never change while the process runs, so the listing is read once and
+// each open becomes a lookup plus a cursor.
 struct AssetDir {
-    AAssetDir* dir = nullptr;
+    std::shared_ptr<const std::vector<std::string>> names;
+    std::size_t next = 0;
     std::uint32_t cell = 0;
 };
 
 constexpr std::uint32_t kAssetDirCell = 512;
 
 std::vector<AssetDir> g_asset_dirs;
+std::unordered_map<std::string, std::shared_ptr<const std::vector<std::string>>> g_dir_cache;
 
 // ---- looper ---------------------------------------------------------------
 //
@@ -974,15 +1057,67 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         // The platform reads the archive with pread, so the descriptor's position
         // is not shared state either. The zone makes that read visible on the
         // timeline: a pack that takes milliseconds names itself.
+        // The mode is part of the key: an ACCESS_BUFFER open is filled eagerly and
+        // behaves differently from a stream one, so the two do not share an entry.
+        const std::string cache_key = std::to_string(call.Arg(2)) + ':' + name;
+        const bool timed = armbat::stats::asset_timing.load(std::memory_order_relaxed);
+        const auto handler_started = timed ? std::chrono::steady_clock::now()
+                                           : std::chrono::steady_clock::time_point{};
+        std::shared_ptr<SharedAsset> shared;
         AAsset* opened = nullptr;
         {
-            ARMBAT_ZONE("asset.open");
-            opened = manager != nullptr
-                         ? AAssetManager_open(manager, name.c_str(),
-                                              static_cast<int>(call.Arg(2)))
-                         : nullptr;
+            const std::lock_guard table(g_asset_mutex);
+            const auto cached = g_asset_cache.find(cache_key);
+            if (cached != g_asset_cache.end()) {
+                // The whole point: a repeat open never walks the archive.
+                shared = cached->second;
+                shared->last_use = ++g_asset_cache_clock;
+                armbat::stats::asset_cache_hits.fetch_add(1, std::memory_order_relaxed);
+            }
         }
-        if (opened == nullptr) {
+        if (shared == nullptr) {
+            // Outside the table lock: opening a compressed entry inflates it, and
+            // the biggest asset in the archive must not stop every other thread's
+            // read. The platform reads the archive with pread, so the descriptor's
+            // position is not shared state either.
+            const auto open_started = timed ? std::chrono::steady_clock::now()
+                                            : std::chrono::steady_clock::time_point{};
+            {
+                ARMBAT_ZONE("asset.open");
+                opened = manager != nullptr
+                             ? AAssetManager_open(manager, name.c_str(),
+                                                  static_cast<int>(call.Arg(2)))
+                             : nullptr;
+            }
+            if (timed) {
+                armbat::stats::asset_open_platform_ns.fetch_add(
+                    static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                   std::chrono::steady_clock::now() - open_started)
+                                                   .count()),
+                    std::memory_order_relaxed);
+            }
+            armbat::stats::asset_cache_misses.fetch_add(1, std::memory_order_relaxed);
+            if (opened != nullptr) {
+                const std::lock_guard table(g_asset_mutex);
+                const auto raced = g_asset_cache.find(cache_key);
+                if (raced != g_asset_cache.end()) {
+                    // Another thread opened the same entry while this one was in
+                    // the platform: keep the one already cached.
+                    AAsset_close(opened);
+                    opened = nullptr;
+                    shared = raced->second;
+                    shared->last_use = ++g_asset_cache_clock;
+                } else {
+                    shared = std::make_shared<SharedAsset>();
+                    shared->asset = opened;
+                    shared->name = name;
+                    shared->length = AAsset_getLength64(opened);
+                    shared->last_use = ++g_asset_cache_clock;
+                    g_asset_cache.emplace(cache_key, shared);
+                }
+            }
+        }
+        if (shared == nullptr) {
             // Distinct names only: the engine probes the same optional files
             // (import locks, saved manifests, upgrade reports) in every pack, so
             // a repeat is noise while a name never seen before is a fact.
@@ -999,8 +1134,10 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
             call.Return(0);
             return;
         }
-        const std::uint64_t length = AAsset_getLength64(opened);
-        const std::lock_guard table(g_asset_mutex);
+        {
+            const std::lock_guard table(g_asset_mutex);
+            ++shared->refs;
+        }
         // A closed slot is a free one. The engine opens thousands of assets and
         // closes them as it goes, so without reuse the table grows with every
         // file the archive holds.
@@ -1015,7 +1152,12 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         // take more assets open at once than the platform has descriptors, and
         // aliasing two of them is worse than answering failure.
         if (slot >= kAssetSlotMask) {
-            AAsset_close(opened);
+            {
+                const std::lock_guard table(g_asset_mutex);
+                if (shared->refs > 0) {
+                    --shared->refs;
+                }
+            }
             Log("asset: too many assets open at once");
             call.Return(0);
             return;
@@ -1025,7 +1167,8 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         }
         Asset& asset = *g_assets[slot];
         asset.name = name;
-        asset.asset = opened;
+        asset.shared = shared;
+        asset.offset = 0;
         asset.buffer_cell = 0;
         asset.buffer_size = 0;
         asset.buffer_mapped = false;
@@ -1035,7 +1178,17 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         // The counterpart of the missing-name line above: an asset the engine did
         // read, so a file the log never mentions is tellable from one that failed.
         if (LogAllowed("asset-opened", 60)) {
-            Log("asset: opened " + name + " (" + std::to_string(length) + " bytes)");
+            Log("asset: opened " + name + " (" + std::to_string(shared->length) + " bytes)");
+        }
+        if (timed) {
+            // Everything the container spends around the platform's call: the
+            // table, the slot, the copy of the name. The platform's half was
+            // accumulated above, and only when the archive was actually walked.
+            armbat::stats::asset_open_overhead_ns.fetch_add(
+                static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                               std::chrono::steady_clock::now() - handler_started)
+                                               .count()),
+                std::memory_order_relaxed);
         }
         call.Return((asset.serial << 16) | (static_cast<std::uint32_t>(slot) + 1u));
     });
@@ -1043,25 +1196,31 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         const AssetLock asset(call.Arg(0));
         // The guest's off_t is 32 bits wide: the platform's 64-bit answer is
         // truncated exactly as it would be at the boundary of its own ABI.
-        const std::int64_t length = asset.get() != nullptr ? AAsset_getLength64(asset.get()->asset) : 0;
+        const std::int64_t length =
+            asset.get() != nullptr && asset.get()->shared != nullptr ? asset.get()->shared->length : 0;
         call.Return(static_cast<std::uint32_t>(length));
     });
     registry.Add("AAsset_getRemainingLength", [](HleCall& call) {
         const AssetLock asset(call.Arg(0));
-        const std::int64_t left =
-            asset.get() != nullptr ? AAsset_getRemainingLength64(asset.get()->asset) : 0;
+        const std::int64_t left = asset.get() != nullptr && asset.get()->shared != nullptr
+                                      ? std::max<std::int64_t>(
+                                            0, asset.get()->shared->length - asset.get()->offset)
+                                      : 0;
         call.Return(static_cast<std::uint32_t>(left));
     });
     registry.Add("AAsset_getLength64", [](HleCall& call) {
         const AssetLock asset(call.Arg(0));
-        const std::int64_t length = asset.get() != nullptr ? AAsset_getLength64(asset.get()->asset) : 0;
+        const std::int64_t length =
+            asset.get() != nullptr && asset.get()->shared != nullptr ? asset.get()->shared->length : 0;
         const std::uint64_t value = static_cast<std::uint64_t>(length);
         call.ReturnPair(static_cast<std::uint32_t>(value), static_cast<std::uint32_t>(value >> 32));
     });
     registry.Add("AAsset_getRemainingLength64", [](HleCall& call) {
         const AssetLock asset(call.Arg(0));
-        const std::int64_t left =
-            asset.get() != nullptr ? AAsset_getRemainingLength64(asset.get()->asset) : 0;
+        const std::int64_t left = asset.get() != nullptr && asset.get()->shared != nullptr
+                                      ? std::max<std::int64_t>(
+                                            0, asset.get()->shared->length - asset.get()->offset)
+                                      : 0;
         const std::uint64_t value = static_cast<std::uint64_t>(left);
         call.ReturnPair(static_cast<std::uint32_t>(value), static_cast<std::uint32_t>(value >> 32));
     });
@@ -1108,7 +1267,22 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
             }
             const std::uint32_t span = static_cast<std::uint32_t>(
                 std::min<std::uint64_t>(end - cursor, wanted - total));
-            const std::int64_t got = AAsset_read(asset.get()->asset, arena.Ptr(cursor), span);
+            SharedAsset& state = *asset.get()->shared;
+            if (state.position != asset.get()->offset) {
+                if (AAsset_seek64(state.asset, asset.get()->offset, SEEK_SET) < 0) {
+                    if (total == 0) {
+                        call.Return(static_cast<std::uint32_t>(-1));
+                        return;
+                    }
+                    break;
+                }
+                state.position = asset.get()->offset;
+            }
+            const std::int64_t got = AAsset_read(state.asset, arena.Ptr(cursor), span);
+            if (got > 0) {
+                state.position += got;
+                asset.get()->offset += got;
+            }
             if (got <= 0) {
                 if (total == 0) {
                     call.Return(static_cast<std::uint32_t>(static_cast<std::int32_t>(got)));
@@ -1129,9 +1303,14 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
             call.Return(static_cast<std::uint32_t>(-1));
             return;
         }
-        const std::int64_t position = AAsset_seek64(asset.get()->asset,
+        SharedAsset& state = *asset.get()->shared;
+        const std::int64_t position = AAsset_seek64(state.asset,
                                                     static_cast<std::int32_t>(call.Arg(1)),
                                                     static_cast<int>(call.Arg(2)));
+        if (position >= 0) {
+            state.position = position;
+            asset.get()->offset = position;
+        }
         call.Return(position < 0 ? static_cast<std::uint32_t>(-1)
                                  : static_cast<std::uint32_t>(position));
     });
@@ -1144,8 +1323,12 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         const std::uint64_t bits = static_cast<std::uint64_t>(call.Arg(1)) |
                                    (static_cast<std::uint64_t>(call.Arg(2)) << 32);
         const std::int64_t offset = std::bit_cast<std::int64_t>(bits);
-        const std::int64_t position =
-            AAsset_seek64(asset.get()->asset, offset, static_cast<int>(call.Arg(3)));
+        SharedAsset& state = *asset.get()->shared;
+        const std::int64_t position = AAsset_seek64(state.asset, offset, static_cast<int>(call.Arg(3)));
+        if (position >= 0) {
+            state.position = position;
+            asset.get()->offset = position;
+        }
         if (position < 0) {
             call.ReturnPair(static_cast<std::uint32_t>(-1), static_cast<std::uint32_t>(-1));
             return;
@@ -1161,7 +1344,7 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         }
         off64_t start = 0;
         off64_t length = 0;
-        const int descriptor = AAsset_openFileDescriptor64(asset.get()->asset, &start, &length);
+        const int descriptor = AAsset_openFileDescriptor64(asset.get()->shared->asset, &start, &length);
         if (descriptor < 0) {
             call.Return(static_cast<std::uint32_t>(-1));
             return;
@@ -1186,7 +1369,7 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         }
         off64_t start = 0;
         off64_t length = 0;
-        const int descriptor = AAsset_openFileDescriptor64(asset.get()->asset, &start, &length);
+        const int descriptor = AAsset_openFileDescriptor64(asset.get()->shared->asset, &start, &length);
         if (descriptor < 0) {
             call.Return(static_cast<std::uint32_t>(-1));
             return;
@@ -1208,7 +1391,10 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
     });
     registry.Add("AAsset_isAllocated", [](HleCall& call) {
         const AssetLock asset(call.Arg(0));
-        call.Return(asset.get() != nullptr && AAsset_isAllocated(asset.get()->asset) ? 1 : 0);
+        call.Return(asset.get() != nullptr && asset.get()->shared != nullptr &&
+                            AAsset_isAllocated(asset.get()->shared->asset)
+                        ? 1
+                        : 0);
     });
     registry.Add("AAsset_getBuffer", [&registry](HleCall& call) {
         const AssetLock asset(call.Arg(0));
@@ -1222,8 +1408,8 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
             // the one it inflated when the asset was opened. An asset it did not
             // buffer answers null here, which is exactly what the guest would get
             // from the platform.
-            const void* const source = AAsset_getBuffer(holder.asset);
-            const std::int64_t length = AAsset_getLength64(holder.asset);
+            const void* const source = AAsset_getBuffer(holder.shared->asset);
+            const std::int64_t length = holder.shared->length;
             if (source == nullptr || length <= 0) {
                 call.Return(0);
                 return;
@@ -1283,9 +1469,18 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
             holder.buffer_size = 0;
             holder.buffer_mapped = false;
         }
-        if (holder.asset != nullptr) {
-            AAsset_close(holder.asset);
-            holder.asset = nullptr;
+        // The open entry stays in the cache: the engine closes what it just read
+        // and opens the same file again a moment later, and the walk to find it
+        // is the expensive half. TrimAssetCache closes the idle ones.
+        if (holder.shared != nullptr) {
+            {
+                const std::lock_guard table(g_asset_mutex);
+                if (holder.shared->refs > 0) {
+                    --holder.shared->refs;
+                }
+                TrimAssetCache();
+            }
+            holder.shared.reset();
         }
         holder.closed = true;
         holder.name.clear();
@@ -1305,26 +1500,53 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
             call.Return(0);
             return;
         }
-        AssetDir dir;
-        dir.dir = AAssetManager_openDir(manager, name.c_str());
+        std::shared_ptr<const std::vector<std::string>> names;
+        {
+            const std::lock_guard table(g_asset_mutex);
+            const auto cached = g_dir_cache.find(name);
+            if (cached != g_dir_cache.end()) {
+                names = cached->second;
+            }
+        }
+        if (names == nullptr) {
+            // Outside the table lock: building the listing is the expensive half
+            // and it must not stop another thread's read.
+            auto read = std::make_shared<std::vector<std::string>>();
+            AAssetDir* const platform_dir = AAssetManager_openDir(manager, name.c_str());
+            if (platform_dir != nullptr) {
+                while (const char* const entry = AAssetDir_getNextFileName(platform_dir)) {
+                    read->emplace_back(entry);
+                }
+                AAssetDir_close(platform_dir);
+            }
+            const std::lock_guard table(g_asset_mutex);
+            const auto raced = g_dir_cache.find(name);
+            if (raced != g_dir_cache.end()) {
+                names = raced->second;
+            } else {
+                names = read;
+                g_dir_cache.emplace(name, names);
+            }
+        }
         const std::lock_guard table(g_asset_mutex);
-        g_asset_dirs.push_back(dir);
+        AssetDir dir;
+        dir.names = names;
+        g_asset_dirs.push_back(std::move(dir));
         call.Return(static_cast<std::uint32_t>(g_asset_dirs.size()));
     });
     registry.Add("AAssetDir_getNextFileName", [&registry](HleCall& call) {
         const std::lock_guard table(g_asset_mutex);
         const std::size_t index = DirSlot(call.Arg(0));
-        if (index >= g_asset_dirs.size() || g_asset_dirs[index].dir == nullptr) {
+        if (index >= g_asset_dirs.size() || g_asset_dirs[index].names == nullptr) {
             call.Return(0);
             return;
         }
         AssetDir& dir = g_asset_dirs[index];
-        const char* const name = AAssetDir_getNextFileName(dir.dir);
-        if (name == nullptr) {
+        if (dir.next >= dir.names->size()) {
             call.Return(0);
             return;
         }
-        const std::string text(name);
+        const std::string& text = (*dir.names)[dir.next++];
         if (dir.cell == 0) {
             dir.cell = registry.AllocateData(kAssetDirCell);
         }
@@ -1345,10 +1567,8 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
             return;
         }
         AssetDir& dir = g_asset_dirs[index];
-        if (dir.dir != nullptr) {
-            AAssetDir_close(dir.dir);
-            dir.dir = nullptr;
-        }
+        dir.names.reset();
+        dir.next = 0;
         if (dir.cell != 0) {
             registry.ReleaseData(dir.cell);
             dir.cell = 0;

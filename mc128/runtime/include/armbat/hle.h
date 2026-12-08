@@ -189,6 +189,9 @@ private:
     // The ten most expensive imports by measured time, or "none". Only filled
     // when the profile property asked for it (see the constructor).
     std::string ProfileSummary() const;
+    // Called on a buffer swap: names the imports that consumed a long frame, and
+    // how much fresh code the JIT translated during it. Only reads counters.
+    void ReportStall() const;
     void GrowProfileTable();
 
     A32Machine& machine_;
