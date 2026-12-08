@@ -32,11 +32,26 @@ object LenixHooks {
     /** Nome da sonda de vida; o HUD lê por aqui. */
     const val HEALTH = "vida"
 
+    private const val GET_ARMOR = "_ZN3Mob13getArmorValueEv"
+
+    /** Nome da sonda de armadura. */
+    const val ARMOR = "armadura"
+
     @Volatile
     private var installed = false
 
+    /** Quantos símbolos entraram no mapa; 0 significa "sem mapa". */
+    @Volatile
+    private var symbols = 0
+
+    /** Símbolos do mapa carregado; 0 quando não há mapa. */
+    fun symbols(): Int = symbols
+
     /** Vida atual lida do jogo; NaN enquanto o jogo não chamou a função. */
     fun health(): Float = if (installed) GuestNatives.capturedFloat(HEALTH) else Float.NaN
+
+    /** Pontos de armadura; -1 enquanto o jogo não chamou. */
+    fun armor(): Int = if (installed) GuestNatives.capturedInt(ARMOR) else -1
 
     fun install(context: Context): Int {
         if (installed) {
@@ -49,6 +64,7 @@ object LenixHooks {
                 file.outputStream().use { output -> input.copyTo(output) }
             }
             val count = GuestNatives.loadHooks(file.absolutePath, GAME_VERSION)
+            symbols = count
             ArmbatLog.i("Armbat", "lenix: mapa de símbolos $GAME_VERSION -> $count funções")
             if (count > 0) {
                 val target = GuestNatives.captureThis(LOCAL_PLAYER, NORMAL_TICK)
@@ -62,7 +78,10 @@ object LenixHooks {
                 )
             }
             if (count > 0) {
-                val cell = GuestNatives.probeValue(HEALTH, NORMAL_TICK, GET_HEALTH)
+                GuestNatives.probeValue(ARMOR, NORMAL_TICK, GET_ARMOR, false)
+            }
+            if (count > 0) {
+                val cell = GuestNatives.probeValue(HEALTH, NORMAL_TICK, GET_HEALTH, true)
                 ArmbatLog.i(
                     "Armbat",
                     if (cell != 0) {

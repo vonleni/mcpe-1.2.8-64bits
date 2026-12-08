@@ -2061,6 +2061,9 @@ class GuestLauncher(private val host: Activity) {
         // so a sibling view would be hidden under the picture). It is a popup of
         // this same application, which needs no overlay permission.
         overlay?.dismiss()
+        // A imagem do jogo está carregada depois de settle(): é o primeiro ponto
+        // em que o mapa de símbolos consegue resolver endereço.
+        LenixHooks.install(host)
         val client = LenixOverlay(host)
         client.show(host.window.decorView)
         overlay = client

@@ -141,7 +141,10 @@ mesma cena e no mesmo aparelho.
 
 - [x] Reescrita: header, abas em grade 3×2, seções em cartões, amostras de cor.
 - [x] Lado, opacidade e densidade configuráveis.
-- [ ] Reconfirmar na tela o build atual (mira + mapa de símbolos).
+- [x] Mapa de símbolos confirmado no aparelho: `hooks: 6543 símbolos de
+      libminecraftpe.so (versão 1.2.8.0, base 0x239ad000)`.
+- [x] Cabeçalho, faixa de estado (mapa/vida/fps) e abas em faixa única -- visto
+      na tela em 08/12.
 - [ ] Estado vazio explicativo em cada aba (o que falta para o mod funcionar).
 
 ### F3 — Mapa de símbolos
@@ -151,7 +154,7 @@ mesma cena e no mesmo aparelho.
 - [x] `hooks.json` + resolução por versão no runtime; versão errada = mapa
       recusado inteiro.
 - [x] Mapa empacotado como asset e instalado no `start()` da sobreposição.
-- [ ] Provar no aparelho: log `lenix: mapa de símbolos 1.2.8.0 -> N funções`.
+- [x] Provado no aparelho: `lenix: mapa de símbolos 1.2.8.0 -> 6543 funções`.
 
 ### F4 — GameApi (host → guest)
 
@@ -175,7 +178,15 @@ Sem `getLocalPlayer`, o caminho é desviar um método que o jogo já chama e ler
    executável na visão do guest, com `__builtin___clear_cache` depois de
    escrever. Candidatos a conferir no container: arena do guest
    (`cpu/`), `A32Machine::LoadCode`, alocador de dados do HLE.
-2. **Stub + syscall**. Bytes do stub (ARM, little endian), no alvo
+2. **Stub Thumb-2.** O log do aparelho mostrou que os alvos do 1.2.8 são
+   **Thumb** (`LocalPlayer::normalTick` = `0xfe2b75`, bit 0 ligado): o stub tem
+   de ser Thumb-2, o patch é um `b.w` de 4 bytes (não `ldr pc` ARM) e a página
+   de stub precisa ficar a menos de 16 MB do alvo -- a página fixa em
+   `0xE0000000` não alcança `0x23…`. O plano original de stub ARM fica abaixo
+   como referência histórica.
+
+#### Referência: stub ARM (não serve para o 1.2.8)
+**Stub + syscall**. Bytes do stub (ARM, little endian), no alvo
    `LocalPlayer::normalTick`:
 
 ```

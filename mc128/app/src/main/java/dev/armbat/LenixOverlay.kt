@@ -116,6 +116,10 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
     /** Puts the overlay above the activity, anchored to its own window. */
     fun show(anchor: View) {
+        // É aqui, e não no start(): quem monta a sobreposição chama show(), e a
+        // imagem do jogo já está carregada neste ponto -- o mapa de símbolos só
+        // resolve endereço depois disso.
+        LenixHooks.install(context)
         if (host?.isFinishing == true || popup.isShowing) {
             return
         }
@@ -680,6 +684,13 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             if (config.hudTemp) parts += String.format("%.0f°C", stats.batteryTempC)
             if (config.hudBattery) parts += "${batteryPercent()}%"
             if (config.hudInfo) parts += panelInfo()
+            // Vida e armadura vem do jogo (sonda em LocalPlayer::normalTick), nao
+            // de estimativa: NaN/-1 significam "a sonda ainda nao viu o jogador"
+            // e a linha simplesmente nao aparece.
+            val health = LenixHooks.health()
+            if (!health.isNaN()) parts += String.format("HP %.0f", health)
+            val armor = LenixHooks.armor()
+            if (armor >= 0) parts += "ARM $armor"
             if (LenixMods.enabled(context, "cps")) parts += "CPS ${LenixClicks.perSecond()}"
             if (LenixMods.enabled(context, "stopwatch")) {
                 val seconds = LenixClicks.sessionSeconds()
@@ -748,11 +759,21 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     private fun rowTop(): Float = if (compactRows) 4f else 7f
     private fun rowBottom(): Float = if (compactRows) 4f else 7f
 
+    // ---- tokens -----------------------------------------------------------
+    // Uma paleta só: tudo que o painel desenha sai daqui. Antes cada seção
+    // escolhia o próprio cinza e o resultado era uma colagem.
+    private val panelBg = Color.rgb(11, 9, 16)
+    private val cardBg = Color.rgb(22, 18, 30)
+    private val cardLine = Color.argb(28, 255, 255, 255)
+    private val textMain = Color.rgb(240, 236, 250)
+    private val textMuted = Color.argb(150, 205, 195, 225)
+
     private fun buildContent() {
         val scroll = panel.scrollY
         content.removeAllViews()
         content.addView(headerView())
-        content.addView(tabGrid())
+        content.addView(statusStrip())
+        content.addView(tabBar())
 
         when (tab) {
             0 -> hudTab()
@@ -767,20 +788,21 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         panel.post { panel.scrollTo(0, scroll) }
     }
 
-    /** A marca, a versão e o fechar -- um alvo de 38 dp, não um ✕ de 12 sp. */
+    /** A marca, o estado real do client e o fechar. */
     private fun headerView(): View {
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(10f))
         }
         header.addView(TextView(context).apply {
             text = "L"
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            background = rounded(accent(), 10f)
-            layoutParams = LinearLayout.LayoutParams(dp(30f), dp(30f))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            background = rounded(accent(), 11f)
+            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f))
         })
         val labels = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -789,24 +811,24 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         labels.addView(TextView(context).apply {
             text = "LENIX"
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setTextColor(Color.rgb(245, 243, 255))
-            letterSpacing = 0.12f
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTextColor(textMain)
+            letterSpacing = 0.14f
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
         })
         labels.addView(TextView(context).apply {
-            text = "CLIENT ${Lenix.VERSION}"
-            setTextColor(Color.argb(160, 196, 181, 253))
-            letterSpacing = 0.14f
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+            text = "MCPE 1.2.8  ·  ${Lenix.VERSION}"
+            setTextColor(textMuted)
+            letterSpacing = 0.10f
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
         })
         header.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(TextView(context).apply {
             text = "✕"
             gravity = Gravity.CENTER
-            setTextColor(Color.rgb(252, 165, 165))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            background = rounded(Color.argb(30, 244, 63, 94), 19f, 1f, Color.argb(70, 244, 63, 94))
-            layoutParams = LinearLayout.LayoutParams(dp(38f), dp(38f))
+            setTextColor(textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            background = rounded(Color.argb(18, 255, 255, 255), 11f, 1f, cardLine)
+            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f))
             isClickable = true
             setOnClickListener { setPanel(false) }
         })
@@ -814,58 +836,99 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     }
 
     /**
-     * As seis abas em duas fileiras de três: todas à vista, sem faixa para
-     * rolar e sem adivinhar o que está fora da tela.
+     * O que o client sabe do jogo agora: mapa de símbolos, sonda e quadro.
+     * Sem isto o painel mentia -- um mod podia estar "ligado" e o mapa nem
+     * carregado, e nada na tela dizia isso.
      */
-    private fun tabGrid(): View {
-        val grid = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        grid.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { bottomMargin = dp(4f) }
-        TABS.toList().chunked(3).forEach { names ->
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(4f), 0, 0)
-            }
-            names.forEach { name ->
-                val index = TABS.indexOf(name)
-                val selected = index == tab
-                row.addView(TextView(context).apply {
-                    text = name
-                    gravity = Gravity.CENTER
-                    setPadding(0, dp(9f), 0, dp(9f))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                    typeface = Typeface.create(
-                        Typeface.DEFAULT,
-                        if (selected) Typeface.BOLD else Typeface.NORMAL,
-                    )
-                    setTextColor(if (selected) Color.WHITE else Color.argb(180, 232, 221, 255))
-                    background = rounded(
-                        if (selected) accent() else Color.argb(20, 255, 255, 255),
-                        12f,
-                        1f,
-                        if (selected) accent() else Color.argb(26, 255, 255, 255),
-                    )
-                    isClickable = true
-                    setOnClickListener {
-                        if (tab != index) {
-                            tab = index
-                            buildContent()
-                        }
-                    }
-                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { rightMargin = dp(6f) })
-            }
-            repeat(3 - names.size) {
-                row.addView(
-                    View(context),
-                    LinearLayout.LayoutParams(0, dp(1f), 1f).apply { rightMargin = dp(6f) },
+    private fun statusStrip(): View {
+        val symbols = LenixHooks.symbols()
+        val health = LenixHooks.health()
+        val strip = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun chip(label: String, value: String, live: Boolean): TextView =
+            TextView(context).apply {
+                text = "$label $value"
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                setTextColor(if (live) Color.rgb(134, 239, 172) else textMuted)
+                setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
+                background = rounded(
+                    Color.argb(if (live) 26 else 14, 255, 255, 255),
+                    8f,
+                    1f,
+                    if (live) Color.argb(70, 134, 239, 172) else cardLine,
                 )
             }
-            grid.addView(row)
+        strip.addView(
+            chip("MAPA", if (symbols > 0) "$symbols" else "—", symbols > 0),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(6f) },
+        )
+        strip.addView(
+            chip("VIDA", if (health.isNaN()) "—" else String.format("%.0f", health), !health.isNaN()),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(6f) },
+        )
+        strip.addView(
+            chip("FPS", "${stats.fps.roundToInt()}", stats.fps > 0f),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        strip.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(8f) }
+        return strip
+    }
+
+    /**
+     * Uma faixa de abas, rolável na horizontal: cabe o nome inteiro, a aba
+     * ativa é óbvia e não gasta metade do painel com uma grade.
+     */
+    private fun tabBar(): View {
+        val scroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(10f) }
         }
-        return grid
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(2f), 0, dp(2f))
+        }
+        TABS.forEachIndexed { index, name ->
+            val selected = index == tab
+            row.addView(TextView(context).apply {
+                text = name
+                gravity = Gravity.CENTER
+                setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                typeface = Typeface.create(
+                    Typeface.DEFAULT,
+                    if (selected) Typeface.BOLD else Typeface.NORMAL,
+                )
+                setTextColor(if (selected) Color.WHITE else textMuted)
+                background = rounded(
+                    if (selected) accent() else Color.argb(14, 255, 255, 255),
+                    9f,
+                    1f,
+                    if (selected) accent() else cardLine,
+                )
+                isClickable = true
+                setOnClickListener {
+                    if (tab != index) {
+                        tab = index
+                        buildContent()
+                    }
+                }
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { rightMargin = dp(6f) })
+        }
+        scroll.addView(row)
+        return scroll
     }
 
     /**
