@@ -171,6 +171,16 @@ jogo, do host, com argumento controlado.
 
 ### F5 — Captura de instância (o bloqueio atual)
 
+> **Estado em 08/12, medido no aparelho.** O patch instala e o jogo cai em
+> seguida com `fatal: host signal 11 si_code=2 (ACCERR) addr=0x…004a`, ou seja
+> no offset `0x4a` da página do stub (bloco em `+0x40`). Suspeitas, na ordem:
+> (a) a página de células não ficou gravável e o `str r0,[r1]` bate em página
+> `r--p`; (b) o literal do `ldr r1,[pc,#…]` está sendo lido de um endereço
+> errado, e r1 acaba sendo lixo. O passo de depuração é um stub mínimo que só
+> faz `bx lr` (se o jogo não cair, o problema é o corpo do stub, não o patch) e
+> um dump dos bytes do stub no log. Enquanto isso, `hooks.arm=false` mantém o
+> app estável.
+
 Sem `getLocalPlayer`, o caminho é desviar um método que o jogo já chama e ler o
 `this` (r0). Duas peças:
 

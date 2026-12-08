@@ -58,6 +58,8 @@ object LenixHooks {
             return -1
         }
         installed = true
+        val arm = context.getSharedPreferences("lenix.client", Context.MODE_PRIVATE)
+            .getBoolean("hooks.arm", false)
         return runCatching {
             val file = File(context.cacheDir, "minecraft-${GAME_VERSION}.json")
             context.assets.open(ASSET).use { input ->
@@ -66,6 +68,11 @@ object LenixHooks {
             val count = GuestNatives.loadHooks(file.absolutePath, GAME_VERSION)
             symbols = count
             ArmbatLog.i("Armbat", "lenix: mapa de símbolos $GAME_VERSION -> $count funções")
+            if (!arm) {
+                // Sem o desvio ligado, o mapa sozinho não muda nada no jogo.
+                ArmbatLog.i("Armbat", "lenix: hooks desarmados (hooks.arm=false)")
+                return count
+            }
             if (count > 0) {
                 val target = GuestNatives.captureThis(LOCAL_PLAYER, NORMAL_TICK)
                 ArmbatLog.i(
