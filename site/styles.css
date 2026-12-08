@@ -1,6 +1,7 @@
 /* =========================================================================
    mcpe 1.2.8 · arm64 — folha única.
-   Paleta tirada do próprio app: âmbar #D8A657 sobre a janela #0A0B0C.
+   Paleta tirada do próprio app: o roxo #A855F7, o acento padrão do
+   Lenix Client, sobre a janela #0A0B0C.
    ========================================================================= */
 
 :root {
@@ -11,9 +12,10 @@
   --ink: #f4f1ea;
   --ink-dim: #cfc9bc;
   --muted: #948f84;
-  --accent: #d8a657;
-  --accent-ink: #1b1408;
-  --accent-soft: rgba(216, 166, 87, 0.14);
+  --accent: #a855f7;          /* link, borda e destaque sobre o fundo */
+  --accent-solid: #9333ea;    /* botão cheio: branco por cima passa em AA */
+  --accent-ink: #fbf7ff;
+  --accent-soft: rgba(168, 85, 247, 0.14);
   --line: rgba(244, 241, 234, 0.1);
   --line-strong: rgba(244, 241, 234, 0.18);
   --ok: #97c47f;
@@ -46,7 +48,7 @@ body::before {
   position: fixed;
   inset: 0 0 auto;
   height: 420px;
-  background: radial-gradient(60% 100% at 50% 0%, rgba(216, 166, 87, 0.09), transparent 70%);
+  background: radial-gradient(60% 100% at 50% 0%, rgba(168, 85, 247, 0.14), transparent 70%);
   pointer-events: none;
   z-index: 0;
 }
@@ -54,15 +56,15 @@ body::before {
 img { display: block; max-width: 100%; height: auto; }
 
 a { color: var(--accent); text-decoration: none; }
-a:hover { color: #eec27e; }
+a:hover { color: #c58bfb; }
 
 code, pre { font-family: var(--mono); }
 
 code {
   font-size: 0.88em;
-  color: #ecd3a5;
-  background: rgba(216, 166, 87, 0.1);
-  border: 1px solid rgba(216, 166, 87, 0.16);
+  color: #e3d1fd;
+  background: rgba(168, 85, 247, 0.1);
+  border: 1px solid rgba(168, 85, 247, 0.16);
   border-radius: 5px;
   padding: 0.08em 0.36em;
 }
@@ -88,7 +90,7 @@ p:last-child { margin-bottom: 0; }
   position: absolute;
   left: -9999px;
   top: 0;
-  background: var(--accent);
+  background: var(--accent-solid);
   color: var(--accent-ink);
   padding: 12px 18px;
   border-radius: 0 0 var(--radius-sm) 0;
@@ -141,7 +143,7 @@ p:last-child { margin-bottom: 0; }
   border-radius: 9px;
   color: var(--accent);
   background: var(--accent-soft);
-  border: 1px solid rgba(216, 166, 87, 0.28);
+  border: 1px solid rgba(168, 85, 247, 0.28);
 }
 .brand-dim { color: var(--muted); font-weight: 500; margin-left: 2px; }
 
@@ -198,19 +200,19 @@ p:last-child { margin-bottom: 0; }
   min-height: 48px;
   padding: 13px 24px;
   border-radius: 11px;
-  background: var(--accent);
+  background: var(--accent-solid);
   color: var(--accent-ink);
   font-weight: 600;
   font-size: 0.97rem;
   border: 1px solid transparent;
   transition: transform 0.16s ease, box-shadow 0.24s ease, background 0.2s ease;
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 10px 26px -14px rgba(216, 166, 87, 0.9);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.18) inset, 0 10px 26px -14px rgba(168, 85, 247, 0.9);
 }
 .btn:hover {
   color: var(--accent-ink);
-  background: #e6b76d;
+  background: #9d3ff0;
   transform: translateY(-1px);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.28) inset, 0 16px 32px -16px rgba(216, 166, 87, 0.95);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.24) inset, 0 16px 32px -16px rgba(168, 85, 247, 0.95);
 }
 .btn:active { transform: translateY(1px) scale(0.995); }
 
@@ -223,7 +225,7 @@ p:last-child { margin-bottom: 0; }
 .btn-ghost:hover {
   background: rgba(244, 241, 234, 0.05);
   color: var(--ink);
-  border-color: rgba(216, 166, 87, 0.55);
+  border-color: rgba(168, 85, 247, 0.55);
   box-shadow: none;
 }
 
@@ -233,7 +235,7 @@ p:last-child { margin-bottom: 0; }
   display: inline-block;
   font-size: 0.92rem;
   font-weight: 500;
-  border-bottom: 1px solid rgba(216, 166, 87, 0.4);
+  border-bottom: 1px solid rgba(168, 85, 247, 0.4);
   padding-bottom: 2px;
   transition: border-color 0.2s ease;
 }
@@ -271,7 +273,7 @@ p:last-child { margin-bottom: 0; }
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 0 4px rgba(216, 166, 87, 0.16);
+  box-shadow: 0 0 0 4px rgba(168, 85, 247, 0.16);
 }
 
 .hero h1 { max-width: 15ch; }
@@ -324,7 +326,7 @@ p:last-child { margin-bottom: 0; }
   box-shadow:
     0 1px 0 rgba(255, 255, 255, 0.06) inset,
     0 40px 80px -50px rgba(0, 0, 0, 0.95),
-    0 0 90px -50px rgba(216, 166, 87, 0.55);
+    0 0 90px -50px rgba(168, 85, 247, 0.55);
   position: relative;
   overflow: hidden;
 }
@@ -412,7 +414,7 @@ p:last-child { margin-bottom: 0; }
   border: 1px solid var(--line);
 }
 .lane-core {
-  border-color: rgba(216, 166, 87, 0.4);
+  border-color: rgba(168, 85, 247, 0.4);
   background: var(--accent-soft);
 }
 .lane-label {
@@ -422,7 +424,7 @@ p:last-child { margin-bottom: 0; }
   text-transform: uppercase;
   color: var(--muted);
 }
-.lane-core .lane-label { color: rgba(216, 166, 87, 0.85); }
+.lane-core .lane-label { color: rgba(196, 155, 250, 0.92); }
 .lane-chip {
   font-family: var(--mono);
   font-size: 0.82rem;
@@ -455,7 +457,7 @@ p:last-child { margin-bottom: 0; }
   height: 3px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 8px 2px rgba(216, 166, 87, 0.55);
+  box-shadow: 0 0 8px 2px rgba(168, 85, 247, 0.55);
   animation: pulse-down 2.6s linear infinite;
 }
 .link:nth-of-type(4) span { animation-delay: 1.3s; }
@@ -484,7 +486,7 @@ p:last-child { margin-bottom: 0; }
 }
 .card:hover {
   transform: translateY(-2px);
-  border-color: rgba(216, 166, 87, 0.36);
+  border-color: rgba(168, 85, 247, 0.36);
   background: var(--surface-2);
 }
 .card-icon {
@@ -496,7 +498,7 @@ p:last-child { margin-bottom: 0; }
   border-radius: 11px;
   color: var(--accent);
   background: var(--accent-soft);
-  border: 1px solid rgba(216, 166, 87, 0.24);
+  border: 1px solid rgba(168, 85, 247, 0.24);
 }
 .card h3 { margin-bottom: 9px; }
 .card p { font-size: 0.94rem; margin: 0; }
@@ -596,7 +598,7 @@ p:last-child { margin-bottom: 0; }
   width: 9px;
   height: 9px;
   border-radius: 2px;
-  border: 1px solid rgba(216, 166, 87, 0.55);
+  border: 1px solid rgba(168, 85, 247, 0.55);
   background: var(--accent-soft);
 }
 
@@ -642,7 +644,7 @@ p:last-child { margin-bottom: 0; }
   cursor: pointer;
   transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
 }
-.copy:hover { color: var(--ink); border-color: rgba(216, 166, 87, 0.5); background: var(--accent-soft); }
+.copy:hover { color: var(--ink); border-color: rgba(168, 85, 247, 0.5); background: var(--accent-soft); }
 .copy.is-done { color: var(--accent); border-color: var(--accent); }
 
 .terminal pre {
@@ -687,7 +689,7 @@ p:last-child { margin-bottom: 0; }
   height: 100%;
   width: var(--w);
   border-radius: inherit;
-  background: linear-gradient(90deg, rgba(216, 166, 87, 0.5), var(--accent));
+  background: linear-gradient(90deg, rgba(168, 85, 247, 0.5), var(--accent));
   transform-origin: left;
   animation: meter 1.3s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
