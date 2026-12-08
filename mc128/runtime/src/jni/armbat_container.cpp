@@ -1112,8 +1112,8 @@ Java_dev_armbat_GuestNatives_key(JNIEnv* env, jobject /*self*/, jobject event) {
 // the axes through AMotionEvent_getAxisValue, so they travel with the event
 // instead of pointers. A touch never comes here.
 extern "C" JNIEXPORT jboolean JNICALL
-Java_dev_armbat_GuestNatives_motion(JNIEnv* env, jobject /*self*/, jobject event,
-                                    jfloat relative_x, jfloat relative_y) {
+PushMouseMotion(JNIEnv* env, jobject event, jfloat relative_x, jfloat relative_y,
+                bool relative_source) {
     if (event == nullptr || !g_input_live.load(std::memory_order_relaxed)) {
         return JNI_FALSE;
     }
@@ -1159,6 +1159,13 @@ Java_dev_armbat_GuestNatives_motion(JNIEnv* env, jobject /*self*/, jobject event
     pointer.raw_y = pointer.y;
     pointer.tool_type = env->CallIntMethod(event, methods.tool_type, 0);
     input.pointers.push_back(pointer);
+    if (relative_source) {
+        // AINPUT_SOURCE_MOUSE_RELATIVE (0x00020004) é o source com que o
+        // Android entrega o delta do mouse; o caminho do motor lê
+        // AXIS_RELATIVE_X/Y daqui para girar a câmera sem botão.
+        input.source = 0x00020004;
+        input.action = 7;  // AMOTION_EVENT_ACTION_HOVER_MOVE
+    }
     const int mouse_action = input.action;
     const int mouse_source = input.source;
     // Device 0: o guest não conhece os ids de dispositivo do host, e o
@@ -1177,6 +1184,18 @@ Java_dev_armbat_GuestNatives_motion(JNIEnv* env, jobject /*self*/, jobject event
                         relative_y, pushed ? 1 : 0);
     }
     return pushed ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_armbat_GuestNatives_motion(JNIEnv* env, jobject /*self*/, jobject event,
+                                    jfloat relative_x, jfloat relative_y) {
+    return PushMouseMotion(env, event, relative_x, relative_y, false);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_armbat_GuestNatives_mouseRelative(JNIEnv* env, jobject /*self*/, jobject event,
+                                           jfloat dx, jfloat dy) {
+    return PushMouseMotion(env, event, dx, dy, true);
 }
 
 // ---- mouse nativo ---------------------------------------------------------

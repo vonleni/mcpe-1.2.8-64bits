@@ -759,6 +759,20 @@ class GuestLauncher(private val host: Activity) {
         fun guestPoint(x: Float, y: Float): FloatArray =
             floatArrayOf((x - shiftX) / factor, (y - shiftY) / factor)
 
+        private var hoverLogAt = 0L
+
+        override fun onHoverEvent(event: MotionEvent): Boolean {
+            val now = SystemClock.uptimeMillis()
+            if (now - hoverLogAt > 800) {
+                hoverLogAt = now
+                ArmbatLog.i(
+                    TAG,
+                    "input: frame hover action=${event.actionMasked} source=0x${event.source.toString(16)} buttons=${event.buttonState} x=${event.x.toInt()} y=${event.y.toInt()}",
+                )
+            }
+            return super.onHoverEvent(event)
+        }
+
         fun fit() {
             if (width == 0 || height == 0) {
                 return
@@ -2525,10 +2539,11 @@ class GuestLauncher(private val host: Activity) {
                 if (lastX.isNaN()) {
                     return true
                 }
-                // O hover entra na fila do Android do guest como um mouse de
-                // verdade: ACTION_HOVER_MOVE com AXIS_RELATIVE_X/Y. É esse
-                // evento que o motor lê para girar a câmera sem botão.
-                return GuestNatives.motion(event, deltaX, deltaY)
+                // Como no mcpelauncher: a posição vai como MOUSE e o delta
+                // como MOUSE_RELATIVE, o source que o caminho Android lê
+                // para o olhar (AXIS_RELATIVE_X/Y).
+                GuestNatives.motion(event, 0f, 0f)
+                return GuestNatives.mouseRelative(event, deltaX, deltaY)
             }
             // O Linux entrega os botões 1-based (GLFW left = 0, a janela soma
             // 1): esquerdo é 1, direito 2, meio 3. Botão 0 não é botão.

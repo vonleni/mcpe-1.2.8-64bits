@@ -434,7 +434,24 @@ class GuestActivity : ComponentActivity() {
      * movido sobre o jogo não chegava ao cliente. Interceptar no topo garante
      * que todo evento de mouse -- hover, clique e roda -- tenha um dono só.
      */
+    /** Que evento o Android entrega de fato, sem interpretar. */
+    private var motionLogAt = 0L
+    private fun logRawMotion(where: String, event: MotionEvent) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - motionLogAt < 800) {
+            return
+        }
+        motionLogAt = now
+        ArmbatLog.i(
+            TAG,
+            "input: $where action=${event.actionMasked} source=0x${event.source.toString(16)} buttons=${event.buttonState} x=${event.x.toInt()} y=${event.y.toInt()}",
+        )
+    }
+
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            logRawMotion("generic", event)
+        }
         if (event.isFromSource(InputDevice.SOURCE_MOUSE) && guest.isRunning() &&
             Lenix.cached(this).mouse
         ) {
@@ -446,6 +463,9 @@ class GuestActivity : ComponentActivity() {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            logRawMotion("touch", event)
+        }
         if (event.isFromSource(InputDevice.SOURCE_MOUSE) && guest.isRunning() &&
             Lenix.cached(this).mouse
         ) {
