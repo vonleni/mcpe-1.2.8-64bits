@@ -429,10 +429,18 @@ internal object GuestNatives {
     external fun capturedThis(name: String): Int
 
     /** Arma uma sonda: chama [functionSymbol] com o `this` de [tickSymbol]. */
-    external fun probeValue(name: String, tickSymbol: String, functionSymbol: String): Int
+    external fun probeValue(
+        name: String,
+        tickSymbol: String,
+        functionSymbol: String,
+        floatResult: Boolean,
+    ): Int
 
     /** Último float da sonda, ou NaN antes da primeira chamada do jogo. */
     external fun capturedFloat(name: String): Float
+
+    /** Último int da sonda, ou -1 antes da primeira chamada do jogo. */
+    external fun capturedInt(name: String): Int
 }
 
 

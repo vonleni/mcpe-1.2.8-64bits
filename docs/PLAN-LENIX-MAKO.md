@@ -171,6 +171,20 @@ jogo, do host, com argumento controlado.
 
 ### F5 — Captura de instância (o bloqueio atual)
 
+> **Estado em 08/12 (2), medido no aparelho.** Três bugs reais caíram: (1) o
+> patch Thumb estava escrito com os meio-words trocados (`F8DFF000` em vez de
+> `F000F8DF`); (2) a página do stub era `rw-p`/`r--` e o guest morria ao buscar
+> o stub -- precisa ser `PROT_READ|PROT_WRITE|PROT_EXEC`; (3) escrever no
+> segmento de código exige abrir a página (`WriteCode`: mprotect RW, grava,
+> `__clear_cache`, volta RX). Com isso o patch instala e o jogo roda:
+> `capture: LocalPlayer alvo 0x2498fb74 (thumb) stub 0xe0000040`, e as sondas
+> `vida`/`armadura` reaproveitam o stub do capture e armam.
+>
+> **Bug atual:** o `b.w` de volta. O trace mostra o stub executando
+> `0xe0000040/44/48/4c` e então pulando para `0xe003b658` (lixo) em vez de
+> `alvo+8` (`0x2498fb7c`): o encoder do salto de retorno está errado. É o único
+> item entre o hook e a vida na tela. `hooks.arm=false` mantém o app estável.
+>
 > **Estado em 08/12, medido no aparelho.** O patch instala e o jogo cai em
 > seguida com `fatal: host signal 11 si_code=2 (ACCERR) addr=0x…004a`, ou seja
 > no offset `0x4a` da página do stub (bloco em `+0x40`). Suspeitas, na ordem:

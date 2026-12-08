@@ -1823,9 +1823,9 @@ Java_dev_armbat_GuestNatives_captureThis(JNIEnv* env, jclass, jstring name, jstr
         ARMBAT_LOG_INFO("Armbat", "capture: %s recusado: %s", capture_name.c_str(), result.reason);
         return 0;
     }
-    // O bloco já traduzido continua rodando o prólogo antigo até o cache cair;
-    // sem este flush o mod só passaria a ver o jogo no próximo carregamento.
-    g_container->Machine().SampleNow();
+    // Nada de SampleNow() aqui: ele é diagnóstico e derruba a execução no meio
+    // do tick de outra thread -- era o que fazia o jogo cair logo depois do
+    // patch (SEGV_ACCERR em endereço constante).
     ARMBAT_LOG_INFO("Armbat", "capture: %s -> alvo 0x%08x stub 0x%08x (%s)",
                     capture_name.c_str(), target, result.stub, result.reason);
     return static_cast<jint>(target);
@@ -1845,7 +1845,7 @@ Java_dev_armbat_GuestNatives_capturedThis(JNIEnv* env, jclass, jstring name) {
 // Sonda: chama uma função do jogo com o `this` de um tick e guarda o float.
 extern "C" JNIEXPORT jint JNICALL
 Java_dev_armbat_GuestNatives_probeValue(JNIEnv* env, jclass, jstring name, jstring tick_symbol,
-                                        jstring function_symbol) {
+                                        jstring function_symbol, jboolean float_result) {
     if (env == nullptr || g_container == nullptr || name == nullptr || tick_symbol == nullptr ||
         function_symbol == nullptr) {
         return 0;
@@ -1866,15 +1866,26 @@ Java_dev_armbat_GuestNatives_probeValue(JNIEnv* env, jclass, jstring name, jstri
     }
     armbat::GuestArena& arena = g_container->Arena();
     const armbat::GameProbeResult result =
-        armbat::InstallValueProbe(arena, arena.Base(), tick, function, probe_name);
+        armbat::InstallValueProbe(arena, arena.Base(), tick, function, probe_name,
+                                  float_result == JNI_TRUE);
     if (!result.ok) {
         ARMBAT_LOG_INFO("Armbat", "probe: %s recusado: %s", probe_name.c_str(), result.reason);
         return 0;
     }
-    g_container->Machine().SampleNow();
     ARMBAT_LOG_INFO("Armbat", "probe: %s armado (stub 0x%08x, célula 0x%08x, %s)",
                     probe_name.c_str(), result.stub, result.value_cell, result.reason);
     return static_cast<jint>(result.value_cell);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_armbat_GuestNatives_capturedInt(JNIEnv* env, jclass, jstring name) {
+    if (env == nullptr || name == nullptr) {
+        return -1;
+    }
+    const char* chars = env->GetStringUTFChars(name, nullptr);
+    std::string probe_name = chars == nullptr ? std::string() : chars;
+    if (chars != nullptr) { env->ReleaseStringUTFChars(name, chars); }
+    return static_cast<jint>(armbat::CapturedInt(probe_name));
 }
 
 extern "C" JNIEXPORT jfloat JNICALL

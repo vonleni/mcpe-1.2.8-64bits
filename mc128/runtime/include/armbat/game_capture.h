@@ -84,13 +84,20 @@ struct GameProbeResult {
     const char* reason = "";
 };
 
+// `float_result` escolhe a instrução que guarda o retorno: `vstr s0` para
+// funções que devolvem float (`getHealth`) e `str r0` para as que devolvem int
+// (`getArmorValue`). Guardar r0 de uma função float grava lixo; guardar s0 de
+// uma int idem.
 GameProbeResult InstallValueProbe(GuestArena& arena, void* image_base,
                                   std::uint32_t tick_target, std::uint32_t function_target,
-                                  const std::string& name);
+                                  const std::string& name, bool float_result = true);
 
 // O float da última chamada, ou NaN enquanto o jogo não chamou.
 float CapturedFloat(const std::string& name);
 bool HasCapturedFloat(const std::string& name);
+
+// O inteiro da última chamada, ou -1 enquanto o jogo não chamou.
+int CapturedInt(const std::string& name);
 
 // Quantos stubs estão instalados e quantos já capturaram algo (para o log de
 // abertura do painel, não por frame).

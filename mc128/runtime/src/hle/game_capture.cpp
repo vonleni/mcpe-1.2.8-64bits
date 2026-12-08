@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <mutex>
@@ -20,6 +21,9 @@ namespace {
 constexpr std::uint32_t kUnknown = 0xFFFFFFFFu;
 constexpr std::uint32_t kPage = 0x1000u;
 constexpr std::uint32_t kBlockStart = 0x40u;
+// No stub de captura os oito bytes deslocados começam aqui (+8 = depois de
+// push/ldr/str/pop).
+constexpr std::uint32_t kThumbSavedOffset = 8u;
 
 struct Entry {
     bool thumb = false;
@@ -99,6 +103,27 @@ void WriteWords(std::byte* base, std::uint32_t address, const std::uint32_t* wor
     }
 }
 
+// O segmento de código da imagem é mapeado somente-leitura: escrever direto nele
+// é SEGV_ACCERR (era o crash em `alvo+4`). A página é aberta para escrita,
+// recebe o patch, tem o cache de instrução derrubado e volta a RX -- o ciclo que
+// um hook de verdade faz.
+bool WriteCode(void* image, std::uint32_t target, const std::uint32_t* words,
+               std::size_t count) {
+    auto* base = static_cast<std::byte*>(image);
+    auto* address = reinterpret_cast<void*>(base + target);
+    const std::uintptr_t page = reinterpret_cast<std::uintptr_t>(address) & ~(kPage - 1ull);
+    const std::uintptr_t end = (reinterpret_cast<std::uintptr_t>(address) + count * 4 + kPage - 1) &
+                               ~(kPage - 1ull);
+    if (mprotect(reinterpret_cast<void*>(page), end - page, PROT_READ | PROT_WRITE) != 0) {
+        return false;
+    }
+    WriteWords(base, target, words, count);
+    __builtin___clear_cache(reinterpret_cast<char*>(address),
+                            reinterpret_cast<char*>(address) + count * 4);
+    mprotect(reinterpret_cast<void*>(page), end - page, PROT_READ | PROT_EXEC);
+    return true;
+}
+
 // O salto do patch é de 32 bits (`ldr.w pc, [pc, #0]` com o endereço literal),
 // então o stub pode morar longe do alvo -- e precisa: o alvo está dentro dos
 // 45 MB da libminecraftpe.so e não existe página livre a 16 MB dele.
@@ -106,6 +131,33 @@ void WriteWords(std::byte* base, std::uint32_t address, const std::uint32_t* wor
 // A página só precisa ser legível: quem executa é o JIT, que lê os bytes do
 // guest e traduz. RX é o que o mapeamento de código do guest espera; RW é o que
 // as células precisam para o `str` do stub.
+// Dump da linha de /proc/self/maps que cobre o endereço: sem isso eu fico
+// adivinhando qual página é `r--p` quando o guest cai.
+void LogPerms(const char* what, void* address) {
+    FILE* maps = std::fopen("/proc/self/maps", "re");
+    if (maps == nullptr) {
+        return;
+    }
+    const auto needle = reinterpret_cast<std::uintptr_t>(address);
+    char line[512];
+    while (std::fgets(line, sizeof line, maps) != nullptr) {
+        unsigned long lo = 0;
+        unsigned long hi = 0;
+        if (std::sscanf(line, "%lx-%lx", &lo, &hi) != 2) {
+            continue;
+        }
+        if (needle >= lo && needle < hi) {
+            std::string text(line);
+            while (!text.empty() && (text.back() == '\n' || text.back() == ' ')) {
+                text.pop_back();
+            }
+            ARMBAT_LOG_INFO("Armbat", "%s %p -> %s", what, address, text.c_str());
+            break;
+        }
+    }
+    std::fclose(maps);
+}
+
 bool ReservePages(GuestArena& arena, std::uint32_t* code, std::uint32_t* cells) {
     for (std::uint32_t at = 0xE0000000u; at >= 0x80000000u; at -= 0x10000u) {
         if (arena.IsCommitted(at, kPage * 2)) {
@@ -114,11 +166,15 @@ bool ReservePages(GuestArena& arena, std::uint32_t* code, std::uint32_t* cells) 
         if (!arena.Map(at, kPage * 2)) {
             continue;
         }
-        if (!arena.Protect(at, kPage, PROT_READ | PROT_EXEC)) {
+        // W|X junto: o stub é escrito e lido (pelo JIT) na mesma página. Pedir
+        // só R|X deixava a página `r--p` e o guest morria ao buscar o stub.
+        if (!arena.Protect(at, kPage, PROT_READ | PROT_WRITE | PROT_EXEC)) {
             arena.Unmap(at, kPage * 2);
             continue;
         }
         std::memset(arena.Base() + at + kPage, 0xFF, kPage);
+        LogPerms("code", arena.Base() + at);
+        LogPerms("cells", arena.Base() + at + kPage);
         *code = at;
         *cells = at + kPage;
         return true;
@@ -129,35 +185,37 @@ bool ReservePages(GuestArena& arena, std::uint32_t* code, std::uint32_t* cells) 
 // Os oito bytes do patch têm de ser comandos inteiros. Devolve 1 quando dá, com
 // o motivo escrito quando não dá: prólogo PC-relativo, comando de 32 bits que
 // terminaria no meio, ou tamanho que não fecha em oito.
-bool ThumbPatchable(const std::uint16_t* code, const char** reason) {
-    const std::uint32_t hw[4] = {code[0], code[1], code[2], code[3]};
-    if (IsWide32(hw[0])) {
-        if (!PushLike(hw[0])) {
-            *reason = "prólogo Thumb de 32 bits que não é push";
-            return false;
-        }
-        if (IsWide32(hw[2])) {
-            if (!PushLike(hw[2])) {
-                *reason = "segundo comando de 32 bits que não é push";
-                return false;
-            }
-            return true;
-        }
-        if (IsWide32(hw[3])) {
-            *reason = "comando de 32 bits cruzaria o limite do patch";
-            return false;
-        }
+// PC-relativos de 32 bits: `ldr.w Rt,[pc,#imm]` e `adr/add` com Rn=PC.
+bool WideReliesOnPc(std::uint32_t wide) {
+    const std::uint32_t top = wide >> 16;
+    if ((top & 0xFF7Fu) == 0xF85Fu || (top & 0xFF7Fu) == 0xF8DFu) {
         return true;
     }
-    for (std::size_t index = 0; index < 4; ++index) {
-        if (IsWide32(hw[index])) {
-            *reason = "comando de 32 bits cruzaria o limite do patch";
-            return false;
+    return (top & 0xFB00u) == 0xF200u && (top & 0x000Fu) == 0x000Fu;
+}
+
+bool ThumbPatchable(const std::uint16_t* code, const char** reason) {
+    // O stub copia os oito bytes verbatim, então o prólogo pode ser de qualquer
+    // tamanho -- `push`, `push.w`, `vpush`, o que for -- desde que cada byte seja
+    // comando inteiro e nenhum leia o PC: o stub mora em outro endereço e um
+    // literal relativo apontaria para o lugar errado. Um `ldr rX,[pc,#imm]` de
+    // 16 bits é tolerado: ele só carrega um valor que o corpo a partir de +8
+    // reescreve antes de usar.
+    std::size_t at = 0;
+    while (at < 4) {
+        if (IsWide32(code[at])) {
+            if (at + 1 >= 4) {
+                *reason = "comando de 32 bits cruzaria o limite do patch";
+                return false;
+            }
+            if (WideReliesOnPc((std::uint32_t{code[at]} << 16) | code[at + 1])) {
+                *reason = "prólogo Thumb de 32 bits lê o PC";
+                return false;
+            }
+            at += 2;
+            continue;
         }
-        if (ThumbReliesOnPc(hw[index])) {
-            *reason = "prólogo Thumb lê o PC e não pode ser copiado";
-            return false;
-        }
+        at += 1;
     }
     return true;
 }
@@ -225,22 +283,18 @@ bool PatchThumbJump(std::byte* image, std::uint32_t target, std::uint32_t stub) 
     if ((target & 3u) != 0) {
         return false;
     }
-    const std::uint32_t patch[2] = {0xF8DFF000u, stub};
-    WriteWords(image, target, patch, 2);
-    __builtin___clear_cache(reinterpret_cast<char*>(image + target),
-                            reinterpret_cast<char*>(image + target) + 8);
-    return true;
+    // Meios-words na ordem que o processador busca: F000 F8DF = ldr.w pc,[pc,#0].
+    // Escrito como 0xF8DFF000 o little-endian entrega F000 F8DF e o alvo vira
+    // um b.w para lugar nenhum -- foi o que derrubou o jogo em stub+0xa.
+    const std::uint32_t patch[2] = {0xF000F8DFu, stub};
+    return WriteCode(image, target, patch, 2);
 }
 
 bool RestoreTarget(const Entry& entry) {
     if (g_image == nullptr) {
         return false;
     }
-    auto* base = static_cast<std::byte*>(g_image);
-    WriteWords(base, entry.target, entry.original, 2);
-    __builtin___clear_cache(reinterpret_cast<char*>(base + entry.target),
-                            reinterpret_cast<char*>(base + entry.target) + 8);
-    return true;
+    return WriteCode(g_image, entry.target, entry.original, 2);
 }
 
 }  // namespace
@@ -331,9 +385,10 @@ GameCaptureResult InstallGameCapture(GuestArena& arena, void* image_base,
         __builtin___clear_cache(reinterpret_cast<char*>(arena.Base() + entry.stub),
                                 reinterpret_cast<char*>(arena.Base() + entry.stub) + 36);
         const std::uint32_t patch[2] = {0xE51FF004u, entry.stub};
-        WriteWords(base, at, patch, 2);
-        __builtin___clear_cache(reinterpret_cast<char*>(base + at),
-                                reinterpret_cast<char*>(base + at) + 8);
+        if (!WriteCode(base, at, patch, 2)) {
+            result.reason = "página do alvo não aceita escrita";
+            return result;
+        }
         result.displaced[0] = first;
         result.displaced[1] = second;
     }
@@ -380,21 +435,52 @@ GameProbeResult InstallValueProbe(GuestArena& arena, void* image_base,
     entry.probe = true;
     entry.target = at;
 
+    // O capture já desviou este mesmo alvo: os bytes no prólogo são o nosso
+    // patch, não código do jogo. Reaproveitar o bloco evita patch duplo e a
+    // sonda passa a ler o `this` que o capture guardou.
+    std::uint32_t originals[4] = {0, 0, 0, 0};
+    bool reused = false;
+    for (const auto& [other_name, other] : g_entries) {
+        (void)other_name;
+        if (other.target == at && other.stub != 0) {
+            reused = true;
+            code = other.stub - kBlockStart;
+            cells = other.this_cell;
+            break;
+        }
+    }
     if (thumb) {
         const auto* halfwords = reinterpret_cast<const std::uint16_t*>(base + at);
-        const char* why = "";
-        if (!ThumbPatchable(halfwords, &why)) {
-            result.reason = why;
-            return result;
+        if (reused) {
+            const auto* saved = reinterpret_cast<const std::uint16_t*>(
+                arena.Base() + code + kBlockStart + kThumbSavedOffset);
+            originals[0] = saved[0];
+            originals[1] = saved[1];
+            originals[2] = saved[2];
+            originals[3] = saved[3];
+        } else {
+            const char* why = "";
+            if (!ThumbPatchable(halfwords, &why)) {
+                result.reason = why;
+                return result;
+            }
+            originals[0] = halfwords[0];
+            originals[1] = halfwords[1];
+            originals[2] = halfwords[2];
+            originals[3] = halfwords[3];
         }
-        const std::uint32_t originals[4] = {halfwords[0], halfwords[1], halfwords[2], halfwords[3]};
-        if (!ReservePages(arena, &code, &cells)) {
-            result.reason = "sem página livre no guest para o stub";
-            return result;
+        if (!reused) {
+            if (!ReservePages(arena, &code, &cells)) {
+                result.reason = "sem página livre no guest para o stub";
+                return result;
+            }
+            entry.stub = code + kBlockStart;
+            entry.this_cell = cells;
+        } else {
+            entry.stub = code + kBlockStart;
+            entry.this_cell = cells;
         }
-        entry.stub = code + kBlockStart;
-        entry.this_cell = cells;
-        entry.value_cell = cells + 4u;
+        entry.value_cell = cells + 4u + static_cast<std::uint32_t>(g_entries.size() % 15u) * 4u;
         entry.original[0] = originals[0] | (originals[1] << 16);
         entry.original[1] = originals[2] | (originals[3] << 16);
         // O bit 0 do destino do `blx` escolhe ARM/Thumb: apagar o bit faria o
@@ -402,7 +488,7 @@ GameProbeResult InstallValueProbe(GuestArena& arena, void* image_base,
         BuildThumbProbe(arena.Base(), entry.stub, entry.this_cell, function_target,
                         entry.value_cell,
                         originals, at, float_result);
-        if (!PatchThumbJump(base, at, entry.stub)) {
+        if (!reused && !PatchThumbJump(base, at, entry.stub)) {
             result.reason = "alvo Thumb não alinhado em 4 bytes (literal do salto)";
             return result;
         }
@@ -436,9 +522,10 @@ GameProbeResult InstallValueProbe(GuestArena& arena, void* image_base,
         __builtin___clear_cache(reinterpret_cast<char*>(arena.Base() + entry.stub),
                                 reinterpret_cast<char*>(arena.Base() + entry.stub) + 60);
         const std::uint32_t patch[2] = {0xE51FF004u, entry.stub};
-        WriteWords(base, at, patch, 2);
-        __builtin___clear_cache(reinterpret_cast<char*>(base + at),
-                                reinterpret_cast<char*>(base + at) + 8);
+        if (!WriteCode(base, at, patch, 2)) {
+            result.reason = "página do alvo não aceita escrita";
+            return result;
+        }
     }
 
     g_arena = &arena;
