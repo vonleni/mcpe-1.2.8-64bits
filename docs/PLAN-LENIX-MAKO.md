@@ -180,7 +180,18 @@ jogo, do host, com argumento controlado.
 > `capture: LocalPlayer alvo 0x2498fb74 (thumb) stub 0xe0000040`, e as sondas
 > `vida`/`armadura` reaproveitam o stub do capture e armam.
 >
-> **Bug atual:** o `b.w` de volta. O trace mostra o stub executando
+> **Estado em 08/12 (3).** A volta passou a ser salto absoluto de 32 bits
+> (`ldr.w pc,[pc,#0]` + literal), porque `b.w` alcança só ±16 MB e a distância é
+> 1,1 GB; o literal alinhado cabe no mesmo tamanho de stub. Mesmo assim o guest
+> morre com `instruction fetch from unmapped guest address 0xe003b658` uns
+> 40 s depois de armar, exatamente quando o mundo carrega e o `normalTick` do
+> jogador começa a rodar (com a volta antiga o endereço era o mesmo, então não é
+> o salto de volta). Suspeita principal: o `blx` da sonda para `getHealth` com um
+> `this` que ainda não é um jogador válido, ou o store deslocado estragando um
+> registrador que o corpo usa. Passo de depuração: armar só o capture (sem
+> sondas) e ver se o mundo carrega; depois ligar uma sonda por vez.
+>
+> **Bug anterior:** o `b.w` de volta. O trace mostra o stub executando
 > `0xe0000040/44/48/4c` e então pulando para `0xe003b658` (lixo) em vez de
 > `alvo+8` (`0x2498fb7c`): o encoder do salto de retorno está errado. É o único
 > item entre o hook e a vida na tela. `hooks.arm=false` mantém o app estável.

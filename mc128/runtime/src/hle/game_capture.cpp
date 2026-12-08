@@ -74,19 +74,6 @@ bool ArmReliesOnPc(std::uint32_t word) {
 }
 
 // `b.w` do Thumb-2: 11110 S imm10 / 10 J1 1 J2 imm11.
-void EncodeThumbBranch(std::int32_t offset, std::uint32_t* first, std::uint32_t* second) {
-    const std::uint32_t value = static_cast<std::uint32_t>(offset);
-    const std::uint32_t s = (value >> 24) & 1u;
-    const std::uint32_t i1 = (value >> 23) & 1u;
-    const std::uint32_t i2 = (value >> 22) & 1u;
-    const std::uint32_t imm10 = (value >> 12) & 0x3FFu;
-    const std::uint32_t imm11 = (value >> 1) & 0x7FFu;
-    const std::uint32_t j1 = ((i1 ^ 1u) ^ s) & 1u;
-    const std::uint32_t j2 = ((i2 ^ 1u) ^ s) & 1u;
-    *first = 0xF000u | (s << 10) | imm10;
-    *second = 0x9000u | (j1 << 13) | (j2 << 11) | imm11;
-}
-
 void WriteHalfwords(std::byte* base, std::uint32_t address, const std::uint32_t* halfwords,
                     std::size_t count) {
     auto* target = reinterpret_cast<std::uint16_t*>(base + address);
@@ -230,17 +217,17 @@ bool ThumbPatchable(const std::uint16_t* code, const char** reason) {
 //   +28 célula
 void BuildThumbCapture(std::byte* arena, std::uint32_t stub, std::uint32_t cell,
                        const std::uint32_t* original_halfwords, std::uint32_t target) {
-    std::uint32_t back_first = 0;
-    std::uint32_t back_second = 0;
-    EncodeThumbBranch(static_cast<std::int32_t>(target + 8) -
-                          static_cast<std::int32_t>(stub + 20),
-                      &back_first, &back_second);
+    // `b.w` só alcança ±16 MB e a volta é 1,1 GB (stub em 0xe0…, alvo em 0x24…),
+    // então a volta é o mesmo salto absoluto do patch: ldr.w pc,[pc,#0] com o
+    // destino literal em stub+20 (alinhado em 4).
+    const std::uint32_t back = target + 8;
     const std::uint32_t halfwords[16] = {
         0xB50Fu, 0x4906u, 0x6008u, 0xBC0Fu,
         original_halfwords[0], original_halfwords[1], original_halfwords[2],
         original_halfwords[3],
-        back_first, back_second,
-        0xBF00u, 0xBF00u, 0xBF00u, 0xBF00u,
+        0xF8DFu, 0xF000u,
+        back & 0xFFFFu, back >> 16,
+        0xBF00u, 0xBF00u,
         cell & 0xFFFFu, cell >> 16,
     };
     WriteHalfwords(arena, stub, halfwords, 16);
@@ -254,11 +241,10 @@ void BuildThumbProbe(std::byte* arena, std::uint32_t stub, std::uint32_t this_ce
                      std::uint32_t function, std::uint32_t value_cell,
                      const std::uint32_t* original_halfwords, std::uint32_t target,
                      bool float_result) {
-    std::uint32_t back_first = 0;
-    std::uint32_t back_second = 0;
-    EncodeThumbBranch(static_cast<std::int32_t>(target + 8) -
-                          static_cast<std::int32_t>(stub + 30),
-                      &back_first, &back_second);
+    // Mesma razão do stub de captura: a volta é salto absoluto. O literal cai
+    // em stub+32 (depois do ldr.w em stub+28), e o pool de 40/44/48 continua
+    // onde os `ldr` de cima apontam.
+    const std::uint32_t back = target + 8;
     const std::uint32_t halfwords[26] = {
         0xB50Fu, 0x4909u, 0x6008u, 0x4909u, 0x4788u, 0x4909u,
         float_result ? 0xED81u : 0x6008u,
@@ -266,8 +252,10 @@ void BuildThumbProbe(std::byte* arena, std::uint32_t stub, std::uint32_t this_ce
         0xBC0Fu,
         original_halfwords[0], original_halfwords[1], original_halfwords[2],
         original_halfwords[3],
-        back_first, back_second,
-        0xBF00u, 0xBF00u, 0xBF00u, 0xBF00u, 0xBF00u,
+        0xBF00u,
+        0xF8DFu, 0xF000u,
+        back & 0xFFFFu, back >> 16,
+        0xBF00u, 0xBF00u,
         this_cell & 0xFFFFu, this_cell >> 16,
         function & 0xFFFFu, function >> 16,
         value_cell & 0xFFFFu, value_cell >> 16,
