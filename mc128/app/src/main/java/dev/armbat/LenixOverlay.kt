@@ -158,9 +158,6 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         } else {
             panel.animate().alpha(0f).setDuration(110).withEndAction { panel.visibility = GONE }.start()
         }
-        // Com o painel aberto o mouse precisa do cursor livre para clicar nos
-        // controles; fechado, ele volta a ser a câmera do jogo.
-        (host as? GuestActivity)?.setPointerCapture(!open)
         onPanelVisibility?.invoke(open)
     }
 

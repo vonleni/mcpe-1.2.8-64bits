@@ -357,12 +357,6 @@ class GuestActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             hideSystemBars()
-            // A captura do ponteiro só vale numa janela com foco; o primeiro
-            // pedido, feito antes do foco, é repetido aqui.
-            val config = Lenix.cached(this)
-            if (config.mouse && !config.mouseEmulateTouch && guest.isRunning()) {
-                setPointerCapture(true)
-            }
         }
     }
 

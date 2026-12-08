@@ -827,9 +827,7 @@ class GuestLauncher(private val host: Activity) {
                         val stepY = feedRemainderY.toInt()
                         feedRemainderX -= stepX
                         feedRemainderY -= stepY
-                        val fed = GuestNatives.feedMouse(
-                            0, 0, centerX.toInt(), centerY.toInt(), stepX, stepY,
-                        )
+                        val fed = GuestNatives.feedMouse(0, 0, 0, 0, stepX, stepY)
                         if (capturedLogAt == 0L ||
                             SystemClock.uptimeMillis() - capturedLogAt > 2000
                         ) {
@@ -2228,10 +2226,10 @@ class GuestLauncher(private val host: Activity) {
         // O mouse pertence ao jogo enquanto o painel está fechado: capturado,
         // o sistema entrega o movimento relativo mesmo sem botão apertado. O
         // painel solta a captura para os controles poderem ser clicados.
-        val config = Lenix.cached(host)
-        if (config.mouse && config.mouseEmulateTouch) {
-            frame.captureMouse(true)
-        }
+        // Hover não passa por dispatchTouchEvent/onGenericMotionEvent: o
+        // Android o entrega à view sob o cursor. Sem este listener, o mouse
+        // só se move com um botão apertado (o gesto vira ACTION_MOVE).
+        frame.setOnHoverListener { _, event -> mouseEvent(event) }
         // The queue a native activity reads its touches from. It belongs to the
         // window, and the container hands it over with every window the archive
         // names to it (see windowCreated); this call is for an archive that
@@ -2717,12 +2715,11 @@ class GuestLauncher(private val host: Activity) {
                     val stepY = mouseRemainderY.toInt()
                     mouseRemainderX -= stepX
                     mouseRemainderY -= stepY
-                    // Um movimento de mouse prova que a janela aceita o
-                    // ponteiro: pede a captura se ela ainda não valeu.
-                    if (!config.mouseEmulateTouch) {
-                        frame?.captureMouse(true)
-                    }
-                    val fed = GuestNatives.feedMouse(0, 0, cursorX, cursorY, stepX, stepY)
+                    // Olhar: o mcpelauncher manda x=y=0 e só o delta
+                    // (window_callbacks.cpp, onMouseRelativePosition). Com
+                    // x/y absolutos o motor trata o evento como cursor de
+                    // menu e o delta não gira a câmera.
+                    val fed = GuestNatives.feedMouse(0, 0, 0, 0, stepX, stepY)
                     logMouse(event, stepX.toFloat(), stepY.toFloat(), fed)
                     return fed
                 }
