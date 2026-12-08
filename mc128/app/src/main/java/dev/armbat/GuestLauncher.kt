@@ -2504,6 +2504,9 @@ class GuestLauncher(private val host: Activity) {
         if (overlay?.isPanelOpen == true) {
             return false
         }
+        // A mesma tecla que o arquivo recebe é a que o readout mostra: um segundo
+        // ouvinte no dispatch da atividade veria outra ordem.
+        LenixKeys.onKey(event)
         return GuestNatives.key(event)
     }
 

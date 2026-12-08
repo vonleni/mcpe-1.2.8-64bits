@@ -901,6 +901,12 @@ struct StallParcels {
     std::uint64_t link_ns = 0;
     std::uint64_t recompiles = 0;
     std::uint64_t prewritten = 0;
+    // Guest threads parked on a condition and on a mutex, and for how long: a
+    // frame that starves workers says which of the two it waited on.
+    std::uint64_t cond_waits = 0;
+    std::uint64_t cond_ns = 0;
+    std::uint64_t mutex_waits = 0;
+    std::uint64_t mutex_ns = 0;
 };
 
 thread_local StallParcels t_stall_parcels;
@@ -942,6 +948,10 @@ void HleRegistry::ReportStall() const {
         parcels.link_ns = armbat::stats::shader_link_ns;
         parcels.recompiles = armbat::stats::shader_recompiles;
         parcels.prewritten = armbat::stats::shader_prewritten;
+        parcels.cond_waits = armbat::stats::cond_waits.load(std::memory_order_relaxed);
+        parcels.cond_ns = armbat::stats::cond_wait_ns.load(std::memory_order_relaxed);
+        parcels.mutex_waits = armbat::stats::mutex_waits.load(std::memory_order_relaxed);
+        parcels.mutex_ns = armbat::stats::mutex_wait_ns.load(std::memory_order_relaxed);
         for (std::size_t i = 0;
              i < sizeof(armbat::stats::syscall_buckets) / sizeof(armbat::stats::syscall_buckets[0]);
              ++i) {
@@ -1079,6 +1089,10 @@ void HleRegistry::ReportStall() const {
             const std::uint64_t render_calls = armbat::stats::thread_render_calls;
             const std::uint64_t syscall_ns = armbat::stats::thread_syscall_ns;
             const std::uint64_t syscall_calls = armbat::stats::thread_syscall_calls;
+            const std::uint64_t cond_waits = armbat::stats::cond_waits.load(std::memory_order_relaxed);
+            const std::uint64_t cond_ns = armbat::stats::cond_wait_ns.load(std::memory_order_relaxed);
+            const std::uint64_t mutex_waits = armbat::stats::mutex_waits.load(std::memory_order_relaxed);
+            const std::uint64_t mutex_ns = armbat::stats::mutex_wait_ns.load(std::memory_order_relaxed);
             const std::uint64_t measured = (import_ns - parcels.import_ns) +
                                            (render_ns - parcels.render_ns) +
                                            (syscall_ns - parcels.syscall_ns);
@@ -1087,7 +1101,7 @@ void HleRegistry::ReportStall() const {
             ARMBAT_LOG_INFO(
                 "Armbat",
                 "gfx: budget %lld ms: guest %llu ms, import %llu ms/%llu, gl %llu ms/%llu, "
-                "sys %llu ms/%llu, jit %llu ms",
+                "sys %llu ms/%llu, jit %llu ms, cond %llu ms/%llu, mutex %llu ms/%llu",
                 static_cast<long long>(gap / 1000000),
                 static_cast<unsigned long long>(guest_ns / 1000000),
                 static_cast<unsigned long long>((import_ns - parcels.import_ns) / 1000000),
@@ -1096,13 +1110,21 @@ void HleRegistry::ReportStall() const {
                 static_cast<unsigned long long>(render_calls - parcels.render_calls),
                 static_cast<unsigned long long>((syscall_ns - parcels.syscall_ns) / 1000000),
                 static_cast<unsigned long long>(syscall_calls - parcels.syscall_calls),
-                static_cast<unsigned long long>(translating / 1000000));
+                static_cast<unsigned long long>(translating / 1000000),
+                static_cast<unsigned long long>((cond_ns - parcels.cond_ns) / 1000000),
+                static_cast<unsigned long long>(cond_waits - parcels.cond_waits),
+                static_cast<unsigned long long>((mutex_ns - parcels.mutex_ns) / 1000000),
+                static_cast<unsigned long long>(mutex_waits - parcels.mutex_waits));
             parcels.import_ns = import_ns;
             parcels.import_calls = import_calls;
             parcels.render_ns = render_ns;
             parcels.render_calls = render_calls;
             parcels.syscall_ns = syscall_ns;
             parcels.syscall_calls = syscall_calls;
+            parcels.cond_waits = cond_waits;
+            parcels.cond_ns = cond_ns;
+            parcels.mutex_waits = mutex_waits;
+            parcels.mutex_ns = mutex_ns;
             // The graphics imports are a part of `import`, not a fourth parcel:
             // printed apart so the split between "the driver" and "the platform"
             // is visible without reading the sampled table.

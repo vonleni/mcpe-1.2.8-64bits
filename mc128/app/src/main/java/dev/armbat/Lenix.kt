@@ -2,6 +2,7 @@ package dev.armbat
 
 import android.content.Context
 import android.os.SystemClock
+import android.view.KeyEvent
 
 /**
  * Lenix Client: the settings the in-game overlay owns.
@@ -59,6 +60,21 @@ object Lenix {
         val hudColor: Int = 0,
         val hudInterval: Int = 500,
         val hudCompact: Boolean = false,
+        // Free position of the readout, as fractions of the window centre. -1
+        // keeps the corner choice; once the HUD is dragged it owns its place.
+        val hudX: Float = -1f,
+        val hudY: Float = -1f,
+        // Keystrokes: the keys the keyboard is holding, drawn over the game.
+        val keys: Boolean = false,
+        val keysX: Float = -1f,
+        val keysY: Float = -1f,
+        val keysScale: Float = 1f,
+        val keysOpacity: Float = 0.55f,
+        // Panel interface: side of the screen, how opaque it is and whether the
+        // rows keep the roomy spacing or the compact one.
+        val panelSide: Int = 0,
+        val panelOpacity: Float = 0.94f,
+        val panelCompact: Boolean = false,
         // Performance
         val fpsLimit: Int = 0,
         val vsync: Boolean = true,
@@ -137,6 +153,16 @@ object Lenix {
             hudColor = prefs.getInt("hud_color", defaults.hudColor),
             hudInterval = prefs.getInt("hud_interval", defaults.hudInterval),
             hudCompact = prefs.getBoolean("hud_compact", defaults.hudCompact),
+            hudX = prefs.getFloat("hud_x", defaults.hudX),
+            hudY = prefs.getFloat("hud_y", defaults.hudY),
+            keys = prefs.getBoolean("keys", defaults.keys),
+            keysX = prefs.getFloat("keys_x", defaults.keysX),
+            keysY = prefs.getFloat("keys_y", defaults.keysY),
+            keysScale = prefs.getFloat("keys_scale", defaults.keysScale),
+            keysOpacity = prefs.getFloat("keys_opacity", defaults.keysOpacity),
+            panelSide = prefs.getInt("panel_side", defaults.panelSide),
+            panelOpacity = prefs.getFloat("panel_opacity", defaults.panelOpacity),
+            panelCompact = prefs.getBoolean("panel_compact", defaults.panelCompact),
             fpsLimit = prefs.getInt("fps_limit", defaults.fpsLimit),
             menuFps = prefs.getInt("menu_fps", defaults.menuFps),
             vsync = prefs.getBoolean("vsync", defaults.vsync),
@@ -177,6 +203,16 @@ object Lenix {
             putInt("hud_color", config.hudColor)
             putInt("hud_interval", config.hudInterval)
             putBoolean("hud_compact", config.hudCompact)
+            putFloat("hud_x", config.hudX)
+            putFloat("hud_y", config.hudY)
+            putBoolean("keys", config.keys)
+            putFloat("keys_x", config.keysX)
+            putFloat("keys_y", config.keysY)
+            putFloat("keys_scale", config.keysScale)
+            putFloat("keys_opacity", config.keysOpacity)
+            putInt("panel_side", config.panelSide)
+            putFloat("panel_opacity", config.panelOpacity)
+            putBoolean("panel_compact", config.panelCompact)
             putInt("fps_limit", config.fpsLimit)
             putInt("menu_fps", config.menuFps)
             putBoolean("vsync", config.vsync)
@@ -217,6 +253,39 @@ object Lenix {
         2 -> 1080 to 1920
         3 -> 720 to 1280
         else -> null
+    }
+}
+
+/**
+ * As teclas que o teclado está segurando, para o readout de keystrokes.
+ *
+ * A tecla já vai para o jogo por outro caminho; este é o mesmo evento, copiado
+ * para um ouvinte que custa uma comparação de punhado de códigos quando ninguém
+ * está olhando (ouvinte nulo quando a sobreposição não está na tela).
+ */
+object LenixKeys {
+    /** Os códigos desenhados, na ordem das fileiras do readout. */
+    val CODES = intArrayOf(
+        KeyEvent.KEYCODE_W,
+        KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_D,
+        KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SPACE,
+    )
+
+    val LABELS = arrayOf("W", "A", "S", "D", "SHIFT", "SPACE")
+
+    @Volatile
+    var listener: ((Int, Boolean) -> Unit)? = null
+
+    /** Um evento do teclado; só os códigos desenhados chegam ao ouvinte. */
+    fun onKey(event: KeyEvent) {
+        val code = when (event.keyCode) {
+            KeyEvent.KEYCODE_SHIFT_RIGHT -> KeyEvent.KEYCODE_SHIFT_LEFT
+            else -> event.keyCode
+        }
+        if (!CODES.contains(code)) {
+            return
+        }
+        listener?.invoke(code, event.action == KeyEvent.ACTION_DOWN)
     }
 }
 

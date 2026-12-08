@@ -28,6 +28,7 @@
 #include "armbat/guest_modules.h"
 #include "armbat/guest_signal.h"
 #include "armbat/hle.h"
+#include "armbat/stats.h"
 #include "armbat/jni_bridge.h"
 #include "armbat/trace.h"
 
@@ -96,6 +97,24 @@ bool FutexWait(std::uint32_t* word, std::uint32_t expected,
                             result == 0 ? "woken" : (errno == EAGAIN ? "eagain" : "error"));
     }
     return result == 0;
+}
+
+// A wait that parked and then returned: the thread was off the CPU for that
+// long. EAGAIN means the word changed before the park, so it never slept and is
+// not counted -- counting it would report a lock as contended when it was not.
+bool FutexWaitTimed(std::uint32_t* word, std::uint32_t expected,
+                    const struct timespec* timeout, std::atomic<std::uint64_t>& waits,
+                    std::atomic<std::uint64_t>& total_ns) {
+    const auto start = std::chrono::steady_clock::now();
+    const bool parked = FutexWait(word, expected, timeout);
+    if (parked) {
+        const auto spent = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::steady_clock::now() - start)
+                               .count();
+        waits.fetch_add(1, std::memory_order_relaxed);
+        total_ns.fetch_add(static_cast<std::uint64_t>(spent), std::memory_order_relaxed);
+    }
+    return parked;
 }
 
 void FutexWake(std::uint32_t* word, int count) {
@@ -243,7 +262,8 @@ int MutexLock(std::uint32_t address, HleCall& call) {
                                               __ATOMIC_RELAXED);
             continue;
         }
-        FutexWait(word, current, nullptr);
+        (void)FutexWaitTimed(word, current, nullptr, armbat::stats::mutex_waits,
+                             armbat::stats::mutex_wait_ns);
     }
 }
 
@@ -343,9 +363,11 @@ int CondWait(std::uint32_t cond, std::uint32_t mutex, HleCall& call,
     int status = kSuccess;
     if (timeout == nullptr) {
         while (__atomic_load_n(word, __ATOMIC_ACQUIRE) == sequence) {
-            FutexWait(word, sequence, nullptr);
+            (void)FutexWaitTimed(word, sequence, nullptr, armbat::stats::cond_waits,
+                                 armbat::stats::cond_wait_ns);
         }
-    } else if (!FutexWait(word, sequence, timeout)) {
+    } else if (!FutexWaitTimed(word, sequence, timeout, armbat::stats::cond_waits,
+                               armbat::stats::cond_wait_ns)) {
         status = kEtimedout;
     }
     const int relocked = MutexLock(mutex, call);

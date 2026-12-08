@@ -10,6 +10,7 @@
 
 #include "armbat/log.h"
 #include <sys/random.h>
+#include <sys/system_properties.h>
 
 #include "armbat/a32_machine.h"
 #include "armbat/guest_arena.h"
@@ -210,15 +211,27 @@ bool BionicBoot::BuildStack(std::uint32_t top, const std::string& exec_path, std
     if (exec == 0) {
         return fail("the initial stack ran out of room");
     }
-    const char* environment[] = {
+    std::vector<std::string> environment = {
         "ANDROID_ROOT=/system",
         "ANDROID_DATA=/data",
         "ANDROID_ASSETS=/system/app",
         "LD_LIBRARY_PATH=/system/lib:/armbat/app-libs",
         "PATH=/system/bin",
     };
+    // The guest libc's allocator is jemalloc, and it decides how often to return
+    // pages to the kernel from MALLOC_CONF at first malloc. Its default purges on
+    // a short decay: the pages come back to us as madvise(MADV_DONTNEED), and the
+    // next touch of each one is a fault. The engine allocates and frees per frame,
+    // so that decay runs inside the frame. The property only sets what the guest
+    // reads at startup; with it unset the allocator keeps the stock Android 7
+    // policy, which is what the sysroot documents.
+    char malloc_conf[PROP_VALUE_MAX] = {};
+    if (::__system_property_get("debug.armbat.mallocconf", malloc_conf) > 0) {
+        environment.push_back(std::string("MALLOC_CONF=") + malloc_conf);
+        ARMBAT_LOG_INFO("Armbat", "malloc: MALLOC_CONF=%s", malloc_conf);
+    }
     std::vector<std::uint32_t> env_addresses;
-    for (const char* item : environment) {
+    for (const std::string& item : environment) {
         const std::uint32_t address = push_string(item);
         if (address == 0) {
             return fail("the initial stack ran out of room");

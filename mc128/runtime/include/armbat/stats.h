@@ -24,11 +24,20 @@ inline std::atomic<std::uint64_t> translated_instructions{0};
 // first instruction and closed when the block starts running.
 inline std::atomic<std::uint64_t> translation_ns{0};
 
+// Time guest threads spend parked on a lock the guest owns. A pool that never
+// fills is either idle (waiting on a condition for work that does not exist) or
+// serialised (waiting on a mutex held by the thread that presents): the two ask
+// for different fixes, so the condition and the mutex are counted apart. Only a
+// wait that actually parked is counted, written by the thread that parked.
+inline std::atomic<std::uint64_t> cond_waits{0};
+inline std::atomic<std::uint64_t> cond_wait_ns{0};
+inline std::atomic<std::uint64_t> mutex_waits{0};
+inline std::atomic<std::uint64_t> mutex_wait_ns{0};
+
 // Set with translation_timing. Splits the cost of AAssetManager_open between the
 // platform's own call (which walks the archive's directory) and everything the
 // container does around it, because the two answer to different fixes.
-inline std::atomic<bool> asset_timing{false};
-inline std::atomic<std::uint64_t> asset_open_platform_ns{0};
+inline std::atomic<bool> asset_timing{false};inline std::atomic<std::uint64_t> asset_open_platform_ns{0};
 inline std::atomic<std::uint64_t> asset_open_overhead_ns{0};
 // Whether the container answered an open without walking the archive. A cache
 // that never hits is a table nobody asked again for.
