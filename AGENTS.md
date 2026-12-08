@@ -166,6 +166,7 @@ foi executado. Se um passo não pôde rodar, diga isso no commit/PR — não inv
 | Requisito de Android, ABI, alinhamento | `docs/COMPATIBILITY.md` |
 | Bug de GLES e sua causa | `docs/GLES-NOTES.md` |
 | Comando de build/instalação | `docs/BUILDING.md`, `scripts/` |
+| Andamento do client (HUD, mods, hooks) | `docs/PLAN-LENIX-MAKO.md` |
 | Regra nova para agentes | este arquivo |
 
 Se você corrigiu o agente, **atualize o AGENTS.md** para a correção não se perder.
