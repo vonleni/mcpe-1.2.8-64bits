@@ -9,15 +9,15 @@ namespace armbat {
 // Endereços de funções internas do jogo, do jeito que um mapa de símbolos saiu
 // do Ghidra.
 //
-// O build do Minecraft PE é stripped: não há .dynsym com Player::Entity, e o
-// que o jogo importa do sistema passa pelo HLE, não pelo binário. Então o único
-// endereço estável é "imagem + deslocamento", e o deslocamento vale para UMA
-// versão do APK. Este arquivo carrega o mapa associado à versão e responde por
+// O `libminecraftpe.so` do 1.2.8 NÃO é stripped: o `.dynsym` traz 69.074 FUNC
+// com nome, e é de lá que sai este mapa (tools/symbols/export_from_elf.py lê o
+// ELF direto; Ghidra não é necessária). O que continua valendo é o contrato:
+// "imagem + deslocamento", e o deslocamento vale para UMA versão do APK. Este arquivo carrega o mapa associado à versão e responde por
 // nome; a checagem de versão é o que impede uma build nova de ser perfurada com
 // deslocamentos de uma build velha -- ali o resultado seria um salto para o
 // meio de qualquer instrução.
 //
-// Formato (tools/ghidra/export_symbols.py gera este arquivo):
+// Formato (tools/symbols/export_from_elf.py gera este arquivo):
 //
 //   {
 //     "module": "libminecraftpe.so",

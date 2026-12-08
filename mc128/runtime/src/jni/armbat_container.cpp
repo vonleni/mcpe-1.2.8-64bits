@@ -5,6 +5,11 @@
 #include <android/native_activity.h>
 #include <android/native_window_jni.h>
 
+#include <limits>
+
+#include "armbat/a32_machine.h"
+#include "armbat/game_capture.h"
+#include "armbat/game_hooks.h"
 #include "armbat/render_bridge.h"
 #include "armbat/guest_arena.h"
 #include "armbat/guest_heap.h"
@@ -1788,3 +1793,97 @@ Java_dev_armbat_GuestNatives_nativeReleaseDirect(JNIEnv* /*env*/, jclass /*self*
     g_container->Imports().ReleaseData(static_cast<std::uint32_t>(address));
 }
 
+// Captura do `this` de um método do jogo. O alvo vem do mapa de símbolos e a
+// memória dos stubs sai da própria arena: o endereço de guest é o deslocamento
+// dentro dela, então a imagem inteira é alcançável por Base().
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_armbat_GuestNatives_captureThis(JNIEnv* env, jclass, jstring name, jstring symbol) {
+    if (env == nullptr || name == nullptr || symbol == nullptr || g_container == nullptr) {
+        return 0;
+    }
+    const char* name_chars = env->GetStringUTFChars(name, nullptr);
+    const char* symbol_chars = env->GetStringUTFChars(symbol, nullptr);
+    std::string capture_name = name_chars == nullptr ? std::string() : name_chars;
+    std::string symbol_name = symbol_chars == nullptr ? std::string() : symbol_chars;
+    if (name_chars != nullptr) { env->ReleaseStringUTFChars(name, name_chars); }
+    if (symbol_chars != nullptr) { env->ReleaseStringUTFChars(symbol, symbol_chars); }
+    if (capture_name.empty() || symbol_name.empty()) {
+        return 0;
+    }
+
+    armbat::GuestArena& arena = g_container->Arena();
+    const std::uint32_t target = armbat::GameHookAddress(symbol_name);
+    if (target == 0) {
+        ARMBAT_LOG_INFO("Armbat", "capture: %s não está no mapa", symbol_name.c_str());
+        return 0;
+    }
+    const armbat::GameCaptureResult result =
+        armbat::InstallGameCapture(arena, arena.Base(), target, capture_name);
+    if (!result.ok) {
+        ARMBAT_LOG_INFO("Armbat", "capture: %s recusado: %s", capture_name.c_str(), result.reason);
+        return 0;
+    }
+    // O bloco já traduzido continua rodando o prólogo antigo até o cache cair;
+    // sem este flush o mod só passaria a ver o jogo no próximo carregamento.
+    g_container->Machine().SampleNow();
+    ARMBAT_LOG_INFO("Armbat", "capture: %s -> alvo 0x%08x stub 0x%08x (%s)",
+                    capture_name.c_str(), target, result.stub, result.reason);
+    return static_cast<jint>(target);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_armbat_GuestNatives_capturedThis(JNIEnv* env, jclass, jstring name) {
+    if (env == nullptr || name == nullptr) {
+        return 0;
+    }
+    const char* chars = env->GetStringUTFChars(name, nullptr);
+    std::string capture_name = chars == nullptr ? std::string() : chars;
+    if (chars != nullptr) { env->ReleaseStringUTFChars(name, chars); }
+    return static_cast<jint>(armbat::CapturedThis(capture_name));
+}
+
+// Sonda: chama uma função do jogo com o `this` de um tick e guarda o float.
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_armbat_GuestNatives_probeValue(JNIEnv* env, jclass, jstring name, jstring tick_symbol,
+                                        jstring function_symbol) {
+    if (env == nullptr || g_container == nullptr || name == nullptr || tick_symbol == nullptr ||
+        function_symbol == nullptr) {
+        return 0;
+    }
+    auto take = [env](jstring text) {
+        const char* chars = text == nullptr ? nullptr : env->GetStringUTFChars(text, nullptr);
+        std::string out = chars == nullptr ? std::string() : chars;
+        if (chars != nullptr) { env->ReleaseStringUTFChars(text, chars); }
+        return out;
+    };
+    const std::string probe_name = take(name);
+    const std::uint32_t tick = armbat::GameHookAddress(take(tick_symbol));
+    const std::uint32_t function = armbat::GameHookAddress(take(function_symbol));
+    if (probe_name.empty() || tick == 0 || function == 0) {
+        ARMBAT_LOG_INFO("Armbat", "probe: %s fora do mapa (tick 0x%08x fn 0x%08x)",
+                        probe_name.c_str(), tick, function);
+        return 0;
+    }
+    armbat::GuestArena& arena = g_container->Arena();
+    const armbat::GameProbeResult result =
+        armbat::InstallValueProbe(arena, arena.Base(), tick, function, probe_name);
+    if (!result.ok) {
+        ARMBAT_LOG_INFO("Armbat", "probe: %s recusado: %s", probe_name.c_str(), result.reason);
+        return 0;
+    }
+    g_container->Machine().SampleNow();
+    ARMBAT_LOG_INFO("Armbat", "probe: %s armado (stub 0x%08x, célula 0x%08x, %s)",
+                    probe_name.c_str(), result.stub, result.value_cell, result.reason);
+    return static_cast<jint>(result.value_cell);
+}
+
+extern "C" JNIEXPORT jfloat JNICALL
+Java_dev_armbat_GuestNatives_capturedFloat(JNIEnv* env, jclass, jstring name) {
+    if (env == nullptr || name == nullptr) {
+        return std::numeric_limits<float>::quiet_NaN();
+    }
+    const char* chars = env->GetStringUTFChars(name, nullptr);
+    std::string probe_name = chars == nullptr ? std::string() : chars;
+    if (chars != nullptr) { env->ReleaseStringUTFChars(name, chars); }
+    return static_cast<jfloat>(armbat::CapturedFloat(probe_name));
+}

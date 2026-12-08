@@ -196,8 +196,10 @@ Riscos a tratar antes de escrever: instrução copiada ser PC-relativa (detectar
 abortar), cache de instrução do JIT (invalidar bloco no patch), e o alvo ser
 chamado antes do mapa estar instalado.
 
-- [ ] API de alocação de código do guest com permissão de execução.
-- [ ] Gerador de stub com verificação das instruções deslocadas.
+- [x] API de alocação de código do guest com permissão de execução
+      (`game_capture.cpp`: página RX para stubs, página RW para células).
+- [x] Gerador de stub com verificação das instruções deslocadas
+      (recusa prólogo PC-relativo; `branch`/literal calculados na instalação).
 - [ ] Registro do tratador no dispatch do `svc` com id próprio.
 - [ ] `PatchGameHook` passa a instalar stub + trampolim (hoje só escreve salto).
 - [ ] `UnpatchGameHook` restaura os bytes e libera o stub.
@@ -210,7 +212,8 @@ jogador, e o valor é diferente de 0 e estável entre frames.
 
 Dependem de F5 (precisam do `this`) + F4 (chamam a função).
 
-- [ ] **Vida**: `Mob::getHealth` + `getMaxHealth` → barra e número no HUD.
+- [~] **Vida**: sonda `normalTick` + `Mob::getHealth` escrita e armada no `start()`;
+      falta desenhar na HUD e ver na tela.
 - [ ] **Armadura**: `Mob::getArmorValue`.
 - [ ] **Item na mão**: `Player::getCarriedItem` (nome/ID no HUD).
 - [ ] **Dimensão/coordenadas**: `Entity::getLevel` + `BlockSource::getDimension`.

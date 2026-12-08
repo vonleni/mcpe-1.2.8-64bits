@@ -23,8 +23,20 @@ object LenixHooks {
 
     private const val ASSET = "lenix/minecraft-1.2.8.json"
 
+    /** Nome do ponteiro capturado: `this` de todo tick do jogador local. */
+    const val LOCAL_PLAYER = "LocalPlayer"
+
+    private const val NORMAL_TICK = "_ZN11LocalPlayer10normalTickEv"
+    private const val GET_HEALTH = "_ZNK3Mob9getHealthEv"
+
+    /** Nome da sonda de vida; o HUD lê por aqui. */
+    const val HEALTH = "vida"
+
     @Volatile
     private var installed = false
+
+    /** Vida atual lida do jogo; NaN enquanto o jogo não chamou a função. */
+    fun health(): Float = if (installed) GuestNatives.capturedFloat(HEALTH) else Float.NaN
 
     fun install(context: Context): Int {
         if (installed) {
@@ -38,6 +50,28 @@ object LenixHooks {
             }
             val count = GuestNatives.loadHooks(file.absolutePath, GAME_VERSION)
             ArmbatLog.i("Armbat", "lenix: mapa de símbolos $GAME_VERSION -> $count funções")
+            if (count > 0) {
+                val target = GuestNatives.captureThis(LOCAL_PLAYER, NORMAL_TICK)
+                ArmbatLog.i(
+                    "Armbat",
+                    if (target != 0) {
+                        "lenix: captura do jogador armada em 0x${Integer.toHexString(target)}"
+                    } else {
+                        "lenix: captura do jogador recusada (ver log do container)"
+                    },
+                )
+            }
+            if (count > 0) {
+                val cell = GuestNatives.probeValue(HEALTH, NORMAL_TICK, GET_HEALTH)
+                ArmbatLog.i(
+                    "Armbat",
+                    if (cell != 0) {
+                        "lenix: sonda de vida armada (célula 0x${Integer.toHexString(cell)})"
+                    } else {
+                        "lenix: sonda de vida indisponível (ver log do container)"
+                    },
+                )
+            }
             count
         }.getOrElse {
             ArmbatLog.w("Armbat", "lenix: mapa de símbolos não instalado: $it")

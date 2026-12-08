@@ -421,4 +421,18 @@ internal object GuestNatives {
     private external fun nativeAddress(buffer: ByteBuffer): Long
 
     private external fun nativeReleaseDirect(address: Long)
+
+    /** Desvia o começo de [symbol] para guardar o `this`; devolve o endereço ou 0. */
+    external fun captureThis(name: String, symbol: String): Int
+
+    /** Último `this` visto pela função, ou 0 antes da primeira chamada. */
+    external fun capturedThis(name: String): Int
+
+    /** Arma uma sonda: chama [functionSymbol] com o `this` de [tickSymbol]. */
+    external fun probeValue(name: String, tickSymbol: String, functionSymbol: String): Int
+
+    /** Último float da sonda, ou NaN antes da primeira chamada do jogo. */
+    external fun capturedFloat(name: String): Float
 }
+
+
