@@ -215,9 +215,10 @@ Ver [PERFORMANCE-REVIEW.md](PERFORMANCE-REVIEW.md#como-medir-o-que-falta-para-de
 - `-O3` + LTO (thin) no container e no dynarmic, com PGO pronto para a rodada
   instrumentada.
 - Bancada de medir (`scripts/bench.sh`) e o inventário da ABI que o jogo exige
-  (`scripts/hle-surface.sh`, `docs/HLE-SURFACE.md`): 281 imports vão para o HLE,
-  68 para o sysroot, 83 se resolvem entre os `.so`, e 505 dos 828 handlers do HLE
-  nunca são chamados pelo Minecraft.
+  (`scripts/hle-surface.sh`, `docs/HLE-SURFACE.md`): 432 símbolos indefinidos nos
+  dois `.so` — 281 vão para o HLE por ligação direta, 291 funções de GLES/EGL por
+  `eglGetProcAddress`, 68 para o sysroot e 83 se resolvem entre os `.so`. Dos 828
+  handlers do HLE, 214 não são referenciados pelo Minecraft.
 - Medição: contador de swaps, perfil por import, Tracy opcional.
 
 O resto deste documento é o caminho entre este ponto e as metas da seção 1.

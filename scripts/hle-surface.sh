@@ -54,11 +54,16 @@ done
 cat "$work"/lists/undef-*.txt | sort -u > "$work/all.txt"
 grep -rhoE 'registry\.Add\("[^"]+"' "$hle"/*.cpp | sed 's/.*Add("//' | tr -d '"' |
     sort -u > "$work/registry.txt"
+# O GLES e o EGL não aparecem na tabela de símbolos do jogo: ele os pega por
+# eglGetProcAddress, por nome, em tempo de execução. Tudo que o guest_gles.cpp
+# registra é alcançável assim, então esse conjunto nunca conta como morto.
+grep -rhoE 'registry\.Add\("[^"]+"' "$hle"/guest_gles.cpp | sed 's/.*Add("//' | tr -d '"' |
+    sort -u > "$work/gles.txt"
 # O que o próprio jogo resolve: o libfmod exporta a API C++ que o minecraftpe chama.
 cat "$work"/lists/def-*.txt | sort -u > "$work/guestdefs.txt"
 
 comm -23 "$work/all.txt" "$work/guestdefs.txt" | comm -12 - "$work/registry.txt" > "$work/hle.txt"
-comm -13 "$work/all.txt" "$work/registry.txt" > "$work/unused.txt"
+comm -13 "$work/all.txt" "$work/registry.txt" | comm -23 - "$work/gles.txt" > "$work/unused.txt"
 comm -23 "$work/all.txt" "$work/guestdefs.txt" | comm -23 - "$work/registry.txt" > "$work/sysroot.txt"
 
 case "${1:-}" in
@@ -70,7 +75,8 @@ case "${1:-}" in
         printf 'resolvidos no sysroot    : %s\n' "$(wc -l < "$work/sysroot.txt")"
         printf 'resolvidos entre os .so  : %s\n' \
             "$(comm -12 "$work/all.txt" "$work/guestdefs.txt" | wc -l)"
+        printf 'GLES/EGL por proc-address: %s\n' "$(wc -l < "$work/gles.txt")"
         printf 'handlers no HLE          : %s\n' "$(wc -l < "$work/registry.txt")"
-        printf 'handlers nunca chamados  : %s\n' "$(wc -l < "$work/unused.txt")"
+        printf 'handlers sem referência  : %s\n' "$(wc -l < "$work/unused.txt")"
         ;;
 esac
