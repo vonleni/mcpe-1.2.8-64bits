@@ -135,6 +135,9 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     }
 
     fun start() {
+        // O jogo já carregou a imagem quando a sobreposição entra: é aqui que o
+        // mapa de símbolos consegue resolver endereço para as funções do jogo.
+        LenixHooks.install(context)
         LenixKeys.listener = keyListener
         handler.removeCallbacks(ticker)
         handler.post(ticker)
@@ -374,7 +377,10 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     }
 
     private fun applyCrosshairStyle() {
-        val on = config.crosshair && LenixMods.enabled(context, "crosshair")
+        // O interruptor é o do catálogo: o campo do config sobrou da primeira
+        // versão e não tem controle no painel, então exigir os dois deixava a
+        // mira permanentemente apagada.
+        val on = LenixMods.enabled(context, "crosshair")
         crossView.setStyle(
             accent(),
             CROSS_COLORS[config.crossColor.coerceIn(0, CROSS_COLORS.size - 1)],
