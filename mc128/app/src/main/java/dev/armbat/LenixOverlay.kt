@@ -2,6 +2,10 @@ package dev.armbat
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
+import android.net.Uri
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -470,7 +474,6 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             if (config.hudTemp) parts += String.format("%.0f°C", stats.batteryTempC)
             if (config.hudBattery) parts += "${batteryPercent()}%"
             if (config.hudInfo) parts += panelInfo()
-            if (config.fpsLimit > 0) parts += "limite ${config.fpsLimit}"
             hudText.text = if (config.hudCompact) {
                 parts.joinToString("  ·  ")
             } else {
@@ -743,10 +746,36 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         content.addView(subtitle("Lenix Client ${Lenix.VERSION}"))
         content.addView(subtitle("Container de Minecraft PE 1.2.8 · 64 bits"))
         content.addView(divider())
+
+        content.addView(sectionLabel("Comunidade"))
+        content.addView(linkRow(
+            "Discord · Leni Multiplayer",
+            "O app da Play Store: avisos, mundos e partidas",
+            LINK_LENI_DISCORD,
+        ))
+        content.addView(linkRow(
+            "Discord · Desenvolvimento",
+            "Projetos em andamento, este container incluído",
+            LINK_DEV_DISCORD,
+        ))
+        content.addView(linkRow(
+            "GitHub · vonleni/mcpe-1.2.8-64bits",
+            "Código, issues e o changelog do port de 64 bits",
+            LINK_GITHUB,
+        ))
+
+        content.addView(divider())
+        content.addView(sectionLabel("O que dá para ajustar"))
         content.addView(subtitle("HUD: FPS, tempo de quadro, RAM e bateria."))
         content.addView(subtitle("Desempenho: limite de FPS, vsync e prioridade."))
         content.addView(subtitle("Tela: preencher e resolução do canvas do jogo."))
         content.addView(subtitle("Entrada: toque sem buffer, teclado, mouse e controle."))
+
+        content.addView(divider())
+        content.addView(subtitle(
+            "Fork de trabalho do Armbat (Apache-2.0): o motor de 1.2.8 é ARM 32 bits " +
+                "rodando sobre o Dynarmic, sem root e sem segundo Android.",
+        ))
         if (needsRestart) {
             content.addView(subtitle("Algumas opções só valem ao reabrir o jogo."))
         }
@@ -769,6 +798,73 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         setTextColor(Color.argb(150, 196, 181, 253))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
         setPadding(0, dp(2f), 0, dp(6f))
+    }
+
+    /** O título de um bloco da aba Sobre, no tom de destaque do painel. */
+    private fun sectionLabel(text: String): TextView = TextView(context).apply {
+        this.text = text.uppercase()
+        setTextColor(Color.argb(210, 216, 180, 254))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+        letterSpacing = 0.16f
+        typeface = Typeface.DEFAULT_BOLD
+        setPadding(0, dp(8f), 0, dp(2f))
+    }
+
+    /**
+     * Uma linha que abre um endereço.
+     *
+     * O painel é uma janela desta mesma aplicação, então o link sai pelo
+     * `ACTION_VIEW` comum: o sistema abre o Discord, o navegador ou a loja que
+     * o jogador já usa, sem permissão nenhuma. Sem quem atenda, a linha fica
+     * quieta -- um painel de configuração não pode cair por causa de um link.
+     */
+    private fun linkRow(title: String, description: String, url: String): View {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(11f), dp(9f), dp(9f), dp(9f))
+            background = RippleDrawable(
+                ColorStateList.valueOf(Color.argb(50, 168, 85, 247)),
+                rounded(Color.argb(26, 168, 85, 247), 11f, 1f, Color.argb(60, 168, 85, 247)),
+                null,
+            )
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(6f) }
+            setOnClickListener { openLink(url) }
+        }
+        val labels = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        labels.addView(TextView(context).apply {
+            text = title
+            setTextColor(Color.rgb(245, 243, 255))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        })
+        labels.addView(TextView(context).apply {
+            text = description
+            setTextColor(Color.argb(140, 196, 181, 253))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setPadding(0, dp(1f), 0, 0)
+        })
+        row.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(TextView(context).apply {
+            text = "abrir ›"
+            setTextColor(Color.argb(220, 216, 180, 254))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setPadding(dp(8f), 0, 0, 0)
+        })
+        return row
+    }
+
+    private fun openLink(url: String) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: Exception) {
+            // Nenhum aplicativo atende o endereço: o link não faz nada e o
+            // painel continua funcionando.
+        }
     }
 
     private fun switchRow(
@@ -911,6 +1007,11 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         /** Ritmos de atualização do HUD, em milissegundos. */
         private val HUD_INTERVALS = intArrayOf(250, 500, 1000)
         private val TABS = arrayOf("HUD", "Desempenho", "Tela", "Entrada", "Aparência", "Sobre")
+
+        /** Os endereços da aba Sobre. */
+        private const val LINK_LENI_DISCORD = "https://dsc.gg/leni"
+        private const val LINK_DEV_DISCORD = "https://discord.gg/Xg6X4vbtyk"
+        private const val LINK_GITHUB = "https://github.com/vonleni/mcpe-1.2.8-64bits"
 
         /** Render scales offered, in percent of the filled canvas. */
         private val SCALES = intArrayOf(100, 90, 80, 70, 60)

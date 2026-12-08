@@ -58,9 +58,15 @@ O mcpelauncher no Linux usa exatamente essa entrada
 Mouse::feed(0, 0, 0, 0, (short)dx, (short)dy);
 // botão
 Mouse::feed((char)btn, (char)(press ? 1 : 0), (short)x, (short)y, 0, 0);
-// roda
-Mouse::feed(4, (char)scroll, 0, 0, (short)x, (short)y);
+// roda: um botão para cada sentido, como no X11
+Mouse::feed(4, (char)notches, 0, 0, (short)x, (short)y);  // para um lado
+Mouse::feed(5, (char)notches, 0, 0, (short)x, (short)y);  // para o outro
 ```
+
+O sentido **não** pode ir no estado. O `MouseMapper::tick` do motor lê esse byte
+sem sinal (`ldrb` seguido de `vcvt.f32.u32`) e só compara o botão com `4`: um
+`-1` vira `255`, o valor entra como direção positiva, e a barra rápida anda
+sempre para o mesmo lado.
 
 Os botões são 1-based porque é assim que a janela do launcher entrega: GLFW
 `left = 0` e o launcher soma 1. Esquerdo é 1, direito 2, meio 3 — botão 0 não é
@@ -111,7 +117,9 @@ reiniciar o jogo.
   - clique: botão 1/2/3 com estado 1 (apertado) ou 0 (solto). O
     `dispatchTouchEvent` traz o esquerdo, o `dispatchGenericMotionEvent` traz
     `ACTION_BUTTON_PRESS/RELEASE` do direito e do meio.
-  - roda: botão 4 com o número de dentes no estado, de `AXIS_VSCROLL`.
+  - roda: `AXIS_VSCROLL` acumulado em dentes inteiros (a fração de um
+    touchpad não se perde); para um lado vai como botão 4, para o outro como
+    botão 5, com a contagem no estado.
   - `ACTION_HOVER_ENTER/EXIT`: a referência do delta é descartada (um delta
     calculado ali seria um salto).
 - O pedido de ponteiro do motor (`hideMousePointer`/`showMousePointer`) prende e
@@ -221,8 +229,9 @@ significa que a entrada já era nossa.
 
 ## Limites e próximos passos
 
-- A roda ainda é só a roda do motor; falta confirmar se a barra rápida responde
-  ao botão 4 ou pede um vínculo no mapeamento.
+- A roda é entregue como os botões 4 e 5 do X11, que é o que o `MouseMapper`
+  compara; o vínculo de cada botão com "próximo/anterior" vem do mapeamento do
+  próprio jogo.
 - O `getDX`/`getDY` do motor podem ser lidos por PTY para provar que o delta
   chegou, se algum dia o olhar voltar a falhar.
 - Ghidra 12.2 rodou sobre o binário (import + análise) e o `rea doctor` ainda

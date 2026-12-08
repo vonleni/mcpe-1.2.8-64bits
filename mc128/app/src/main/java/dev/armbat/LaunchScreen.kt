@@ -95,26 +95,21 @@ fun LaunchScreen(
     modifier: Modifier = Modifier,
 ) {
     // The wordmark and the icon arrive together, and the whole column settles a
-    // hair larger than it started: one entrance, then only the pulse moves.
+    // hair larger than it started. A short entrance: the boot screen is on
+    // screen for as long as the archive takes to unpack, and an arrival that
+    // plays while the CPU is already busy only delays what the player is
+    // waiting to read.
     val appear = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        appear.animateTo(1f, tween(durationMillis = 700, easing = FastOutSlowInEasing))
+        appear.animateTo(1f, tween(durationMillis = 260, easing = FastOutSlowInEasing))
     }
 
-    val motion = rememberInfiniteTransition(label = "lenix-splash")
-    val pulse by motion.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing)),
-        label = "pulse",
-    )
-    val spin by motion.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(6000, easing = LinearEasing)),
-        label = "spin",
-    )
-    val progress by motion.animateFloat(
+    // Uma animação só, a barra de progresso. Os anéis e os pontos do halo são
+    // desenhados parados de propósito: cada transição infinita mantém a tela
+    // inteira redesenhando a cada quadro, e o splash aparece exatamente
+    // enquanto o archive é desempacotado -- quando não sobra quadro para
+    // enfeite.
+    val progress by rememberInfiniteTransition(label = "lenix-splash").animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing)),
@@ -141,7 +136,7 @@ fun LaunchScreen(
                 center = center,
             )
             for (index in 0 until 3) {
-                val radius = size.minDimension * (0.18f + 0.06f * index) + pulse * size.minDimension * 0.05f
+                val radius = size.minDimension * (0.18f + 0.06f * index)
                 drawCircle(
                     color = Purple.copy(alpha = 0.16f - 0.04f * index),
                     radius = radius,
@@ -151,7 +146,7 @@ fun LaunchScreen(
             }
             val orbit = size.minDimension * 0.26f
             for (index in 0 until 6) {
-                val radians = Math.toRadians((spin + index * 60f).toDouble())
+                val radians = Math.toRadians((index * 60f).toDouble())
                 drawCircle(
                     color = if (index % 2 == 0) Purple else PurpleDim,
                     radius = 2.4.dp.toPx(),

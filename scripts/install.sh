@@ -4,7 +4,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 apk="${1:-$root/mc128/app/build/outputs/apk/debug/app-debug.apk}"
-pkg="com.mojang.minecraftpe64bits"
+pkg="com.mojang.minecrlenix"
 
 if [ ! -f "$apk" ]; then
     echo "APK não encontrado: $apk" >&2

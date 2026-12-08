@@ -151,6 +151,20 @@ class GuestActivity : ComponentActivity() {
         archive = intent?.getStringExtra(EXTRA_ARCHIVE)
         label = intent?.getStringExtra(EXTRA_LABEL)
         iconPath = intent?.getStringExtra(EXTRA_ICON)
+        if (archive == null) {
+            // O componente do Minecraft é público (ver o manifesto): um link
+            // `minecraft://` ou o "abrir o jogo" de outro aplicativo chega
+            // aqui sem archive nenhum. Este host nunca carrega um jogo
+            // sozinho, então entrega o pedido a quem sabe escolhê-lo, em vez
+            // de ficar mostrando a tela de boot para sempre.
+            ArmbatLog.i(TAG, "standalone host opened without an archive: handing over")
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            )
+            finish()
+            return
+        }
         describeArchive()
         applyIdentity()
         setContent { Boot() }

@@ -23,8 +23,12 @@ android {
     ndkVersion = "29.0.13113456"
 
     defaultConfig {
-        // The application this build exists for: one archive, no library.
-        applicationId = "com.mojang.minecraftpe64bits"
+        // A identidade instalada do cliente. O `namespace` fica `dev.armbat`
+        // porque é dele que saem os nomes das classes e os símbolos JNI
+        // (`Java_dev_armbat_*`); o id do pacote é o que o sistema, o Lenix e os
+        // outros apps veem, e o `com.mojang.` é o que faz o cliente ser
+        // reconhecido como um Minecraft instalado.
+        applicationId = "com.mojang.minecrlenix"
         minSdk = 31
         targetSdk = 36
         versionCode = 871020800

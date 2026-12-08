@@ -12,7 +12,7 @@ O que este fork muda em relação ao upstream:
 |---|---|
 | `runtime/src/hle/guest_gles.cpp` | HLE de GLES para o renderer do 1.2.8: cópia de textura empacotada (unpack aplicado uma única vez), proibição de desligar atributos, element buffer resolvido pelo driver, `glTexStorage2D/3D` com formato dimensionado, versão de contexto ES 2.0 |
 | `runtime/src/hle/guest_android.cpp` | ciclo de vida da Activity e EGL para o 1.2.8 |
-| `app/` | package `com.mojang.minecraftpe64bits`, `versionName 1.2.8.0`, 16 KB de alinhamento, `minSdk 31` |
+| `app/` | package `com.mojang.minecrlenix`, `versionName 1.2.8.0`, 16 KB de alinhamento, `minSdk 31` |
 
 Documentação deste projeto: [../README.md](../README.md) e [../docs](../docs).
 

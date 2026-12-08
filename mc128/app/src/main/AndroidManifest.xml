@@ -156,17 +156,32 @@
             (`com.mojang.minecraftpe.MainActivity`) faz a tarefa, o recents e o
             gerenciador de atividades mostrarem o mesmo componente de um
             Minecraft PE 1.2.8 instalado; o alvo continua sendo o host de
-            sempre (ver GuestActivity). Nenhum filtro: só o lançador aponta
-            para ele.
+            sempre (ver GuestActivity).
+
+            O filtro de `minecraft://` é a outra metade do reconhecimento: um
+            aplicativo que procura o Minecraft pergunta ao sistema quem atende
+            esse scheme (é assim que o Lenix, entre outros, lista as
+            instalações e lê a `versionName` de cada uma), e um pacote sem
+            filtro nenhum não aparece nessa consulta, nem na varredura de
+            pacotes: o Android 11+ só deixa enxergar quem
+            declarou alguma coisa que o outro app tenha perguntado. Sem filtro,
+            o jogo existe e não é encontrado.
         -->
         <activity-alias
             android:name="com.mojang.minecraftpe.MainActivity"
             android:targetActivity=".GuestActivity"
-            android:exported="false"
+            android:exported="true"
             android:label="Minecraft"
             android:taskAffinity="${applicationId}.guest"
             android:configChanges="orientation|screenSize|keyboardHidden"
-            android:theme="@style/Theme.Armbat.Guest" />
+            android:theme="@style/Theme.Armbat.Guest">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="minecraft" />
+            </intent-filter>
+        </activity-alias>
 
         <!--
             Holds the process in the foreground while a guest runs. The guest

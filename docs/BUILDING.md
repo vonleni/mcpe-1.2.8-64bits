@@ -56,7 +56,7 @@ Saída:
 
 ```
 mc128/app/build/outputs/apk/debug/app-debug.apk
-package: com.mojang.minecraftpe64bits
+package: com.mojang.minecrlenix
 versionName: 1.2.8.0
 ```
 

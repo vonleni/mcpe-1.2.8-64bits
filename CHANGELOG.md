@@ -4,10 +4,42 @@ Todas as mudanças relevantes deste projeto. O formato segue
 [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento
 [SemVer](https://semver.org/lang/pt-BR/).
 
-## [Não publicado]
+## [0.2.0] - 2026-12-08
+
+### Mudado
+
+- **Identidade instalada**: o pacote passou de `com.mojang.minecraftpe64bits`
+  para `com.mojang.minecrlenix`, e o componente
+  `com.mojang.minecraftpe.MainActivity` agora responde a `minecraft://` num
+  filtro público. O Android 11+ só deixa um aplicativo enxergar pacotes que
+  declararam algo que ele perguntou: sem filtro, o cliente existia e não era
+  encontrado pela varredura de instalações (o Lenix lê `versionName` de cada
+  instalação de Minecraft, e passou a ver a `1.2.8.0`). O `namespace` continua
+  `dev.armbat`, que é de onde saem as classes e os símbolos JNI. Os dados do
+  jogo não se mudam: eles vivem em `armbat/android/data/<pacote do arquivo>`.
+- **Splash**: o quadro de boot anima só a barra de progresso. Os anéis e os
+  pontos do halo ficaram parados (eram duas transições infinitas redesenhando a
+  tela inteira enquanto o archive era desempacotado) e a entrada encurtou.
+- **HUD** sem o teto de FPS: o painel mostra o que mede, não a opção escolhida.
+- A sessão começa com a seta do sistema à vista: o host solta o ponteiro e
+  reafirma o ícone ao abrir, para o cursor não nascer escondido quando o pedido
+  do motor chega antes da janela.
+- **Roda do mouse** nos dois sentidos (ver Corrigido).
+
+### Corrigido
+
+- **A barra rápida só andava para um lado.** O estado do botão é lido sem sinal
+  pelo motor: `-1` chegava como `255` e virava direção positiva. A roda agora
+  usa os botões 4 e 5, um por sentido, com o número de dentes no estado.
 
 ### Adicionado
 
+- **Aba Sobre com o projeto a um toque**: o painel do Lenix lista o Discord do
+  Leni Multiplayer, o Discord de desenvolvimento e o repositório, cada um aberto
+  por `ACTION_VIEW` (sem permissão nova, sem quebrar quando não há aplicativo
+  para o endereço).
+- **Site do projeto** em `site/`, publicado no GitHub Pages pelo workflow
+  `.github/workflows/site.yml`: HTML e CSS estáticos, sem etapa de build.
 - **Ponteiro preso no mundo**: o pedido de ponteiro do motor
   (`AppPlatform::hideMousePointer`/`showMousePointer`, interceptados na vtable)
   prende e solta o cursor do Android (`View.requestPointerCapture`), como o

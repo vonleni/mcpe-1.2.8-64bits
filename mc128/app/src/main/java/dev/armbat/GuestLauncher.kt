@@ -46,6 +46,7 @@ import java.io.FileOutputStream
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
+import kotlin.math.abs
 import kotlin.math.min
 
 /**
@@ -2072,6 +2073,16 @@ class GuestLauncher(private val host: Activity) {
         bars.systemBarsBehavior =
             androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         this.hosted = hosted
+        // A sessão começa com o ponteiro à vista. O motor só pede o ponteiro
+        // preso quando há mundo para girar, mas o pedido pode chegar antes de a
+        // janela existir -- e aí o cursor já nasceria escondido, sem um evento
+        // do Android para o trazer de volta (acontece às vezes, sem prejuízo ao
+        // jogo). Soltar e reafirmar a seta aqui custa nada: no primeiro tique o
+        // motor pede de novo o que ele quiser.
+        mouseCaptured = false
+        frame.releasePointerCapture()
+        (host as? GuestActivity)?.updatePointerIcon()
+        forgetMouse()
         // O pedido de ponteiro do motor é lido enquanto o mundo está na tela.
         watchMouseGrab()
         ArmbatLog.i(TAG, "guest activity shown: ${hosted.info.name}")
@@ -2513,6 +2524,9 @@ class GuestLauncher(private val host: Activity) {
     private var mouseRemainderX = 0f
     private var mouseRemainderY = 0f
 
+    /** Fração de dente da roda que ainda não virou um passo. */
+    private var scrollRemainder = 0f
+
     /** Se o cliente está com o cursor preso (ver [syncMouseGrab]). */
     private var mouseCaptured = false
 
@@ -2643,10 +2657,15 @@ class GuestLauncher(private val host: Activity) {
             }
             MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE,
             MotionEvent.ACTION_SCROLL -> {
-                // Botão 4 é a roda, e o estado carrega o número de dentes.
-                val scroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL).toInt()
-                if (scroll != 0) {
-                    return GuestNatives.feedMouse(4, scroll, cursorX, cursorY, 0, 0)
+                // A roda são dois botões, como no X11 que o motor imita: o 4
+                // para um lado, o 5 para o outro. O estado só diz quantos
+                // dentes vieram, porque lá dentro ele é lido sem sinal -- o
+                // sentido nunca pode ir nele, e era por isso que a hotbar
+                // andava sempre para o mesmo lado.
+                val notches = scrollNotches(event.getAxisValue(MotionEvent.AXIS_VSCROLL))
+                if (notches != 0) {
+                    val wheel = if (notches > 0) 4 else 5
+                    return GuestNatives.feedMouse(wheel, abs(notches), cursorX, cursorY, 0, 0)
                 }
                 if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
                     return true
@@ -2675,6 +2694,17 @@ class GuestLauncher(private val host: Activity) {
             }
         }
         return false
+    }
+
+    /** Dentes da roda inteiros, guardando o que sobrou de uma rolagem suave. */
+    private fun scrollNotches(axis: Float): Int {
+        if (axis == 0f) {
+            return 0
+        }
+        scrollRemainder += axis
+        val whole = scrollRemainder.toInt()
+        scrollRemainder -= whole
+        return whole
     }
 
     /** Esquece a referência do delta: o próximo movimento não gira a câmera. */
