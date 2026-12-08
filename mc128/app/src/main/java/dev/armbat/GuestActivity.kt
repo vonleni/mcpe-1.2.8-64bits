@@ -1,11 +1,15 @@
 package dev.armbat
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.InputDevice
@@ -148,6 +152,7 @@ class GuestActivity : ComponentActivity() {
         label = intent?.getStringExtra(EXTRA_LABEL)
         iconPath = intent?.getStringExtra(EXTRA_ICON)
         describeArchive()
+        applyIdentity()
         setContent { Boot() }
     }
 
@@ -212,6 +217,7 @@ class GuestActivity : ComponentActivity() {
                 if (described != null && File(described).isFile) {
                     iconPath = described
                 }
+                applyIdentity()
             }
         }, "armbat-describe").apply { isDaemon = true }.start()
     }
@@ -258,6 +264,31 @@ class GuestActivity : ComponentActivity() {
     }
 
     /**
+     * Apresenta o jogo como o próprio Minecraft.
+     *
+     * A atividade é um alias com o componente que o archive declara (ver o
+     * manifesto), e o título, o ícone e a descrição da tarefa vêm do archive:
+     * recents, troca de apps e o gerenciador de atividades veem o mesmo nome e
+     * o mesmo ícone de um Minecraft PE 1.2.8 instalado.
+     */
+    private fun applyIdentity() {
+        val name = label ?: "Minecraft"
+        runCatching { title = name }
+        val icon = iconPath?.let { path ->
+            runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
+        }
+        runCatching {
+            setTaskDescription(
+                if (icon != null) {
+                    ActivityManager.TaskDescription(name, icon)
+                } else {
+                    ActivityManager.TaskDescription(name)
+                },
+            )
+        }
+    }
+
+    /**
      * Replaces whatever is on screen with the reason the archive did not start.
      *
      * The boot screen is a Compose view, and a failed start may already have put
@@ -285,7 +316,29 @@ class GuestActivity : ComponentActivity() {
         ArmbatLog.i(TAG, "host resume")
         guest.resume()
         hideSystemBars()
+        updatePointerIcon()
         begin()
+    }
+
+    /**
+     * O cursor do sistema some sobre o jogo quando há mouse.
+     *
+     * O motor desenha o próprio cursor (o modo teclado-e-mouse do 1.2.8 tem
+     * `should_steal_mouse`); dois ponteiros na tela são um deles atrasado.
+     */
+    internal fun updatePointerIcon() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return
+        }
+        runCatching {
+            val type = if (Lenix.cached(this).mouseHideCursor) {
+                android.view.PointerIcon.TYPE_NULL
+            } else {
+                android.view.PointerIcon.TYPE_DEFAULT
+            }
+            window.decorView.pointerIcon =
+                android.view.PointerIcon.getSystemIcon(this, type)
+        }
     }
 
     override fun onPause() {
@@ -348,13 +401,32 @@ class GuestActivity : ComponentActivity() {
             val joystick = event.isFromSource(InputDevice.SOURCE_JOYSTICK) ||
                 event.isFromSource(InputDevice.SOURCE_GAMEPAD)
             val mouse = event.isFromSource(InputDevice.SOURCE_MOUSE)
-            if ((joystick && config.gamepad) || (mouse && config.mouse)) {
-                if (guest.forwardMotion(event)) {
-                    return true
-                }
+            if (joystick && config.gamepad && guest.forwardMotion(event)) {
+                return true
+            }
+            if (mouse && config.mouse && guest.mouseEvent(event)) {
+                return true
             }
         }
         return super.onGenericMotionEvent(event)
+    }
+
+    /**
+     * Um clique de mouse chega como toque, com a fonte do mouse.
+     *
+     * O botão esquerdo vira ACTION_DOWN/UP e o motor o trata como o botão de
+     * ataque da tela; a roda e o cursor chegam por onGenericMotionEvent. Sem
+     * esta rota o mouse só moveria o cursor do sistema, que o jogo não vê.
+     */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE) && guest.isRunning() &&
+            Lenix.cached(this).mouse
+        ) {
+            if (guest.mouseEvent(event)) {
+                return true
+            }
+        }
+        return super.dispatchTouchEvent(event)
     }
 
     override fun onDestroy() {
@@ -407,6 +479,8 @@ class GuestActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "Armbat"
+        /** O componente que o próprio Minecraft PE 1.2.8 declara. */
+        private const val GUEST_COMPONENT = "com.mojang.minecraftpe.MainActivity"
         private const val EXTRA_ARCHIVE = "archive"
         private const val EXTRA_LABEL = "label"
         private const val EXTRA_ICON = "icon"
@@ -420,7 +494,9 @@ class GuestActivity : ComponentActivity() {
          * leaves the game rather than returning to a library that is not there.
          */
         fun start(context: Context, apkPath: String, label: String?, iconPath: String?) {
-            val intent = Intent(context, GuestActivity::class.java)
+            // O componente do alias, não a classe: é o nome que a tarefa mostra.
+            val intent = Intent()
+                .setComponent(ComponentName(context.packageName, GUEST_COMPONENT))
                 .putExtra(EXTRA_ARCHIVE, apkPath)
                 .putExtra(EXTRA_LABEL, label)
                 .putExtra(EXTRA_ICON, iconPath)

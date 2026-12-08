@@ -48,8 +48,17 @@ object Lenix {
         val hudRam: Boolean = false,
         val hudBattery: Boolean = false,
         val hudCorner: Int = 0,
-        val hudOpacity: Float = 0.85f,
+        val hudOpacity: Float = 0.50f,
         val hudScale: Float = 1.0f,
+        // MangoHud-style extras.
+        val hudGraph: Boolean = false,
+        val hudCpu: Boolean = false,
+        val hudTemp: Boolean = false,
+        val hudInfo: Boolean = false,
+        val hudBackground: Boolean = true,
+        val hudColor: Int = 0,
+        val hudInterval: Int = 500,
+        val hudCompact: Boolean = false,
         // Performance
         val fpsLimit: Int = 0,
         val vsync: Boolean = true,
@@ -57,11 +66,21 @@ object Lenix {
         // Screen
         val fill: Boolean = true,
         val resolution: Int = 0,
+        // Percentage of the canvas the guest renders into; the frame is scaled
+        // up to the panel by the compositor. The GPU cost of a frame follows
+        // these pixels, so this is the one lever that moves frame time.
+        val scale: Int = 100,
         // Touch and input
         val unbufferedTouch: Boolean = true,
         val keyboard: Boolean = true,
         val mouse: Boolean = true,
         val gamepad: Boolean = true,
+        // Mouse: the archive of this era has its own keyboard-and-mouse mode
+        // (`keyboard_and_mouse_supported`), and it reads the relative axes the
+        // platform reports for a mouse. These are the container's own knobs.
+        val mouseSensitivity: Int = 5,
+        val mouseInvertY: Boolean = false,
+        val mouseHideCursor: Boolean = true,
     )
 
     @Volatile
@@ -92,15 +111,27 @@ object Lenix {
             hudCorner = prefs.getInt("hud_corner", defaults.hudCorner),
             hudOpacity = prefs.getFloat("hud_opacity", defaults.hudOpacity),
             hudScale = prefs.getFloat("hud_scale", defaults.hudScale),
+            hudGraph = prefs.getBoolean("hud_graph", defaults.hudGraph),
+            hudCpu = prefs.getBoolean("hud_cpu", defaults.hudCpu),
+            hudTemp = prefs.getBoolean("hud_temp", defaults.hudTemp),
+            hudInfo = prefs.getBoolean("hud_info", defaults.hudInfo),
+            hudBackground = prefs.getBoolean("hud_background", defaults.hudBackground),
+            hudColor = prefs.getInt("hud_color", defaults.hudColor),
+            hudInterval = prefs.getInt("hud_interval", defaults.hudInterval),
+            hudCompact = prefs.getBoolean("hud_compact", defaults.hudCompact),
             fpsLimit = prefs.getInt("fps_limit", defaults.fpsLimit),
             vsync = prefs.getBoolean("vsync", defaults.vsync),
             priority = prefs.getInt("priority", defaults.priority),
             fill = prefs.getBoolean("fill", defaults.fill),
             resolution = prefs.getInt("resolution", defaults.resolution),
+            scale = prefs.getInt("scale", defaults.scale),
             unbufferedTouch = prefs.getBoolean("unbuffered_touch", defaults.unbufferedTouch),
             keyboard = prefs.getBoolean("keyboard", defaults.keyboard),
             mouse = prefs.getBoolean("mouse", defaults.mouse),
             gamepad = prefs.getBoolean("gamepad", defaults.gamepad),
+            mouseSensitivity = prefs.getInt("mouse_sensitivity", defaults.mouseSensitivity),
+            mouseInvertY = prefs.getBoolean("mouse_invert_y", defaults.mouseInvertY),
+            mouseHideCursor = prefs.getBoolean("mouse_hide_cursor", defaults.mouseHideCursor),
         )
     }
 
@@ -118,15 +149,27 @@ object Lenix {
             putInt("hud_corner", config.hudCorner)
             putFloat("hud_opacity", config.hudOpacity)
             putFloat("hud_scale", config.hudScale)
+            putBoolean("hud_graph", config.hudGraph)
+            putBoolean("hud_cpu", config.hudCpu)
+            putBoolean("hud_temp", config.hudTemp)
+            putBoolean("hud_info", config.hudInfo)
+            putBoolean("hud_background", config.hudBackground)
+            putInt("hud_color", config.hudColor)
+            putInt("hud_interval", config.hudInterval)
+            putBoolean("hud_compact", config.hudCompact)
             putInt("fps_limit", config.fpsLimit)
             putBoolean("vsync", config.vsync)
             putInt("priority", config.priority)
             putBoolean("fill", config.fill)
             putInt("resolution", config.resolution)
+            putInt("scale", config.scale)
             putBoolean("unbuffered_touch", config.unbufferedTouch)
             putBoolean("keyboard", config.keyboard)
             putBoolean("mouse", config.mouse)
             putBoolean("gamepad", config.gamepad)
+            putInt("mouse_sensitivity", config.mouseSensitivity)
+            putBoolean("mouse_invert_y", config.mouseInvertY)
+            putBoolean("mouse_hide_cursor", config.mouseHideCursor)
             apply()
         }
         cached = config
@@ -164,8 +207,15 @@ class LenixStats {
         private set
     var ramMb = 0
         private set
+    var cpuPercent = 0f
+        private set
+    var batteryTempC = 0f
+        private set
 
-    fun sample() {
+    private var lastCpuTicks = 0L
+    private var lastCpuAt = 0L
+
+    fun sample(context: Context? = null) {
         val swaps = runCatching { GuestNatives.swaps() }.getOrDefault(0L)
         val now = SystemClock.elapsedRealtime()
         if (lastSwaps >= 0 && now > lastAt) {
@@ -177,7 +227,40 @@ class LenixStats {
         lastSwaps = swaps
         lastAt = now
         ramMb = residentMegabytes()
+        cpuPercent = processCpuPercent(now)
+        if (context != null) {
+            batteryTempC = batteryTemperature(context)
+        }
     }
+
+    /** O percentual de CPU do processo, do tempo de CPU que o kernel conta. */
+    private fun processCpuPercent(now: Long): Float {
+        val ticks = runCatching {
+            val fields = java.io.File("/proc/self/stat").readText().split(' ')
+            fields[13].toLong() + fields[14].toLong()
+        }.getOrNull() ?: return 0f
+        val hertz = runCatching {
+            android.system.Os.sysconf(android.system.OsConstants._SC_CLK_TCK)
+        }.getOrDefault(100L)
+        val result = if (lastCpuTicks > 0 && now > lastCpuAt) {
+            val delta = (ticks - lastCpuTicks).coerceAtLeast(0)
+            val elapsed = (now - lastCpuAt).toFloat()
+            delta * 1000f / hertz / elapsed * 100f
+        } else {
+            0f
+        }
+        lastCpuTicks = ticks
+        lastCpuAt = now
+        return result
+    }
+
+    private fun batteryTemperature(context: Context): Float = runCatching {
+        val battery = context.registerReceiver(
+            null,
+            android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED),
+        ) ?: return 0f
+        battery.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) / 10f
+    }.getOrDefault(0f)
 
     /** The process's resident set, from the kernel rather than the Java heap. */
     private fun residentMegabytes(): Int = runCatching {

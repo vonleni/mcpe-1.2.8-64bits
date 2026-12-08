@@ -150,6 +150,25 @@
             android:theme="@style/Theme.Armbat.Guest" />
 
         <!--
+            O jogo se apresenta com o componente do próprio Minecraft.
+
+            Um alias de atividade com o nome que o archive declara
+            (`com.mojang.minecraftpe.MainActivity`) faz a tarefa, o recents e o
+            gerenciador de atividades mostrarem o mesmo componente de um
+            Minecraft PE 1.2.8 instalado; o alvo continua sendo o host de
+            sempre (ver GuestActivity). Nenhum filtro: só o lançador aponta
+            para ele.
+        -->
+        <activity-alias
+            android:name="com.mojang.minecraftpe.MainActivity"
+            android:targetActivity=".GuestActivity"
+            android:exported="false"
+            android:label="Minecraft"
+            android:taskAffinity="${applicationId}.guest"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.Armbat.Guest" />
+
+        <!--
             Holds the process in the foreground while a guest runs. The guest
             itself never sees this: it keeps its own threads and its own window,
             and the service only carries the process importance that a running

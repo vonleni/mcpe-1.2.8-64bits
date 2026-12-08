@@ -60,7 +60,7 @@ open class GuestService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_guest)
-            .setContentTitle("Armbat")
+            .setContentTitle(intent?.getStringExtra(EXTRA_LABEL) ?: "Minecraft")
             .setContentText(getString(R.string.guest_notification_text))
             .setOngoing(true)
             .setShowWhen(false)
@@ -146,10 +146,22 @@ open class GuestService : Service() {
         private const val ID = 1
         private const val CLOSE_REQUEST = 1
         private const val EXTRA_HOST = "host"
+        private const val EXTRA_LABEL = "label"
 
-        fun start(context: Context, host: Class<*>, service: Class<out Service>): Boolean {
+        /**
+         * `label` is the archive's own name: the notification is the running
+         * application's, and a world announced as the container's name is the
+         * one thing that gives the game away in the shade.
+         */
+        fun start(
+            context: Context,
+            host: Class<*>,
+            service: Class<out Service>,
+            label: String? = null,
+        ): Boolean {
             val intent = Intent(context, service)
                 .putExtra(EXTRA_HOST, host.name)
+                .putExtra(EXTRA_LABEL, label)
             return try {
                 context.startForegroundService(intent)
                 true

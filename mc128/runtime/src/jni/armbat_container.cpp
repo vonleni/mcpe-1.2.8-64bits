@@ -1109,7 +1109,8 @@ Java_dev_armbat_GuestNatives_key(JNIEnv* env, jobject /*self*/, jobject event) {
 // the axes through AMotionEvent_getAxisValue, so they travel with the event
 // instead of pointers. A touch never comes here.
 extern "C" JNIEXPORT jboolean JNICALL
-Java_dev_armbat_GuestNatives_motion(JNIEnv* env, jobject /*self*/, jobject event) {
+Java_dev_armbat_GuestNatives_motion(JNIEnv* env, jobject /*self*/, jobject event,
+                                    jfloat relative_x, jfloat relative_y) {
     if (event == nullptr || !g_input_live.load(std::memory_order_relaxed)) {
         return JNI_FALSE;
     }
@@ -1136,6 +1137,12 @@ Java_dev_armbat_GuestNatives_motion(JNIEnv* env, jobject /*self*/, jobject event
     for (int axis = 0; axis < 64; ++axis) {
         input.axes[axis] = env->CallFloatMethod(event, methods.axis_value, axis);
     }
+    // AMOTION_EVENT_AXIS_RELATIVE_X (48) and _Y (49): the delta the platform
+    // reports for a mouse, and what the engine's keyboard-and-mouse mode reads
+    // to turn the camera. A device that fills neither gets the container's own
+    // delta from the previous event.
+    input.axes[48] = relative_x;
+    input.axes[49] = relative_y;
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
         return JNI_FALSE;

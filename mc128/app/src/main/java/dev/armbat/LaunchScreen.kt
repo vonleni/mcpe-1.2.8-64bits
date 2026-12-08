@@ -1,5 +1,7 @@
 package dev.armbat
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -7,9 +9,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -17,14 +19,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -49,14 +60,20 @@ enum class LaunchStage {
     READY,
 }
 
+private val SplashTop = Color(0xFF0A0514)
+private val SplashBottom = Color(0xFF170A2E)
+private val Purple = Color(0xFFA855F7)
+private val PurpleLight = Color(0xFFE9D5FF)
+private val PurpleDim = Color(0xFFC4B5FD)
+private val Track = Color(0xFF2A1350)
+
 /**
  * The wait between a tap and the guest's first frame.
  *
- * Android 4.4 had no decorated splash screen; an application that was not ready
- * yet showed its icon and the platform's Holo spinner on a plain dark window.
- * That is all this is: no scan lines, no terminal log, no cards. The spinner is
- * the only moving part, and the line under the icon says what the worker thread
- * is doing in words a user can read.
+ * The client's own splash: the game's icon riding above the LENIX wordmark, a
+ * slow purple pulse behind it and an indeterminate bar, so the wait reads as
+ * loading rather than as a hung window. No log, no scan lines -- the line under
+ * the bar is the only text and it says what the worker thread is doing.
  */
 @Composable
 fun LaunchScreen(app: ApkInfo?, stage: LaunchStage, modifier: Modifier = Modifier) {
@@ -77,76 +94,159 @@ fun LaunchScreen(
     stage: LaunchStage,
     modifier: Modifier = Modifier,
 ) {
+    // The wordmark and the icon arrive together, and the whole column settles a
+    // hair larger than it started: one entrance, then only the pulse moves.
+    val appear = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        appear.animateTo(1f, tween(durationMillis = 700, easing = FastOutSlowInEasing))
+    }
+
+    val motion = rememberInfiniteTransition(label = "lenix-splash")
+    val pulse by motion.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing)),
+        label = "pulse",
+    )
+    val spin by motion.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(6000, easing = LinearEasing)),
+        label = "spin",
+    )
+    val progress by motion.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing)),
+        label = "progress",
+    )
+
     Box(
-        modifier = modifier.fillMaxSize().background(HoloBlack),
+        modifier = modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(SplashTop, SplashBottom, SplashTop))),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier = Modifier.widthIn(max = 320.dp).padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            if (label != null) {
-                AppIcon(iconPath, label, Modifier.size(72.dp))
-            } else {
-                Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
-                    Text(
-                        "A",
-                        color = HoloText,
-                        fontSize = 34.sp,
-                        fontFamily = FontFamily.SansSerif,
-                    )
-                }
-            }
-            Spacer(Modifier.height(18.dp))
-            Text(
-                label ?: "Armbat",
-                color = HoloText,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Medium,
-                fontFamily = FontFamily.SansSerif,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        // The glow and its rings: the only thing moving behind the column.
+        Canvas(Modifier.fillMaxSize()) {
+            val center = Offset(size.width / 2f, size.height * 0.44f)
+            val halo = size.minDimension * 0.55f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Purple.copy(alpha = 0.28f), Color.Transparent),
+                    center = center,
+                    radius = halo,
+                ),
+                radius = halo,
+                center = center,
             )
-            Spacer(Modifier.height(20.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                HoloSpinner(Modifier.size(28.dp))
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    stringResource(statusOf(stage)),
-                    color = HoloDim,
-                    fontSize = 13.sp,
-                    fontFamily = FontFamily.SansSerif,
+            for (index in 0 until 3) {
+                val radius = size.minDimension * (0.18f + 0.06f * index) + pulse * size.minDimension * 0.05f
+                drawCircle(
+                    color = Purple.copy(alpha = 0.16f - 0.04f * index),
+                    radius = radius,
+                    center = center,
+                    style = Stroke(width = 1.2.dp.toPx()),
+                )
+            }
+            val orbit = size.minDimension * 0.26f
+            for (index in 0 until 6) {
+                val radians = Math.toRadians((spin + index * 60f).toDouble())
+                drawCircle(
+                    color = if (index % 2 == 0) Purple else PurpleDim,
+                    radius = 2.4.dp.toPx(),
+                    center = Offset(
+                        center.x + cos(radians).toFloat() * orbit,
+                        center.y + sin(radians).toFloat() * orbit,
+                    ),
                 )
             }
         }
-    }
-}
 
-/** The 12-spoke indeterminate spinner every Holo window carried. */
-@Composable
-private fun HoloSpinner(modifier: Modifier = Modifier) {
-    val motion = rememberInfiniteTransition(label = "spinner")
-    val angle by motion.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
-        label = "angle",
-    )
-    Canvas(modifier) {
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val inner = size.minDimension * 0.22f
-        val outer = size.minDimension * 0.48f
-        for (index in 0 until 12) {
-            val radians = Math.toRadians((index * 30f + angle).toDouble())
-            val direction = Offset(cos(radians).toFloat(), sin(radians).toFloat())
-            drawLine(
-                color = HoloBlue.copy(alpha = 0.15f + 0.85f * (index / 11f)),
-                start = center + direction * inner,
-                end = center + direction * outer,
-                strokeWidth = 3.dp.toPx(),
-                cap = StrokeCap.Round,
+        Column(
+            modifier = Modifier
+                .widthIn(max = 360.dp)
+                .padding(horizontal = 28.dp)
+                .graphicsLayer {
+                    alpha = appear.value
+                    scaleX = 0.92f + 0.08f * appear.value
+                    scaleY = 0.92f + 0.08f * appear.value
+                    translationY = (1f - appear.value) * 24f
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(84.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xFF1C0F33))
+                    .border(1.dp, Purple.copy(alpha = 0.55f), RoundedCornerShape(22.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (label != null) {
+                    AppIcon(iconPath, label, Modifier.size(64.dp))
+                } else {
+                    Text("A", color = PurpleLight, fontSize = 34.sp, fontFamily = FontFamily.SansSerif)
+                }
+            }
+
+            Spacer(Modifier.height(22.dp))
+            Text(
+                "LENIX",
+                color = PurpleLight,
+                fontSize = 34.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 8.sp,
+                fontFamily = FontFamily.SansSerif,
+                textAlign = TextAlign.Center,
             )
+            Text(
+                "CLIENT",
+                color = Purple,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 7.sp,
+                fontFamily = FontFamily.SansSerif,
+            )
+
+            Spacer(Modifier.height(30.dp))
+            Canvas(Modifier.width(210.dp).height(5.dp)) {
+                val radius = CornerRadius(size.height / 2f)
+                drawRoundRect(color = Track, cornerRadius = radius, size = size)
+                val chunk = size.width * 0.38f
+                val left = -chunk + (size.width + chunk) * progress
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(Color.Transparent, Purple, PurpleLight, Color.Transparent),
+                        startX = left,
+                        endX = left + chunk,
+                    ),
+                    topLeft = Offset(left, 0f),
+                    size = Size(chunk, size.height),
+                    cornerRadius = radius,
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+            Text(
+                stringResource(statusOf(stage)),
+                color = PurpleDim,
+                fontSize = 12.sp,
+                fontFamily = FontFamily.SansSerif,
+                textAlign = TextAlign.Center,
+            )
+            if (label != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    label,
+                    color = PurpleDim.copy(alpha = 0.65f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontFamily = FontFamily.SansSerif,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }

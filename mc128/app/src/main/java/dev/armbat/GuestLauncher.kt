@@ -1501,7 +1501,7 @@ class GuestLauncher(private val host: Activity) {
         } else {
             GuestService::class.java
         }
-        if (GuestService.start(host, host.javaClass, service)) {
+        if (GuestService.start(host, host.javaClass, service, prepared.name)) {
             serviceClass = service
             connectService(service)
         }
@@ -2030,32 +2030,15 @@ class GuestLauncher(private val host: Activity) {
         // the virtual area while the guest still hit-tests from 0.
         frame.setOnApplyWindowInsetsListener { _, _ -> android.view.WindowInsets.CONSUMED }
         stage(LaunchStage.READY)
-        // Lenix Client shares the game's own window: the guest frame is the
-        // bottom layer and the overlay the top one. A touch that misses the
-        // overlay's controls is not consumed, so the archive keeps every
-        // gesture it had before (see LenixOverlay.dispatchTouchEvent).
-        val root = android.widget.FrameLayout(host)
-        root.addView(
-            frame,
-            android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-            ),
-        )
-        // A new guest activity replaces the frame on screen; the previous
-        // client must stop ticking before its view leaves the window.
-        overlay?.stop()
+        host.setContentView(frame)
+        // Lenix Client floats above the game in a window of its own (the guest's
+        // SurfaceView is composited above every view of this activity's window,
+        // so a sibling view would be hidden under the picture). It is a popup of
+        // this same application, which needs no overlay permission.
+        overlay?.dismiss()
         val client = LenixOverlay(host)
-        root.addView(
-            client,
-            android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-            ),
-        )
-        client.start()
+        client.show(host.window.decorView)
         overlay = client
-        host.setContentView(root)
         // The queue a native activity reads its touches from. It belongs to the
         // window, and the container hands it over with every window the archive
         // names to it (see windowCreated); this call is for an archive that
@@ -2455,7 +2438,9 @@ class GuestLauncher(private val host: Activity) {
      * on it.
      */
     fun pause() {
-        overlay?.stop()
+        // The client's window is put away with the picture; it is anchored to
+        // this activity, so it comes back with it (see resume).
+        overlay?.dismiss()
         val hosted = hosted ?: return
         hosted.resumed = false
         val start = android.os.SystemClock.uptimeMillis()
@@ -2482,12 +2467,44 @@ class GuestLauncher(private val host: Activity) {
         return GuestNatives.key(event)
     }
 
-    /** A gamepad or mouse motion for the archive, unless the panel is open. */
+    /** A gamepad motion for the archive, unless the panel is open. */
     fun forwardMotion(event: MotionEvent): Boolean {
         if (overlay?.isPanelOpen == true) {
             return false
         }
-        return GuestNatives.motion(event)
+        return GuestNatives.motion(event, 0f, 0f)
+    }
+
+    /** Última posição do mouse, para o delta que o motor lê como câmera. */
+    private var mouseX = Float.NaN
+    private var mouseY = Float.NaN
+
+    /**
+     * Um evento do mouse, traduzido para o que o archive lê.
+     *
+     * O motor de 1.2.8 tem um modo teclado-e-mouse (`keyboard_and_mouse_
+     * supported`) e lê os eixos relativos AMOTION_EVENT_AXIS_RELATIVE_X/Y para
+     * girar a câmera. O evento do Android carrega a posição absoluta e nem
+     * sempre o delta, então o deslocamento desde o evento anterior é calculado
+     * aqui, escalado pela sensibilidade do cliente e entregue junto (ver
+     * GuestNatives.motion).
+     */
+    fun mouseEvent(event: MotionEvent): Boolean {
+        if (overlay?.isPanelOpen == true) {
+            return false
+        }
+        val config = Lenix.cached(host)
+        val lastX = mouseX
+        val lastY = mouseY
+        mouseX = event.x
+        mouseY = event.y
+        if (lastX.isNaN() || lastY.isNaN()) {
+            return GuestNatives.motion(event, 0f, 0f)
+        }
+        val scale = config.mouseSensitivity.coerceIn(1, 10) / 5f
+        val deltaX = (event.x - lastX) * scale
+        val deltaY = (event.y - lastY) * scale * (if (config.mouseInvertY) -1f else 1f)
+        return GuestNatives.motion(event, deltaX, deltaY)
     }
 
     /**
@@ -2561,7 +2578,7 @@ class GuestLauncher(private val host: Activity) {
      * network and rendering all silent and nothing in the log to say why.
      */
     fun resume() {
-        overlay?.start()
+        overlay?.show(host.window.decorView)
         val hosted = hosted ?: return
         val start = android.os.SystemClock.uptimeMillis()
         var failure: Throwable? = null
@@ -2652,7 +2669,7 @@ class GuestLauncher(private val host: Activity) {
     }
 
     fun destroy() {
-        overlay?.stop()
+        overlay?.dismiss()
         overlay = null
         displayListener?.let { listener ->
             runCatching {
@@ -2922,16 +2939,23 @@ class GuestLauncher(private val host: Activity) {
         // letterbox -- the default, because a game floating in the middle of a
         // modern screen is not what its player expects.
         val client = Lenix.cached(host)
+        // The render scale is a percentage of the canvas: the guest draws into
+        // fewer pixels and the compositor stretches the frame to the panel, so
+        // the GPU cost of every frame follows the canvas, not the screen.
+        val scale = client.scale.coerceIn(40, 100) / 100f
         Lenix.resolutionHint(client, GuestScreen.panelSize(host))?.let { hint ->
             val (hintShort, hintLong) = hint
-            return if (landscape) hintLong to hintShort else hintShort to hintLong
+            val scaledShort = (hintShort * scale).toInt()
+            val scaledLong = (hintLong * scale).toInt()
+            return if (landscape) scaledLong to scaledShort else scaledShort to scaledLong
         }
         if (client.fill) {
             val panel = host.resources.displayMetrics
             val ratio = maxOf(panel.widthPixels, panel.heightPixels).toFloat() /
                 minOf(panel.widthPixels, panel.heightPixels)
-            val wide = (short * ratio).toInt()
-            return if (landscape) wide to short else short to wide
+            val scaledShort = (short * scale).toInt()
+            val wide = (scaledShort * ratio).toInt()
+            return if (landscape) wide to scaledShort else scaledShort to wide
         }
         if (!GuestScreen.widescreen(host)) {
             return if (landscape) long to short else short to long

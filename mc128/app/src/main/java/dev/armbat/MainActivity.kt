@@ -76,8 +76,24 @@ class MainActivity : Activity() {
         if (isDestroyed || isFinishing) {
             return
         }
-        GuestActivity.start(this, archive.absolutePath, LABEL, null)
-        finish()
+        // O nome e o ícone são do archive, não do container: é o que o recents,
+        // a troca de apps e a notificação mostram (ver GuestActivity).
+        Thread({
+            val info = runCatching { Library(applicationContext).describe(archive.absolutePath) }
+                .getOrNull()
+            runOnUiThread {
+                if (isDestroyed || isFinishing) {
+                    return@runOnUiThread
+                }
+                GuestActivity.start(
+                    this,
+                    archive.absolutePath,
+                    info?.label ?: LABEL,
+                    info?.iconPath,
+                )
+                finish()
+            }
+        }, "armbat-identity").start()
     }
 
     private fun showError(message: String) {

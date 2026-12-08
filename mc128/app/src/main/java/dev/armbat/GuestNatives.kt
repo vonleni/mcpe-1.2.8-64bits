@@ -200,7 +200,7 @@ internal object GuestNatives {
      *
      * Answers true when the archive is reading its queue, exactly as [touch].
      */
-    external fun motion(event: MotionEvent): Boolean
+    external fun motion(event: MotionEvent, relativeX: Float, relativeY: Float): Boolean
 
     /**
      * Lenix Client's frame-path settings: the rate the container paces to (zero
