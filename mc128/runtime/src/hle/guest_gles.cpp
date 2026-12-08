@@ -230,6 +230,21 @@ bool RequireArray(const char* name, std::uint32_t address, const Buffer& buffer,
     return CheckBuffer(name, address, buffer, length);
 }
 
+// The attachments of an invalidation the container is willing to pass on: depth
+// and stencil, never colour. See the note at glInvalidateFramebuffer below.
+int KeepDepthStencil(const unsigned int* listed, int count, unsigned int* kept) {
+    int kept_count = 0;
+    for (int i = 0; i < count; ++i) {
+        const unsigned int attachment = listed[i];
+        if (attachment == 0x8D00u /* GL_DEPTH_ATTACHMENT */ ||
+            attachment == 0x8D20u /* GL_STENCIL_ATTACHMENT */ ||
+            attachment == 0x821Au /* GL_DEPTH_STENCIL_ATTACHMENT */) {
+            kept[kept_count++] = attachment;
+        }
+    }
+    return kept_count;
+}
+
 std::uint32_t GuestAddress(GuestArena& arena, const void* pointer) {
     const auto base = reinterpret_cast<std::uintptr_t>(arena.Base());
     const auto value = reinterpret_cast<std::uintptr_t>(pointer);
@@ -5613,15 +5628,63 @@ private:
     // passes it for a target it will not read again, but the container sits between
     // the engine and the driver and cannot prove that. Unity 5.3 draws its frame
     // into its own target, invalidates it, and composites from that very target in
-    // the same frame; forwarding the hint let the driver drop exactly the pixels the
-    // composite samples, and the window presented black while every draw counter
-    // looked healthy. Keeping the contents costs one tile write-back per target and
-    // is always correct.
-    registry.Add("glInvalidateFramebuffer", [](HleCall&) {
-        // Deliberately does nothing; see the comment above.
+    // the same frame; forwarding the whole list let the driver drop exactly the
+    // pixels the composite samples, and the window presented black while every draw
+    // counter looked healthy.
+    //
+    // Colour stays swallowed for that reason. Depth and stencil do not leave the
+    // target as a texture anyone samples, and on a tile-based GPU (every Adreno and
+    // Mali) a pass that ends without discarding them writes their tiles back to
+    // memory -- which is the bandwidth this hint exists to save. Each of them is
+    // forwarded on its own, so a list that also names colour still gets the win
+    // without the risk.
+    registry.Add("glInvalidateFramebuffer", [](HleCall& call) {
+        static const auto function = Gl<void (*)(unsigned int, int, const unsigned int*)>(
+            "glInvalidateFramebuffer");
+        if (function == nullptr) {
+            return;
+        }
+        const int count = static_cast<int>(call.Arg(1));
+        if (count <= 0 || count > 16) {
+            return;
+        }
+        const Buffer buffers = GuestBuffer(call, call.Arg(2), static_cast<std::size_t>(count) * 4);
+        if (!RequireArray("glInvalidateFramebuffer", call.Arg(2), buffers,
+                          static_cast<std::size_t>(count) * 4, count)) {
+            return;
+        }
+        unsigned int kept[16] = {};
+        const int kept_count = KeepDepthStencil(
+            static_cast<const unsigned int*>(buffers.bytes), count, kept);
+        if (kept_count == 0) {
+            return;
+        }
+        function(call.Arg(0), kept_count, kept);
     });
-    registry.Add("glInvalidateSubFramebuffer", [](HleCall&) {
-        // Same as glInvalidateFramebuffer above: advisory, and unsafe to honour.
+    registry.Add("glInvalidateSubFramebuffer", [](HleCall& call) {
+        static const auto function = Gl<void (*)(unsigned int, int, const unsigned int*, int, int,
+                                                 int, int)>("glInvalidateSubFramebuffer");
+        if (function == nullptr) {
+            return;
+        }
+        const int count = static_cast<int>(call.Arg(1));
+        if (count <= 0 || count > 16) {
+            return;
+        }
+        const Buffer buffers = GuestBuffer(call, call.Arg(2), static_cast<std::size_t>(count) * 4);
+        if (!RequireArray("glInvalidateSubFramebuffer", call.Arg(2), buffers,
+                          static_cast<std::size_t>(count) * 4, count)) {
+            return;
+        }
+        unsigned int kept[16] = {};
+        const int kept_count = KeepDepthStencil(
+            static_cast<const unsigned int*>(buffers.bytes), count, kept);
+        if (kept_count == 0) {
+            return;
+        }
+        function(call.Arg(0), kept_count, kept, static_cast<int>(call.Arg(3)),
+                 static_cast<int>(call.Arg(4)), static_cast<int>(call.Arg(5)),
+                 static_cast<int>(call.Arg(6)));
     });
     // ---- GL sync objects --------------------------------------------------
     //

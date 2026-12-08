@@ -352,6 +352,28 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
   mostra a contagem real: desligue a opção e anote o número no item da §4.
 - **Status:** pronto e compilado; **não medido no aparelho**.
 
+### 2.17 Invalidação de depth/stencil (GPU tile-based)
+
+- **Pergunta:** numa GPU tile-based (todo Adreno e Mali) um render pass que termina
+  sem invalidar escreve os tiles de depth/stencil de volta na memória. O jogo não
+  invalida; o container agora invalida no lugar dele — mas só onde é seguro.
+- **Duas metades:**
+  1. **Do jogo:** `glInvalidateFramebuffer`/`glInvalidateSubFramebuffer` deixaram de
+     ser no-op. Só os anexos de **depth e stencil** são repassados; cor continua
+     engolida (foi a cor que deixou a janela preta no caso do Unity documentado no
+     código).
+  2. **Do nosso alvo:** ao compor o frame (nitidez/SMAA), o container descarta
+     depth/stencil do próprio alvo antes de desenhar no backbuffer — ele sabe que
+     só a textura de cor é lida depois.
+- **Por que é seguro:** o guest já vive com essa semântica. Com
+  `EGL_BUFFER_DESTROYED` (o padrão), depth e stencil do frame são indefinidos depois
+  do swap; quem dependesse deles só funcionava em driver que os preservava.
+- **Desligar:** `debug.armbat.preservedepth=1` faz o container voltar a preservar
+  (útil se algum driver reclamar; o resto do jogo não muda).
+- **Como medir:** é banda de memória, não tempo de CPU — comparação A/B de
+  temperatura/consumo e de frametime com a bancada (§4), com e sem a prop.
+- **Status:** compilado; **não medido no aparelho**.
+
 ---
 
 ## 3. Fila de código (sem aparelho)
@@ -395,6 +417,7 @@ erro em vez de seguir com um build que não corresponde ao código.
 | F | Orçamento do stall: quanto é guest, gl, sys | `gfx: budget` + `sys:` (§2.14) |
 | G | Upload de textura: container ou driver | `tex: ... container ... driver ...` (§2.15) |
 | H | Menu a 30 fps: o veredito acerta menu e mundo | `gfx: frame de menu/de mundo ...` (§2.16) |
+| I | Invalidação de depth/stencil: ganho de banda | A/B com `debug.armbat.preservedepth=1` (§2.17) |
 | E | Zerar as props ao fim de cada sessão | `debug.armbat.profile`, `.pcsample`, `.pagetable`, `.ticks` |
 
 ---

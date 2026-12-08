@@ -1,6 +1,7 @@
 #include "armbat/image_enhance.h"
 
 #include <dlfcn.h>
+#include <sys/system_properties.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -542,12 +543,18 @@ struct Gl {
     void (*EnableVertexAttribArray)(unsigned) = nullptr;
     void (*DisableVertexAttribArray)(unsigned) = nullptr;
     void (*DrawArrays)(unsigned, int, int) = nullptr;
+    void (*InvalidateFramebuffer)(unsigned, int, const unsigned*) = nullptr;
     const char* (*GetString)(unsigned) = nullptr;
 };
 
 Gl LoadGl() {
     Gl gl;
     gl.BindFramebuffer = Entry<void (*)(unsigned, unsigned)>("glBindFramebuffer");
+    // ES 3.0 only: a driver without it leaves the pointer null and the discard
+    // below simply does not happen, which is exactly the behaviour this code had
+    // before it existed.
+    gl.InvalidateFramebuffer =
+        Entry<void (*)(unsigned, int, const unsigned*)>("glInvalidateFramebuffer");
     gl.GenFramebuffers = Entry<void (*)(int, unsigned*)>("glGenFramebuffers");
     gl.DeleteFramebuffers = Entry<void (*)(int, const unsigned*)>("glDeleteFramebuffers");
     gl.FramebufferTexture2D =
@@ -1425,6 +1432,47 @@ void ReportEs1() {
                     "(setting ignored)");
 }
 
+// Whether the target keeps its depth and stencil between frames.
+//
+// Read once: a property cannot change under a frame, and a getprop per frame is a
+// syscall this pass does not need.
+bool PreservedDepth() {
+    static const bool preserved = [] {
+        char value[92] = {};
+        const int length = ::__system_property_get("debug.armbat.preservedepth", value);
+        return length > 0 && value[0] != '0';
+    }();
+    return preserved;
+}
+
+// Tells the driver the depth and stencil of the target are dead.
+//
+// On a tile-based GPU -- every Adreno and Mali -- a render pass that ends without
+// invalidating writes its depth and stencil tiles back to memory, and the only
+// thing ever read from this target afterwards is the colour texture the composite
+// samples. For a 1080p frame that is megabytes per frame of pure traffic at 60
+// fps. Discarding them is also exactly what the guest's own surface promised it:
+// after eglSwapBuffers with EGL_BUFFER_DESTROYED the depth and stencil of a frame
+// are undefined, so a game that relied on them kept working only on drivers that
+// chose to keep them. `debug.armbat.preservedepth=1` turns this off.
+void DiscardDepthStencil(Gl& gl, const Target& target) {
+    if (gl.InvalidateFramebuffer == nullptr || PreservedDepth()) {
+        return;
+    }
+    unsigned int attachments[2] = {};
+    int count = 0;
+    if (target.depth != 0) {
+        attachments[count++] = kDepthAttachment;
+    }
+    if (target.stencil != 0) {
+        attachments[count++] = kStencilAttachment;
+    }
+    if (count == 0) {
+        return;
+    }
+    gl.InvalidateFramebuffer(kFramebuffer, count, attachments);
+}
+
 void Present(void* /*display*/, void* surface) {
     if (!Enabled()) {
         return;
@@ -1491,6 +1539,7 @@ void Present(void* /*display*/, void* surface) {
         return;
     }
     const Target& target = g_state.target;
+    DiscardDepthStencil(gl, target);
     const int units = g_state.mode == Mode::Smaa ? 3 : 1;
     DrawState saved;
     Capture(gl, saved, units);
@@ -1620,6 +1669,7 @@ void PresentNow() {
         // The frame this call ends really is this pass's frame: draw it into
         // the window the application is about to swap.
         t_presenting = true;
+        DiscardDepthStencil(gl, t_java);
         const int units = g_state.mode == Mode::Smaa ? 3 : 1;
         DrawState saved;
         Capture(gl, saved, units);
