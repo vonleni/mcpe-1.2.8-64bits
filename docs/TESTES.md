@@ -1,0 +1,206 @@
+# Testes por mudança
+
+Documento vivo. Cada mudança que entra no container ganha aqui **o sinal que a
+prova** — a linha de log, a prop ou o número da bancada — e o que ainda falta
+testar. Enquanto não houver aparelho com adb, os itens marcados *aparelho* ficam
+na fila; o resto se verifica por build, revisão de código e leitura do log salvo.
+
+Estado em **08/12/2026**.
+
+---
+
+## 1. Props e arquivos de log
+
+| Prop | Lida na subida do processo | Efeito |
+|---|---|---|
+| `debug.armbat.log` | sim | nível do log (`debug`, `info`, ...) |
+| `debug.armbat.logcat` | sim | espelha o log no logcat |
+| `debug.armbat.profile` | sim | censo de imports por swap + linhas `gfx: stall` |
+| `debug.armbat.pcsample` | sim | amostrador de PC por bloco (JIT entrega o PC) |
+| `debug.armbat.pagetable` | sim | page table inline do JIT (fallback de fastmem) |
+| `debug.armbat.ticks` | sim | counting de ciclos do JIT (custo por bloco) |
+| `debug.armbat.renderbridge` | sim | ponte de render (ver `docs/PLAN-NATIVE-RENDER.md`) |
+| `debug.armbat.gles3` | sim | `debug.armbat.gles3=0` força o caminho GLES 2.0 |
+
+Log: `/sdcard/armbat/logs/current.log` (processo `:guest`). Pacote
+`com.mojang.minecrlenix`, activity `dev.armbat.MainActivity`.
+
+**Toda prop de diagnóstico volta para `0` depois da medição** — uma prop esquecida
+já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
+
+---
+
+## 2. Testes por mudança
+
+### 2.1 Superfície no tamanho do painel (L0)
+
+- **Mudou:** o canvas do guest deixou de ser 1080p fixo e passou a seguir o painel.
+- **Sinal:** `gfx: eglSwapBuffers` no censo com contagem estável; sem queda de FPS.
+- **Como:** abrir o jogo e ler duas amostras de `eglSwapBuffers N` separadas por
+  um intervalo conhecido (delta/segundos = FPS).
+- **Status:** medido (78 FPS numa cena de 8 chunks). *aparelho*: rever depois de
+  cada mudança no caminho de apresentação.
+
+### 2.2 Afinidade de cluster (L2)
+
+- **Mudou:** a thread principal é presa ao cluster de maior desempenho.
+- **Sinal:** `eglSwapBuffers` sem quedas periódicas; `top -H` no processo `:guest`
+  mostrando as threads nos núcleos grandes.
+- **Status:** base feita; **falta** validar em SoC big.LITTLE diferente (Exynos 1580
+  é o único medido). *aparelho*.
+
+### 2.3 Page table inline do JIT (L1)
+
+- **Mudou:** tabela de páginas opcional, usada como fallback dos sites que deram
+  fault no fastmem; ligada só com `debug.armbat.pagetable=1`.
+- **Gate do plano:** ≥10% de FPS ou fica desligada.
+- **Sinal:** contagem de acessos que caíram no callback do container
+  (`A32Machine::CallbackReads()`/`CallbackWrites()`) tem de cair, e o FPS não pode
+  piorar. **Gap:** os dois contadores existem, mas nenhum log os imprime hoje —
+  imprimir no `gfx: stall`/`gfx: profile` é pré-requisito do A/B.
+- **Status:** implementada e desligada por padrão; **a medição A/B nunca rodou**
+  porque a prop ficou zumbi em uma das sessões. *aparelho*.
+
+### 2.4 `-O3`, LTO e PGO do próprio container
+
+- **Mudou:** o runtime (não o guest) compila com `-O3` + LTO thin; PGO em duas
+  etapas disponível. `-ParmbatOptimize=OFF` reproduz o build antigo.
+- **Sinal:** `./scripts/bench.sh` com e sem; o número que importa é o FPS mediano.
+- **Status:** build verificado; **falta** o A/B com bancada. *aparelho*.
+
+### 2.5 Counting de ciclos desligado
+
+- **Mudou:** o JIT não conta ticks por bloco; `debug.armbat.ticks=1` religa.
+- **Sinal:** nenhuma linha de tick no log de perfil; FPS não cai.
+- **Status:** feito e medido. Regressão a vigiar: qualquer coisa que dependa de
+  `GetTicksRemaining` para fatiar blocos.
+
+### 2.6 Amostrador de PC por bloco (`debug.armbat.pcsample=1`)
+
+- **Mudou:** o backend do Dynarmic entrega o PC do bloco (`BlockExecuted`), o
+  container agrega por página, por módulo e por thread.
+- **Sinal no log:**
+  ```
+  pc: <endereço> <módulo>+<offset> <percentual>
+  pc: modulos: ...
+  pc: tid <tid> (<nome>): ...
+  ```
+- **Como ler:** o total é a soma das threads; `tid` separado evita acusar a thread
+  de áudio pelo tempo da thread de render.
+- **Custo:** uma chamada de host por bloco. **Nunca** deixar ligado em uso normal.
+- **Status:** funcionando e com símbolos (top atual: `libminecraftpe.so+0x1829000`
+  ~11%, `libc.so memcmp` ~8%, `Tessellator::color` ~6%).
+
+### 2.7 Instrumentação de stall (`debug.armbat.profile=1`)
+
+- **Mudou:** a cada swap, se o intervalo passou de 120 ms, o log diz **o que** o
+  guest esperou e **quanto o JIT compilou** naquele intervalo:
+  ```
+  gfx: stall <ms> ms (jit <instruções> insn, <ms> ms): <import>=<ms>ms/<chamadas> ...
+  ```
+  Os tempos de import são amostrados 1 em 16 e multiplicados por 16; a contagem
+  de instruções é exata. O tempo de JIT agora conta **só compilação**: o intervalo
+  abre na primeira instrução traduzida do bloco e fecha quando o bloco começa a
+  rodar (blocos compilados e nunca executados não entram — é um piso).
+- **Sinal esperado num load de mundo:** um stall de 5–8 s com `AAssetManager_open`
+  na casa de 1–2 s, `AAsset_getBuffer`, `AAsset_close` e `glCompileShader`
+  (144–192 compilações, ~140 ms) completando a lista.
+- **Status:** rodando; números de 08/12 registrados abaixo.
+
+### 2.8 Cache de assets e de listagem de diretório
+
+- **Mudou:** (a) cada entrada aberta é compartilhada por nome+modo com refcount e
+  posição por handle; fechar não fecha a entrada, um LRU de 64 entradas ociosas
+  fecha; (b) a listagem de diretório do APK é lida uma vez e servida por cursor.
+- **Por quê:** `AAssetManager_open` custa ~60 µs (a plataforma varre o diretório
+  do zip) e `AAssetManager_openDir` **~60 ms por chamada** no APK de 4.921 entradas.
+- **Sinal no log (stall):**
+  ```
+  asset: cache <acertos> acertos / <erros> erros
+  asset: open dividido: plataforma <ms> ms, container <ms> ms
+  ```
+- **Critério de aceite:** acertos ≫ erros numa janela de load (o esperado é ~4 de
+  5 abrindo o mesmo nome) e `plataforma` caindo para perto de zero depois da
+  primeira passada.
+- **Medição de 08/12 (antes do ajuste da ordem):** 3.010 acertos / 24.243 erros,
+  plataforma 911 ms numa janela — **não atingiu o critério**, ver §3.
+- **Status:** implementado, build ok, comportamento do guest preservado
+  (jogo carrega, sem "too many assets open").
+
+### 2.9 Instrumentação de `AAssetManager_open`
+
+- **Mudou:** o handler mede separado o tempo dentro da plataforma e o tempo do
+  container (tabela, slot, cópia do nome).
+- **Como ler:** se `plataforma` domina, o custo é a varredura do zip (cache resolve);
+  se `container` domina, é a tabela de handles.
+- **Status:** medido: 583 ms plataforma × 11 ms container numa janela — o cache
+  foi feito em cima disso.
+
+---
+
+## 3. Fila de código (sem aparelho)
+
+| # | Item | Onde | Critério de pronto |
+|---|---|---|---|
+| 1 | ~~Build verificado depois do último lote~~ | `mc128` (`./gradlew :app:assembleDebug`) | **feito** — build verde em 08/12 |
+| 2 | Commit do lote (amostrador, stall, caches) | — | um commit PT-BR, sem atribuição, push em `main` |
+| 3 | ~~Patch do Dynarmic rastreado~~ | `scripts/patches/dynarmic/block-executed.patch` | **feito** — `fetch-deps.sh` aplica/desfaz, árvore limpa testada |
+| 4 | Por que o cache de assets acerta pouco | `runtime/src/hle/guest_android.cpp` | acertos ≫ erros na próxima medição |
+| 5 | AConfiguration com backend no host | `guest_android.cpp` | deixa de responder `"en"`/`"US"` fixos |
+| 6 | Shim `libGLESv3.so` | `guest_gles.cpp` | ES 3.0 carrega sem depender do nome da lib |
+| 7 | Fila de input só com a primeira janela | `guest_input.cpp` | evento não se duplica entre janelas |
+| 8 | Custo de shader no load (144–192 compilações) | `guest_gles.cpp` | tempo de compilação cai sem cache de programa errado |
+
+Itens 4–8 entram aqui de novo, um por um, com o sinal que os prova.
+
+### 3.1 Como verificar o patch do Dynarmic sem aparelho
+
+```bash
+# o patch aplica numa árvore limpa?
+git -C mc128/third_party/dynarmic apply --check --reverse scripts/patches/dynarmic/block-executed.patch
+# o script reconhece "já aplicado" e não duplica
+bash -n scripts/fetch-deps.sh
+```
+
+O `fetch-deps.sh` desfaz os patches antes de atualizar a dependência e os reaplica
+em seguida; se um patch deixar de aplicar (commit novo no Dynarmic), ele para com
+erro em vez de seguir com um build que não corresponde ao código.
+
+## 4. Fila que exige o aparelho
+
+| # | Item | Comando/sinal |
+|---|---|---|
+| A | Bancada A/B do cache de assets e diretórios | `./scripts/bench.sh 30 --settle 95 --samples 2 --label cache` |
+| B | A/B da page table | mesma bancada, com e sem `debug.armbat.pagetable=1` |
+| C | A/B de `-O3`/LTO/PGO | mesma bancada, `-ParmbatOptimize=OFF` como controle |
+| D | Tempo de tradução real no load | `gfx: stall ... (jit ... insn, ... ms)` com `pcsample=1` |
+| E | Zerar as props ao fim de cada sessão | `debug.armbat.profile`, `.pcsample`, `.pagetable`, `.ticks` |
+
+---
+
+## 5. Todos os planos em aberto
+
+Além da fila acima, o que está planejado e ainda não começou (detalhe nos docs
+citados):
+
+| Plano | Estado | Doc |
+|---|---|---|
+| L1 — paridade com o ZettaBridge (page table, flags, PGO, diff upstream) | implementado, falta medir | `PLAN-PERFORMANCE.md` |
+| L2 — onde a thread roda (afinidade por cluster) | base feita, falta tuning por SoC | idem |
+| L3 — ANGLE: GLES 3.0 sobre Vulkan | não começou | idem |
+| L4 — AOT das funções quentes ("recompilação estática" aplicada ao jogo) | não começou; precisa do perfil com símbolos fechado | idem |
+| L5 — LOD e algoritmos no binário | não começou | idem |
+| L6 — apresentação: upscale e frame gen | não começou | idem |
+| Render nativo JNI → GLES (fases 0–5) | fase 3 em andamento | `PLAN-NATIVE-RENDER.md` |
+| Fase 6 — build x86_64 do container como ambiente de teste | planejada, **parada por decisão** | idem |
+| Ports do upstream (AConfiguration, `libGLESv3`, input) | identificados, não portados | §3 itens 5–7 |
+| Cache persistente de código / tiers (FBox/FEXCore-style) | avaliado e adiado: o Dynarmic não serializa blocos e o custo a atacar é a tradução inicial, ainda não medida | — |
+| Corte do supérfluo + recompilação estática do container | aspiracional | — |
+
+## 6. Como adicionar um item
+
+1. Escreva a mudança.
+2. Acrescente uma seção em §2 com: **mudou**, **sinal** (linha de log, prop ou
+   número), **critério de aceite** e **status**.
+3. Se o sinal só existe com aparelho, mande para §4 em vez de §2.
+4. Nunca marque "medido" sem o número colado aqui.
