@@ -135,8 +135,11 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         hudText.setTextColor(Color.WHITE)
         hudText.setShadowLayer(2f, 0f, 1f, Color.BLACK)
         hud.addView(hudText)
-        hud.isClickable = false
+        // With the floating button hidden the HUD is the way back into the
+        // panel, so it answers a tap as well.
+        hud.isClickable = true
         hud.isFocusable = false
+        hud.setOnClickListener { togglePanel() }
         addView(hud)
         applyHudStyle()
     }
@@ -250,7 +253,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             super.dispatchTouchEvent(ev)
             return true
         }
-        if (config.overlay && hits(button, ev)) {
+        if (hits(button, ev) || hits(hud, ev)) {
             return super.dispatchTouchEvent(ev)
         }
         return false
