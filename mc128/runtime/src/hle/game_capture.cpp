@@ -46,9 +46,6 @@ bool IsWide32(std::uint32_t halfword) {
     return top == 0xE800u || top == 0xF000u || top == 0xF800u;
 }
 
-bool PushLike(std::uint32_t halfword) {
-    return (halfword & 0xFFF0u) == 0xE920u || (halfword & 0xFFF0u) == 0xED20u;
-}
 
 // Instrução Thumb de 16 bits que lê o PC: copiada para outro endereço, ela lê o
 // endereço errado e a função começa com um valor que não existe.
@@ -73,13 +70,6 @@ bool ArmReliesOnPc(std::uint32_t word) {
 }
 
 // `b.w` do Thumb-2: 11110 S imm10 / 10 J1 1 J2 imm11.
-void WriteHalfwords(std::byte* base, std::uint32_t address, const std::uint32_t* halfwords,
-                    std::size_t count) {
-    auto* target = reinterpret_cast<std::uint16_t*>(base + address);
-    for (std::size_t index = 0; index < count; ++index) {
-        target[index] = static_cast<std::uint16_t>(halfwords[index]);
-    }
-}
 
 void WriteWords(std::byte* base, std::uint32_t address, const std::uint32_t* words,
                 std::size_t count) {
@@ -100,6 +90,15 @@ bool WriteCode(void* image, std::uint32_t target, const std::uint32_t* words,
     const std::uintptr_t page = reinterpret_cast<std::uintptr_t>(address) & ~(kPage - 1ull);
     const std::uintptr_t end = (reinterpret_cast<std::uintptr_t>(address) + count * 4 + kPage - 1) &
                                ~(kPage - 1ull);
+    // RWX numa tacada: entre um mprotect(RW) e um mprotect(RX) a página fica
+    // sem execução, e a thread do jogo pode estar executando código dela.
+    if (mprotect(reinterpret_cast<void*>(page), end - page,
+                 PROT_READ | PROT_WRITE | PROT_EXEC) == 0) {
+        WriteWords(base, target, words, count);
+        __builtin___clear_cache(reinterpret_cast<char*>(address),
+                                reinterpret_cast<char*>(address) + count * 4);
+        return true;
+    }
     if (mprotect(reinterpret_cast<void*>(page), end - page, PROT_READ | PROT_WRITE) != 0) {
         return false;
     }
@@ -174,10 +173,15 @@ bool ReservePages(GuestArena& arena, std::uint32_t* code, std::uint32_t* cells) 
 // PC-relativos de 32 bits: `ldr.w Rt,[pc,#imm]` e `adr/add` com Rn=PC.
 bool WideReliesOnPc(std::uint32_t wide) {
     const std::uint32_t top = wide >> 16;
-    if ((top & 0xFF7Fu) == 0xF85Fu || (top & 0xFF7Fu) == 0xF8DFu) {
+    // Qualquer load/store de 32 bits com base no PC (Rn = 1111).
+    if ((top & 0xF800u) == 0xF800u && (top & 0x000Fu) == 0x000Fu) {
         return true;
     }
-    return (top & 0xFB00u) == 0xF200u && (top & 0x000Fu) == 0x000Fu;
+    if ((top & 0xF800u) == 0xF000u && (wide & 0xC000u) != 0u) {
+        return true;  // b.w (10) / bl (11): destino relativo ao endereço
+    }
+    return (top & 0xFFF0u) == 0xE8D0u ||  // tbb/tbh
+           ((top & 0xFB00u) == 0xF200u && (top & 0x000Fu) == 0x000Fu);
 }
 
 bool ThumbPatchable(const std::uint16_t* code, const char** reason) {
@@ -189,6 +193,10 @@ bool ThumbPatchable(const std::uint16_t* code, const char** reason) {
     // reescreve antes de usar.
     std::size_t at = 0;
     while (at < 4) {
+        if (ThumbReliesOnPc(code[at])) {
+            *reason = "prólogo Thumb tem desvio e não pode ser copiado";
+            return false;
+        }
         if (IsWide32(code[at])) {
             if (at + 1 >= 4) {
                 *reason = "comando de 32 bits cruzaria o limite do patch";
@@ -271,7 +279,7 @@ struct StubBuilder {
             EmitMovwMovt((first >> 8) & 7u, word_at(base + (first & 0xFFu) * 4u));
             return;
         }
-        if ((first & 0xFF7Fu) == 0xF8DFu) {  // ldr.w Rt,[pc,#imm12]
+        if (first == 0xF8DFu) {  // ldr.w Rt,[pc,#imm12]
             const std::uint32_t base = (instruction + 4u) & ~3u;
             EmitMovwMovt((second >> 12) & 0xFu, word_at(base + (second & 0xFFFu)));
             return;
@@ -335,10 +343,15 @@ void BuildThumbCapture(std::byte* arena, std::uint32_t stub, std::uint32_t cell,
                        const std::uint32_t* original_halfwords, std::uint32_t target) {
     StubBuilder builder;
     builder.Start(arena, stub);
-    builder.Emit(0xB50Fu);      // push {r0-r3, lr}
+    // Dez palavras = 40 bytes: múltiplo de 8, então o alinhamento que o jogo
+    // espera na pilha continua valendo dentro do stub e no prólogo reexecutado.
+    builder.Emit(0xB5FFu);      // push {r0-r7, r12, lr}
     builder.EmitLdrR1(cell);    // ldr r1, [pc, #…]
     builder.Emit(0x6008u);      // str r0, [r1]
-    builder.Emit(0xBC0Fu);      // pop {r0-r3}
+    // O pop tem de desfazer o push inteiro (`pop {r0-r3, lr}`): com
+    // `pop {r0-r3}` sobravam quatro bytes na pilha a cada tick e o lr do
+    // chamador era perdido.
+    builder.Emit(0xBDFFu);      // pop {r0-r7, r12, lr}
     RelocateBody(builder, original_halfwords, target);
     builder.EmitAbsoluteJump(target + 8);
     builder.Finish();
@@ -349,10 +362,10 @@ void BuildThumbCapture(std::byte* arena, std::uint32_t stub, std::uint32_t cell,
 void BuildThumbProbe(std::byte* arena, std::uint32_t stub, std::uint32_t this_cell,
                      std::uint32_t function, std::uint32_t value_cell,
                      const std::uint32_t* original_halfwords, std::uint32_t target,
-                     bool float_result) {
+                     std::uint32_t back, bool float_result) {
     StubBuilder builder;
     builder.Start(arena, stub);
-    builder.Emit(0xB50Fu);      // push {r0-r3, lr}
+    builder.Emit(0xB5FFu);      // push {r0-r7, r12, lr}: 40 bytes
     builder.EmitLdrR1(this_cell);
     builder.Emit(0x6008u);      // str r0, [r1]
     builder.EmitLdrR1(function);
@@ -364,9 +377,13 @@ void BuildThumbProbe(std::byte* arena, std::uint32_t stub, std::uint32_t this_ce
     } else {
         builder.Emit(0x6008u);  // str r0, [r1]
     }
-    builder.Emit(0xBC0Fu);      // pop {r0-r3}
+    // O `blx` acima deixou lr apontando para dentro do stub. Se lr não voltar ao
+    // valor do chamador antes de reexecutar o prólogo, o `push {…, lr}` do jogo
+    // grava um retorno falso e o `pop {…, pc}` da função salta para lixo -- era
+    // o `instruction fetch from unmapped guest address 0xe003b658`.
+    builder.Emit(0xBDFFu);      // pop {r0-r7, r12, lr}
     RelocateBody(builder, original_halfwords, target);
-    builder.EmitAbsoluteJump(target + 8);
+    builder.EmitAbsoluteJump(back);
     builder.Finish();
 }
 
@@ -531,20 +548,24 @@ GameProbeResult InstallValueProbe(GuestArena& arena, void* image_base,
     // O capture já desviou este mesmo alvo: os bytes no prólogo são o nosso
     // patch, não código do jogo. Reaproveitar o bloco evita patch duplo e a
     // sonda passa a ler o `this` que o capture guardou.
+    // Mais de uma sonda pode viver no mesmo alvo (vida e armadura). Cada uma
+    // ganha o seu bloco e o seu par de células, e a nova termina saltando para a
+    // anterior -- que reexecuta o prólogo e volta a alvo+8. Reaproveitar o bloco
+    // fazia a última sonda ser a única chamada e deixava a célula da outra sem
+    // escrita para sempre.
     std::uint32_t originals[4] = {0, 0, 0, 0};
     std::uint32_t previous_original[2] = {0, 0};
-    bool reused = false;
+    std::uint32_t previous_stub = 0;
     for (const auto& [other_name, other] : g_entries) {
         (void)other_name;
         if (other.target == at && other.stub != 0) {
-            reused = true;
-            code = other.stub - kBlockStart;
-            cells = other.this_cell;
+            previous_stub = other.stub;
             previous_original[0] = other.original[0];
             previous_original[1] = other.original[1];
             break;
         }
     }
+    const bool reused = previous_stub != 0;
     if (thumb) {
         const auto* halfwords = reinterpret_cast<const std::uint16_t*>(base + at);
         if (reused) {
@@ -563,27 +584,26 @@ GameProbeResult InstallValueProbe(GuestArena& arena, void* image_base,
             originals[2] = halfwords[2];
             originals[3] = halfwords[3];
         }
-        if (!reused) {
-            if (!ReservePages(arena, &code, &cells)) {
-                result.reason = "sem página livre no guest para o stub";
-                return result;
-            }
-            entry.stub = code + kBlockStart;
-            entry.this_cell = cells;
-        } else {
-            entry.stub = code + kBlockStart;
-            entry.this_cell = cells;
+        if (!ReservePages(arena, &code, &cells)) {
+            result.reason = "sem página livre no guest para o stub";
+            return result;
         }
-        entry.value_cell = cells + 4u + static_cast<std::uint32_t>(g_entries.size() % 15u) * 4u;
+        entry.stub = code + kBlockStart;
+        entry.this_cell = cells;
+        entry.value_cell = cells + 4u;
         entry.original[0] = originals[0] | (originals[1] << 16);
         entry.original[1] = originals[2] | (originals[3] << 16);
         // O bit 0 do destino do `blx` escolhe ARM/Thumb: apagar o bit faria o
         // salto entrar em modo ARM no meio de uma função Thumb.
         BuildThumbProbe(arena.Base(), entry.stub, entry.this_cell, function_target,
-                        entry.value_cell,
-                        originals, at, float_result);
+                        entry.value_cell, originals, at,
+                        reused ? previous_stub : at + 8u, float_result);
         if (!reused && !PatchThumbJump(base, at, entry.stub)) {
             result.reason = "alvo Thumb não alinhado em 4 bytes (literal do salto)";
+            return result;
+        }
+        if (reused && !WriteCode(base, at + 4u, &entry.stub, 1)) {
+            result.reason = "página do alvo não aceita escrita";
             return result;
         }
     } else {
@@ -603,14 +623,15 @@ GameProbeResult InstallValueProbe(GuestArena& arena, void* image_base,
         entry.value_cell = cells + 4u;
         entry.original[0] = first;
         entry.original[1] = second;
-        const std::int32_t back = static_cast<std::int32_t>(at + 8) -
-                                  static_cast<std::int32_t>(entry.stub + 48);
+        // `b` só alcança ±32 MB e o stub fica a mais de 1 GB do alvo: a volta é
+        // `ldr pc,[pc,#0]` com o destino literal na palavra seguinte.
+        const std::uint32_t back_arm = at + 8u;
         const std::uint32_t stub_words[15] = {
             0xE92D401Fu, 0xE59F1024u, 0xE5810000u, 0xE59F4024u, 0xE12FFF34u, 0xE59F2018u,
             float_result ? 0xED820A00u : 0xE5820000u,
             0xE8BD401Fu, first, second,
-            0xEA000000u | (static_cast<std::uint32_t>(back >> 2) & 0x00FFFFFFu),
-            0xE1A00000u, entry.this_cell, entry.value_cell, function,
+            0xE59FF000u, back_arm,
+            entry.this_cell, entry.value_cell, function,
         };
         WriteWords(arena.Base(), entry.stub, stub_words, 15);
         __builtin___clear_cache(reinterpret_cast<char*>(arena.Base() + entry.stub),
@@ -679,6 +700,9 @@ int CapturedInt(const std::string& name) {
 
 std::string GameCaptureReport() {
     std::lock_guard<std::mutex> lock(g_lock);
+    if (g_arena == nullptr) {
+        return "0 stubs, 0 capturados";
+    }
     std::size_t captured = 0;
     for (const auto& entry : g_entries) {
         const auto value = *reinterpret_cast<const std::uint32_t*>(

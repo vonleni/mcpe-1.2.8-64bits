@@ -357,3 +357,39 @@ sintoma visual **não** está corrigido.
 | Patch de detour com bytes originais | `78ea665` | build |
 | Mapa real do APK (6.543 símbolos) | `a310654` | inspeção do JSON |
 | Mapa como asset + instalação em runtime | `12f3c71` | build (falta log no aparelho) |
+
+## Revisão estática do hook (08/12, sem aparelho)
+
+Revisão feita lendo `runtime/src/hle/game_capture.cpp`, o header, o JNI e
+`LenixHooks.kt`, sem rodar nada no aparelho. Cada achado abaixo saiu de
+aritmética de instrução ou de desbalanceamento de pilha, não de tentativa.
+
+| # | Gravidade | Achado | Estado |
+|---|---|---|---|
+| S1 | crítica | `push {r0-r3, lr}` (20 B) com `pop {r0-r3}` (16 B): vazava 4 bytes de pilha **por chamada** e quebrava o alinhamento de 8 | corrigido |
+| S2 | crítica | `blx` da sonda destruía `lr` antes de reexecutar o prólogo; o `push {…, lr}` do jogo gravava um retorno falso e o `pop {…, pc}` saltava para lixo (`0xe003b658`) | corrigido |
+| S3 | alta | pilha do stub com 5 palavras (20 B) desalinhava a pilha para o código do jogo | corrigido (10 palavras = 40 B) |
+| S4 | alta | um bloco por alvo: a segunda sonda sobrescrevia a primeira, cuja célula nunca era escrita (armadura ficaria `-1` para sempre) | corrigido (encadeamento + bloco e células próprios + patch reapontado) |
+| S5 | alta | `WriteCode` fazia `mprotect(RW)` → grava → `mprotect(RX)`: entre as duas a página do jogo ficava **sem execução** | corrigido (RWX numa chamada, com fallback) |
+| S6 | média | `Relocate` testava `(first & 0xFF7F) == 0xF8DF`, expressão sempre falsa: o caso `ldr.w Rt,[pc,#imm12]` nunca era relocado | corrigido (`first == 0xF8DF`) |
+| S7 | média | `WideReliesOnPc` tinha cláusula tautológica e não cobria `b.w`, `bl`, `tbb`, `tbh` | corrigido (rejeita controle de fluxo de 32 bits) |
+| S8 | média | `ThumbPatchable` não rejeitava desvio de 16 bits (`b`, `b<cond>`) no prólogo | corrigido |
+| S9 | média | `GameCaptureReport()` desreferenciava `g_arena` nulo | corrigido |
+| S10 | média | caminho ARM voltava com `b` de ±32 MB para pular 1,1 GB | corrigido (`ldr pc,[pc,#0]` + literal) |
+| S11 | baixa | `value_cell` dependia de `g_entries.size() % 15`, podendo colidir | corrigido (`cells + 4`) |
+| S12 | baixa | `hooks.probe` só gateava a armadura: a vida armava sempre (por isso o teste "só captura" continuou armando sonda) | corrigido (flag removido) |
+| S13 | aberta | alvos com `alvo ≡ 2 (mod 4)` são recusados: o literal do `ldr.w pc` cairia no meio da instrução | pendente |
+| S14 | aberta | `installed = true` antes de carregar o mapa: falha transitória desliga as leituras para sempre | pendente |
+| S15 | aberta | uma página inteira por sonda | pendente (aceitável) |
+| S16 | aberta | o `this` capturado não é validado contra a vtable de `LocalPlayer`; o caminho definitivo é ler o campo por offset em vez de chamar método | pendente |
+
+S13 tem solução conhecida: reservar página a menos de 16 MB do alvo e trocar o
+patch de 8 bytes por um `b.w` de 4 bytes, que aceita qualquer endereço par e
+reduz o corpo deslocado de oito para quatro bytes. S16 é o que fecha o ciclo da
+API de valores: `Mob::getHealth` é `vldr s0,[r0,#imm]`, então o offset de vida
+sai do ELF e o HUD lê a memória pelo espelho da arena, sem chamada nenhuma.
+
+Verificação desta rodada: build de debug verde, sem warnings em
+`game_capture.cpp`. Sem teste de aparelho, por instrução explícita -- portanto
+S1/S2 são a explicação mais provável do crash `0xe003b658`, ainda **não
+confirmada em execução**.
