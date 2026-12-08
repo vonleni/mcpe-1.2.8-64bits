@@ -684,13 +684,6 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         content.addView(switchRow("Mouse", "Movimento e botões do mouse", config.mouse) {
             update(config.copy(mouse = it))
         })
-        content.addView(switchRow(
-            "Mouse como toque",
-            "O 1.2.8 não lê botão de mouse; o cliente converte movimento e clique em toque",
-            config.mouseEmulateTouch,
-        ) {
-            update(config.copy(mouseEmulateTouch = it))
-        })
         content.addView(sliderRow(
             "Sensibilidade do mouse",
             1,

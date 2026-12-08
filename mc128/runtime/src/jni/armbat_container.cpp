@@ -1216,6 +1216,26 @@ Java_dev_armbat_GuestNatives_feedMouse(JNIEnv*, jobject /*self*/, jint button, j
                                        &result, &high)) {
         return JNI_FALSE;
     }
+    // Prova de que o feed guardou o delta: getDX lê de volta o último valor.
+    // Um delta que não volta aqui não chegou ao motor, e o log separa isso de
+    // "o motor recebeu e não usou".
+    if (wide_dx != 0 || wide_dy != 0) {
+        static std::uint32_t get_dx = 0;
+        static int logged = 0;
+        if (get_dx == 0) {
+            get_dx = g_container->Export("_ZN5Mouse5getDXEv");
+        }
+        if (get_dx != 0 && logged < 4) {
+            ++logged;
+            std::uint32_t stored = 0;
+            std::uint32_t stored_high = 0;
+            if (g_container->RunOnGuestThread(get_dx, {}, &stored, &stored_high)) {
+                ARMBAT_LOG_INFO("Armbat", "input: mouse feed stored dx=%d dy=%d",
+                                static_cast<int>(static_cast<std::int16_t>(stored)),
+                                static_cast<int>(static_cast<std::int16_t>(dx)));
+            }
+        }
+    }
     return JNI_TRUE;
 }
 

@@ -80,20 +80,15 @@ object Lenix {
         // platform reports for a mouse. These are the container's own knobs.
         val mouseSensitivity: Int = 5,
         val mouseInvertY: Boolean = false,
-        // Visível por padrão: o cliente não sabe quando o jogo está em
-        // gameplay ou num menu, e esconder sempre deixava o inventário sem
-        // ponteiro. Quem quiser o cursor só do jogo liga a opção.
+        // Visível: o jogo não tem cursor próprio no Android (as funções
+        // nativas de esconder/mostrar são no-op), então esconder sempre
+        // deixaria o inventário sem ponteiro.
         val mouseHideCursor: Boolean = false,
         // O port Android de 1.2.8 só lê toque: o binário importa
         // AMotionEvent_getAxisValue/getX/getY e nunca getButtonState, então
         // mouse nativo não existe. O mouse é convertido em toque (ver
         // docs/INPUT-MOUSE.md): o movimento vira arrasto de câmera e o clique
         // vira um toque no ponto do cursor.
-        // Padrão: toque. O feed nativo move o cursor do jogo e os cliques, mas
-        // o olhar depende do modo teclado-e-mouse do motor, que o mcpelauncher
-        // liga injetando Keyboard::_inputs; sem isso a câmera só responde ao
-        // arrasto. A opção fica para quem quiser testar o feed puro.
-        val mouseEmulateTouch: Boolean = true,
     )
 
     @Volatile
@@ -144,11 +139,7 @@ object Lenix {
             gamepad = prefs.getBoolean("gamepad", defaults.gamepad),
             mouseSensitivity = prefs.getInt("mouse_sensitivity", defaults.mouseSensitivity),
             mouseInvertY = prefs.getBoolean("mouse_invert_y", defaults.mouseInvertY),
-            mouseHideCursor = prefs.getBoolean("mouse_hide_cursor", defaults.mouseHideCursor),
-            // Chave nova de novo: o padrão anterior (feed nativo) ficou gravado
-            // e a câmera só respondia com o botão apertado. O toque é o padrão
-            // que gira a câmera neste aparelho.
-            mouseEmulateTouch = prefs.getBoolean("mouse_input_mode", defaults.mouseEmulateTouch),
+            mouseHideCursor = prefs.getBoolean("mouse_hide_cursor3", defaults.mouseHideCursor),
         )
     }
 
@@ -186,8 +177,7 @@ object Lenix {
             putBoolean("gamepad", config.gamepad)
             putInt("mouse_sensitivity", config.mouseSensitivity)
             putBoolean("mouse_invert_y", config.mouseInvertY)
-            putBoolean("mouse_hide_cursor", config.mouseHideCursor)
-            putBoolean("mouse_input_mode", config.mouseEmulateTouch)
+            putBoolean("mouse_hide_cursor3", config.mouseHideCursor)
             apply()
         }
         cached = config

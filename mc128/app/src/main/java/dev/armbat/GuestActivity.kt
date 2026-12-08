@@ -326,11 +326,6 @@ class GuestActivity : ComponentActivity() {
      * O motor desenha o próprio cursor (o modo teclado-e-mouse do 1.2.8 tem
      * `should_steal_mouse`); dois ponteiros na tela são um deles atrasado.
      */
-    /** Prende o mouse na janela do jogo (movimento relativo) ou solta. */
-    internal fun setPointerCapture(captured: Boolean) {
-        guest.setPointerCapture(captured)
-    }
-
     internal fun updatePointerIcon() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
             return
