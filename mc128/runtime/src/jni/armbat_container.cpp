@@ -32,6 +32,7 @@
 #include "armbat/guest_android.h"
 #include "armbat/guest_arena.h"
 #include "armbat/guest_container.h"
+#include "armbat/dynamic_loader.h"
 #include "armbat/guest_input.h"
 #include "armbat/guest_stdio.h"
 #include "armbat/handles.h"
@@ -1100,7 +1101,7 @@ Java_dev_armbat_GuestNatives_key(JNIEnv* env, jobject /*self*/, jobject event) {
         env->ExceptionClear();
         return JNI_FALSE;
     }
-    return armbat::GuestInputQueue::Instance().Push(std::move(input)) ? JNI_TRUE : JNI_FALSE;
+        return armbat::GuestInputQueue::Instance().Push(std::move(input)) ? JNI_TRUE : JNI_FALSE;
 }
 
 // One generic motion event: a joystick, a gamepad or a mouse. The platform
@@ -1156,7 +1157,66 @@ Java_dev_armbat_GuestNatives_motion(JNIEnv* env, jobject /*self*/, jobject event
     pointer.raw_y = pointer.y;
     pointer.tool_type = env->CallIntMethod(event, methods.tool_type, 0);
     input.pointers.push_back(pointer);
-    return armbat::GuestInputQueue::Instance().Push(std::move(input)) ? JNI_TRUE : JNI_FALSE;
+    const int mouse_action = input.action;
+    const int mouse_source = input.source;
+    const bool pushed = armbat::GuestInputQueue::Instance().Push(std::move(input));
+    // A click, not every move: a real mouse reports hundreds of moves a second
+    // and the log would be the slowest part of the input path. Moves are
+    // throttled on the Java side.
+    if ((mouse_action & 0xff) != 2) {  // AMOTION_EVENT_ACTION_MOVE
+        ARMBAT_LOG_INFO("Armbat",
+                        "input: mouse action=%d source=0x%x x=%.1f y=%.1f rel=%.1f,%.1f pushed=%d",
+                        mouse_action, mouse_source, pointer.x, pointer.y, relative_x,
+                        relative_y, pushed ? 1 : 0);
+    }
+    return pushed ? JNI_TRUE : JNI_FALSE;
+}
+
+// ---- mouse nativo ---------------------------------------------------------
+//
+// O 1.2.8 exporta Mouse::feed, o mesmo ponto que o mcpelauncher chama no
+// Linux: (botão, estado, x, y, dx, dy). O modo teclado-e-mouse do motor lê
+// essa fila; não há evento Android no caminho, e um mouse de verdade entra no
+// jogo como no desktop. O símbolo é procurado nos módulos já mapeados e o
+// endereço fica guardado.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_armbat_GuestNatives_feedMouse(JNIEnv*, jobject /*self*/, jint button, jint state,
+                                       jint x, jint y, jint dx, jint dy) {
+    if (!g_container) {
+        return JNI_FALSE;
+    }
+    static std::uint32_t feed = 0;
+    if (feed == 0) {
+        // O libminecraftpe.so é mapeado pelo próprio container, não por
+        // dlopen: o símbolo é procurado na tabela de exports das imagens
+        // carregadas, não no DynamicLoader.
+        feed = g_container->Export("_ZN5Mouse4feedEccssss");
+        if (feed == 0) {
+            feed = g_container->Export("_ZN5Mouse4feedEccss");
+        }
+        ARMBAT_LOG_INFO("Armbat", "input: Mouse::feed at 0x%08x", static_cast<unsigned>(feed));
+    }
+    if (feed == 0) {
+        return JNI_FALSE;
+    }
+    // A ABI é (char, char, short, short, short, short): cada argumento vai
+    // alargado para 32 bits, como o EABI exige.
+    const std::uint32_t wide_button = static_cast<std::uint8_t>(button);
+    const std::uint32_t wide_state = static_cast<std::uint8_t>(state);
+    const std::uint32_t wide_x = static_cast<std::uint16_t>(x);
+    const std::uint32_t wide_y = static_cast<std::uint16_t>(y);
+    const std::uint32_t wide_dx = static_cast<std::uint16_t>(dx);
+    const std::uint32_t wide_dy = static_cast<std::uint16_t>(dy);
+    std::uint32_t result = 0;
+    std::uint32_t high = 0;
+    // O motor roda na thread dele: a chamada recebe um contexto de guest
+    // nesta thread (a do toque), como qualquer entrada vinda da plataforma.
+    if (!g_container->RunOnGuestThread(feed,
+                                       {wide_button, wide_state, wide_x, wide_y, wide_dx, wide_dy},
+                                       &result, &high)) {
+        return JNI_FALSE;
+    }
+    return JNI_TRUE;
 }
 
 // ---- Lenix client ---------------------------------------------------------

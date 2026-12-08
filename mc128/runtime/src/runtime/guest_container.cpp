@@ -1910,6 +1910,30 @@ std::string GuestContainer::MapPath(const std::string& guest_path) const {
     return impl_->kernel->MapPath(guest_path);
 }
 
+std::uint32_t GuestContainer::Export(const std::string& name) const {
+#if ARMBAT_GUEST_RUNTIME_BIONIC
+    // No caminho bionic quem mapeia libminecraftpe.so é o linker do guest: o
+    // símbolo saí pelo dlsym dele, como o mcpelauncher faz no Linux.
+    if (impl_->bionic != nullptr) {
+        const std::uint32_t handle = impl_->bionic->Dlopen("libminecraftpe.so", 2 /*RTLD_NOW*/);
+        if (handle != 0) {
+            const std::uint32_t symbol = impl_->bionic->Dlsym(handle, name);
+            if (symbol != 0) {
+                return symbol;
+            }
+        }
+    }
+#endif
+    for (const LoadedLibrary& library : impl_->dynamic->Libraries()) {
+        for (const auto& [symbol, value] : impl_->loader->Exports(library)) {
+            if (symbol == name) {
+                return value;
+            }
+        }
+    }
+    return 0;
+}
+
 std::string GuestContainer::DescribeAddress(std::uint32_t address) const {
     for (const LoadedLibrary& library : impl_->dynamic->Libraries()) {
         if (address < library.base || address >= library.base + library.image_size) {

@@ -81,6 +81,12 @@ object Lenix {
         val mouseSensitivity: Int = 5,
         val mouseInvertY: Boolean = false,
         val mouseHideCursor: Boolean = true,
+        // O port Android de 1.2.8 só lê toque: o binário importa
+        // AMotionEvent_getAxisValue/getX/getY e nunca getButtonState, então
+        // mouse nativo não existe. O mouse é convertido em toque (ver
+        // docs/INPUT-MOUSE.md): o movimento vira arrasto de câmera e o clique
+        // vira um toque no ponto do cursor.
+        val mouseEmulateTouch: Boolean = false,
     )
 
     @Volatile
@@ -132,6 +138,9 @@ object Lenix {
             mouseSensitivity = prefs.getInt("mouse_sensitivity", defaults.mouseSensitivity),
             mouseInvertY = prefs.getBoolean("mouse_invert_y", defaults.mouseInvertY),
             mouseHideCursor = prefs.getBoolean("mouse_hide_cursor", defaults.mouseHideCursor),
+            // Chave nova: a antiga ficou gravada como true quando o toque era
+            // o padrão, e o mouse nativo nunca chegava a rodar.
+            mouseEmulateTouch = prefs.getBoolean("mouse_touch_mode", defaults.mouseEmulateTouch),
         )
     }
 
@@ -170,6 +179,7 @@ object Lenix {
             putInt("mouse_sensitivity", config.mouseSensitivity)
             putBoolean("mouse_invert_y", config.mouseInvertY)
             putBoolean("mouse_hide_cursor", config.mouseHideCursor)
+            putBoolean("mouse_touch_mode", config.mouseEmulateTouch)
             apply()
         }
         cached = config

@@ -326,6 +326,11 @@ class GuestActivity : ComponentActivity() {
      * O motor desenha o próprio cursor (o modo teclado-e-mouse do 1.2.8 tem
      * `should_steal_mouse`); dois ponteiros na tela são um deles atrasado.
      */
+    /** Prende o mouse na janela do jogo (movimento relativo) ou solta. */
+    internal fun setPointerCapture(captured: Boolean) {
+        guest.setPointerCapture(captured)
+    }
+
     internal fun updatePointerIcon() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
             return
@@ -352,6 +357,12 @@ class GuestActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             hideSystemBars()
+            // A captura do ponteiro só vale numa janela com foco; o primeiro
+            // pedido, feito antes do foco, é repetido aqui.
+            val config = Lenix.cached(this)
+            if (config.mouse && !config.mouseEmulateTouch && guest.isRunning()) {
+                setPointerCapture(true)
+            }
         }
     }
 
@@ -418,6 +429,25 @@ class GuestActivity : ComponentActivity() {
      * ataque da tela; a roda e o cursor chegam por onGenericMotionEvent. Sem
      * esta rota o mouse só moveria o cursor do sistema, que o jogo não vê.
      */
+    /**
+     * O mouse antes da árvore de views.
+     *
+     * Movimento sem botão é hover: o SurfaceView do guest fica no topo da
+     * janela e engole o evento antes de onGenericMotionEvent, então um mouse
+     * movido sobre o jogo não chegava ao cliente. Interceptar no topo garante
+     * que todo evento de mouse -- hover, clique e roda -- tenha um dono só.
+     */
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE) && guest.isRunning() &&
+            Lenix.cached(this).mouse
+        ) {
+            if (guest.mouseEvent(event)) {
+                return true
+            }
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.isFromSource(InputDevice.SOURCE_MOUSE) && guest.isRunning() &&
             Lenix.cached(this).mouse

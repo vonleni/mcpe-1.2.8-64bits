@@ -147,6 +147,11 @@ public:
     // it was resized and that it needs to redraw, in the platform's order.
     std::string ResizeNativeWindow();
 
+    // An exported symbol of a library the archive loaded, by its mangled name,
+    // as a guest address. The archive's own images are mapped by the container,
+    // not through dlopen, so Modules().Resolve does not see them.
+    std::uint32_t Export(const std::string& name) const;
+
     // "libminecraftpe.so+0x12345 in SomeSymbol", for crash reports.
     std::string DescribeAddress(std::uint32_t address) const;
 

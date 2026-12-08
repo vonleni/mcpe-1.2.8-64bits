@@ -203,6 +203,21 @@ internal object GuestNatives {
     external fun motion(event: MotionEvent, relativeX: Float, relativeY: Float): Boolean
 
     /**
+     * O `Mouse::feed` do próprio motor: botão, estado, cursor e delta.
+     *
+     * É a entrada que o modo teclado-e-mouse do 1.2.8 lê, a mesma que o
+     * mcpelauncher usa no Linux. Não passa por evento Android nenhum.
+     */
+    external fun feedMouse(
+        button: Int,
+        state: Int,
+        x: Int,
+        y: Int,
+        dx: Int,
+        dy: Int,
+    ): Boolean
+
+    /**
      * Lenix Client's frame-path settings: the rate the container paces to (zero
      * for "livre"), whether the swap follows vsync, and the process priority.
      * Read as atomics on the swap path, so a change applies from the next frame.

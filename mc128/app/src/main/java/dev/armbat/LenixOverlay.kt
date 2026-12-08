@@ -158,6 +158,9 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         } else {
             panel.animate().alpha(0f).setDuration(110).withEndAction { panel.visibility = GONE }.start()
         }
+        // Com o painel aberto o mouse precisa do cursor livre para clicar nos
+        // controles; fechado, ele volta a ser a câmera do jogo.
+        (host as? GuestActivity)?.setPointerCapture(!open)
         onPanelVisibility?.invoke(open)
     }
 
@@ -683,6 +686,13 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         })
         content.addView(switchRow("Mouse", "Movimento e botões do mouse", config.mouse) {
             update(config.copy(mouse = it))
+        })
+        content.addView(switchRow(
+            "Mouse como toque",
+            "O 1.2.8 não lê botão de mouse; o cliente converte movimento e clique em toque",
+            config.mouseEmulateTouch,
+        ) {
+            update(config.copy(mouseEmulateTouch = it))
         })
         content.addView(sliderRow(
             "Sensibilidade do mouse",

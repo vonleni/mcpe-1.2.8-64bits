@@ -25,6 +25,7 @@ import android.hardware.display.VirtualDisplayConfig
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Display
 import android.view.InputDevice
 import android.view.KeyCharacterMap
@@ -752,6 +753,191 @@ class GuestLauncher(private val host: Activity) {
             }
             requestLayout()
             fit()
+        }
+
+        // ---- mouse como toque --------------------------------------------
+        //
+        // O archive é de toque: ele lê X, Y e os eixos, nunca o botão do
+        // mouse. Um mouse vira um dedo sintético -- o movimento arrasta a
+        // câmera e o clique toca no ponto do cursor.
+        private var mouseLookDown = false
+        private var mouseLookDownTime = 0L
+        private var mouseLookX = 0f
+        private var mouseLookY = 0f
+
+        // Enquanto o ponteiro está capturado o sistema entrega o movimento
+        // relativo ao jogo mesmo sem botão apertado, e o cursor some. É o
+        // caminho de um jogo de tiro; o painel solta a captura para o mouse
+        // poder clicar nos controles.
+        private var mouseCaptured = false
+        private var feedRemainderX = 0f
+        private var feedRemainderY = 0f
+        private var capturedLogAt = 0L
+
+        fun captureMouse(captured: Boolean) {
+            if (captured == mouseCaptured) {
+                return
+            }
+            if (captured) {
+                requestFocus()
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    // A API não devolve se a captura valeu: uma janela sem foco
+                    // lança, e o jogo segue sem captura em vez de cair. Sem
+                    // foco ainda, ela é pedida de novo quando a janela o
+                    // receber (ver GuestActivity.onWindowFocusChanged).
+                    if (!hasWindowFocus()) {
+                        return
+                    }
+                    val captured = runCatching { requestPointerCapture() }.isSuccess
+                    mouseCaptured = captured
+                    ArmbatLog.i(TAG, "input: pointer capture $captured")
+                }
+            } else if (mouseCaptured) {
+                releasePointerCapture()
+                mouseCaptured = false
+                ArmbatLog.i(TAG, "input: pointer released")
+            }
+        }
+
+        override fun onCapturedPointerEvent(event: MotionEvent): Boolean {
+            val config = Lenix.cached(context)
+            if (!config.mouse) {
+                return false
+            }
+            val scale = config.mouseSensitivity.coerceIn(1, 10) / 5f
+            val centerX = virtualWidth / 2f
+            val centerY = virtualHeight / 2f
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    var dx = event.getAxisValue(MotionEvent.AXIS_RELATIVE_X) * scale
+                    var dy = event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y) * scale
+                    if (dx == 0f && dy == 0f) {
+                        dx = event.x * scale
+                        dy = event.y * scale
+                    }
+                    if (config.mouseInvertY) {
+                        dy = -dy
+                    }
+                    if (!config.mouseEmulateTouch) {
+                        // Capturado, o sistema entrega só o delta: o motor
+                        // recebe o olhar e o cursor fica no centro.
+                        feedRemainderX += dx
+                        feedRemainderY += dy
+                        val stepX = feedRemainderX.toInt()
+                        val stepY = feedRemainderY.toInt()
+                        feedRemainderX -= stepX
+                        feedRemainderY -= stepY
+                        val fed = GuestNatives.feedMouse(
+                            0, 0, centerX.toInt(), centerY.toInt(), stepX, stepY,
+                        )
+                        if (capturedLogAt == 0L ||
+                            SystemClock.uptimeMillis() - capturedLogAt > 2000
+                        ) {
+                            capturedLogAt = SystemClock.uptimeMillis()
+                            ArmbatLog.i(TAG, "input: captured move dx=$stepX dy=$stepY fed=$fed")
+                        }
+                        return fed
+                    }
+                    mouseLookStart(centerX, centerY)
+                    mouseLookMove(dx, dy)
+                    return true
+                }
+                MotionEvent.ACTION_DOWN -> {
+                    if (!config.mouseEmulateTouch) {
+                        return GuestNatives.feedMouse(0, 1, centerX.toInt(), centerY.toInt(), 0, 0)
+                    }
+                    tapAt(centerX, centerY)
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!config.mouseEmulateTouch) {
+                        return GuestNatives.feedMouse(0, 0, centerX.toInt(), centerY.toInt(), 0, 0)
+                    }
+                }
+                MotionEvent.ACTION_SCROLL -> {
+                    if (!config.mouseEmulateTouch) {
+                        val scroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL).toInt()
+                        return GuestNatives.feedMouse(4, scroll, 0, 0, 0, 0)
+                    }
+                }
+            }
+            return false
+        }
+
+        /** A posição do mouse em pixels do guest, já tirada da moldura. */
+        fun guestPoint(x: Float, y: Float): FloatArray =
+            floatArrayOf((x - shiftX) / factor, (y - shiftY) / factor)
+
+        fun mouseLookStart(x: Float, y: Float) {
+            if (mouseLookDown) {
+                return
+            }
+            mouseLookDown = true
+            mouseLookDownTime = SystemClock.uptimeMillis()
+            mouseLookX = x.coerceIn(0f, virtualWidth - 1f)
+            mouseLookY = y.coerceIn(0f, virtualHeight - 1f)
+            sendSyntheticTouch(MotionEvent.ACTION_DOWN, mouseLookX, mouseLookY)
+        }
+
+        fun mouseLookMove(dx: Float, dy: Float) {
+            if (!mouseLookDown) {
+                return
+            }
+            mouseLookX = (mouseLookX + dx).coerceIn(0f, virtualWidth - 1f)
+            mouseLookY = (mouseLookY + dy).coerceIn(0f, virtualHeight - 1f)
+            sendSyntheticTouch(MotionEvent.ACTION_MOVE, mouseLookX, mouseLookY)
+        }
+
+        fun mouseLookEnd() {
+            if (!mouseLookDown) {
+                return
+            }
+            mouseLookDown = false
+            sendSyntheticTouch(MotionEvent.ACTION_UP, mouseLookX, mouseLookY)
+        }
+
+        /** Um clique: um toque completo no ponto onde o cursor está. */
+        fun tapAt(x: Float, y: Float) {
+            mouseLookEnd()
+            mouseLookDown = true
+            mouseLookDownTime = SystemClock.uptimeMillis()
+            mouseLookX = x.coerceIn(0f, virtualWidth - 1f)
+            mouseLookY = y.coerceIn(0f, virtualHeight - 1f)
+            sendSyntheticTouch(MotionEvent.ACTION_DOWN, mouseLookX, mouseLookY)
+            mouseLookDown = false
+            sendSyntheticTouch(MotionEvent.ACTION_UP, mouseLookX, mouseLookY)
+        }
+
+        private fun sendSyntheticTouch(action: Int, x: Float, y: Float) {
+            val properties = MotionEvent.PointerProperties()
+            properties.id = 0
+            properties.toolType = MotionEvent.TOOL_TYPE_FINGER
+            val coords = MotionEvent.PointerCoords()
+            coords.x = x
+            coords.y = y
+            coords.pressure = 1f
+            coords.size = 1f
+            val event = MotionEvent.obtain(
+                mouseLookDownTime,
+                SystemClock.uptimeMillis(),
+                action,
+                1,
+                arrayOf(properties),
+                arrayOf(coords),
+                0,
+                0,
+                1f,
+                1f,
+                0,
+                0,
+                InputDevice.SOURCE_TOUCHSCREEN,
+                0,
+            )
+            try {
+                GuestNatives.touch(event)
+            } finally {
+                event.recycle()
+            }
         }
 
         fun fit() {
@@ -2039,6 +2225,13 @@ class GuestLauncher(private val host: Activity) {
         val client = LenixOverlay(host)
         client.show(host.window.decorView)
         overlay = client
+        // O mouse pertence ao jogo enquanto o painel está fechado: capturado,
+        // o sistema entrega o movimento relativo mesmo sem botão apertado. O
+        // painel solta a captura para os controles poderem ser clicados.
+        val config = Lenix.cached(host)
+        if (config.mouse && config.mouseEmulateTouch) {
+            frame.captureMouse(true)
+        }
         // The queue a native activity reads its touches from. It belongs to the
         // window, and the container hands it over with every window the archive
         // names to it (see windowCreated); this call is for an archive that
@@ -2498,13 +2691,112 @@ class GuestLauncher(private val host: Activity) {
         val lastY = mouseY
         mouseX = event.x
         mouseY = event.y
+        val scale = config.mouseSensitivity.coerceIn(1, 10) / 5f
+        val deltaX = if (lastX.isNaN()) 0f else (event.x - lastX) * scale
+        var deltaY = if (lastY.isNaN()) 0f else (event.y - lastY) * scale
+        if (config.mouseInvertY) {
+            deltaY = -deltaY
+        }
+        val frame = hosted?.frame
+        if (!config.mouseEmulateTouch) {
+            // Caminho nativo: Mouse::feed do próprio motor, o mesmo que o
+            // mcpelauncher chama no Linux. O x/y é o cursor (menus) e dx/dy é
+            // o olhar; a fração de pixel fica guardada para o delta não travar
+            // em sensibilidade baixa.
+            val point = frame?.guestPoint(event.x, event.y)
+            val cursorX = point?.get(0)?.toInt() ?: event.x.toInt()
+            val cursorY = point?.get(1)?.toInt() ?: event.y.toInt()
+            when (event.actionMasked) {
+                MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE -> {
+                    if (lastX.isNaN()) {
+                        return true
+                    }
+                    mouseRemainderX += deltaX
+                    mouseRemainderY += deltaY
+                    val stepX = mouseRemainderX.toInt()
+                    val stepY = mouseRemainderY.toInt()
+                    mouseRemainderX -= stepX
+                    mouseRemainderY -= stepY
+                    // Um movimento de mouse prova que a janela aceita o
+                    // ponteiro: pede a captura se ela ainda não valeu.
+                    if (!config.mouseEmulateTouch) {
+                        frame?.captureMouse(true)
+                    }
+                    val fed = GuestNatives.feedMouse(0, 0, cursorX, cursorY, stepX, stepY)
+                    logMouse(event, stepX.toFloat(), stepY.toFloat(), fed)
+                    return fed
+                }
+                MotionEvent.ACTION_DOWN ->
+                    return GuestNatives.feedMouse(0, 1, cursorX, cursorY, 0, 0)
+                MotionEvent.ACTION_UP ->
+                    return GuestNatives.feedMouse(0, 0, cursorX, cursorY, 0, 0)
+                MotionEvent.ACTION_SCROLL -> {
+                    val scroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL).toInt()
+                    return GuestNatives.feedMouse(4, scroll, 0, 0, 0, 0)
+                }
+            }
+            return false
+        }
+        if (config.mouseEmulateTouch && frame != null) {
+            val point = frame.guestPoint(event.x, event.y)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE -> {
+                    frame.mouseLookStart(point[0], point[1])
+                    frame.mouseLookMove(deltaX, deltaY)
+                    host.window.decorView.removeCallbacks(endMouseLook)
+                    host.window.decorView.postDelayed(endMouseLook, 120)
+                    logMouse(event, deltaX, deltaY, true)
+                    return true
+                }
+                MotionEvent.ACTION_DOWN -> {
+                    host.window.decorView.removeCallbacks(endMouseLook)
+                    frame.tapAt(point[0], point[1])
+                    logMouse(event, 0f, 0f, true)
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    frame.mouseLookEnd()
+                    return true
+                }
+            }
+            return false
+        }
         if (lastX.isNaN() || lastY.isNaN()) {
             return GuestNatives.motion(event, 0f, 0f)
         }
-        val scale = config.mouseSensitivity.coerceIn(1, 10) / 5f
-        val deltaX = (event.x - lastX) * scale
-        val deltaY = (event.y - lastY) * scale * (if (config.mouseInvertY) -1f else 1f)
-        return GuestNatives.motion(event, deltaX, deltaY)
+        val pushed = GuestNatives.motion(event, deltaX, deltaY)
+        logMouse(event, deltaX, deltaY, pushed)
+        return pushed
+    }
+
+    /** Captura o ponteiro do mouse, para o modo câmera do cliente. */
+    fun setPointerCapture(captured: Boolean) {
+        hosted?.frame?.captureMouse(captured)
+    }
+
+    /** Solta o dedo sintético quando o mouse para, como um swipe que termina. */
+    private val endMouseLook = Runnable {
+        hosted?.frame?.mouseLookEnd()
+    }
+
+    /** Throttle do log de movimento: um mouse real manda centenas por segundo. */
+    private var mouseLogAt = 0L
+
+    /** Fração de pixel que não coube no inteiro que o motor recebe. */
+    private var mouseRemainderX = 0f
+    private var mouseRemainderY = 0f
+
+    private fun logMouse(event: MotionEvent, dx: Float, dy: Float, handled: Boolean) {
+        val now = SystemClock.uptimeMillis()
+        if (event.actionMasked != MotionEvent.ACTION_MOVE || now - mouseLogAt > 1000) {
+            mouseLogAt = now
+            ArmbatLog.i(
+                TAG,
+                "input: mouse action=${event.actionMasked} source=0x" +
+                    "${event.source.toString(16)} x=${event.x} y=${event.y} " +
+                    "dx=$dx dy=$dy handled=$handled",
+            )
+        }
     }
 
     /**
