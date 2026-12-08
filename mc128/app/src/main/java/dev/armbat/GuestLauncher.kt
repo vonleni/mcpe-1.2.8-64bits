@@ -2042,6 +2042,9 @@ class GuestLauncher(private val host: Activity) {
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
             ),
         )
+        // A new guest activity replaces the frame on screen; the previous
+        // client must stop ticking before its view leaves the window.
+        overlay?.stop()
         val client = LenixOverlay(host)
         root.addView(
             client,
@@ -2649,6 +2652,8 @@ class GuestLauncher(private val host: Activity) {
     }
 
     fun destroy() {
+        overlay?.stop()
+        overlay = null
         displayListener?.let { listener ->
             runCatching {
                 val displays = host.getSystemService(DisplayManager::class.java)

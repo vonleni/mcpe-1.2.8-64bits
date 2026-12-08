@@ -8,6 +8,18 @@ Todas as mudanças relevantes deste projeto. O formato segue
 
 ### Adicionado
 
+- **Lenix Client**, o menu dentro da janela do jogo (`Lenix.kt`,
+  `LenixOverlay.kt`), sem pedir permissão de sobreposição: botão flutuante
+  arrastável, HUD de FPS, tempo de quadro, RAM e bateria, e um painel roxo
+  translúcido com limite de FPS, vsync, prioridade do processo, resolução, tela
+  cheia, toque sem buffer, teclado/mouse/controle e cor de destaque. O limite e
+  o vsync são lidos no caminho do swap por átomos (`runtime/src/hle/lenix.cpp`).
+- **Tela cheia**: o guest passa a preencher o painel por padrão. Um aparelho de
+  2340x1080 recebia 1920x1080 com 210 px de barra de cada lado; agora recebe o
+  aspecto do painel.
+- **Teclado, mouse e gamepad**: as teclas do jogo e os eixos de um controle
+  entram na fila de input do guest (`GuestNatives.key`/`motion`), com os eixos
+  no espaço `AMOTION_EVENT_AXIS_*` que um activity nativo lê.
 - **Perfil por import**: `debug.armbat.profile=1` arma a contagem de tempo por
   chamada de plataforma (amostrada 1 em 16) e imprime os dez mais caros a cada
   600 swaps. Desligado por padrão. Fase 0 de
