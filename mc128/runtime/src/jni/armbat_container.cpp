@@ -55,9 +55,11 @@ std::unique_ptr<armbat::GuestContainer> g_container;
 // finger must not wait for it.
 std::atomic<bool> g_input_live{false};
 
-// Rewrites the engine's default input mode; called with g_mutex held, right
-// before the archive's activity starts (see the mouse input section below).
+// Rewrites the engine's default input mode and hooks its pointer requests;
+// called with g_mutex held, right before the archive's activity starts (see the
+// mouse input section below).
 void ApplyMouseInputMode();
+void ApplyMousePointerHooks();
 
 // The first touch of a launch: a report then says whether the window received
 // one at all and in which pixels the archive sees it, which is the first thing
@@ -674,6 +676,7 @@ Java_dev_armbat_GuestNatives_create(JNIEnv* env, jobject /*self*/, jobject /*sur
         return;
     }
     ApplyMouseInputMode();
+    ApplyMousePointerHooks();
     const std::string report = g_container->StartNativeActivity(std::string());
     LogLines(report);
     g_input_live.store(true, std::memory_order_relaxed);
@@ -1291,7 +1294,131 @@ void ApplyMouseInputMode() {
     }
 }
 
+// ---- ponteiro preso -------------------------------------------------------
+//
+// `AppPlatform::hideMousePointer()` e `showMousePointer()` são os pedidos de
+// ponteiro do motor: esconder é "o jogador está no mundo, quero o mouse preso e
+// invisível", e devolver é menu, pausa ou saída da partida. No desktop o
+// mcpelauncher as implementa na própria plataforma, pondo o GLFW em
+// GLFW_CURSOR_DISABLED. Aqui a plataforma é a do Android, que as deixou vazias
+// (`bx lr`, dois bytes cada) e não tem cursor para esconder: o pedido não saía
+// do guest.
+//
+// Elas não são chamadas por nome -- nem PLT nem salto direto existe no binário;
+// quem as chama é o `ClientInstance`, pela vtable. Por isso o gancho é a própria
+// vtable: os três slots que apontam para cada uma passam a apontar para um stub
+// de doze bytes que anota o pedido num byte da arena e volta, e o cliente lê
+// esse byte e prende o ponteiro (View.requestPointerCapture), que no Android é
+// o que esconde o cursor do sistema e entrega o movimento como delta.
+//
+// Os slots são endereços de arquivo deste binário, então cada um entra na base
+// com que o módulo foi mapeado no guest (tirada do próprio símbolo que foi
+// exportado) e é conferido antes da escrita: se o archive não for este 1.2.8,
+// nada é tocado e o jogo segue sem o gancho.
+// Guest address of the pointer flag byte, 0 until the hooks are in place.
+std::atomic<std::uint32_t> g_mouse_flag{0};
+
+// Address of hideMousePointer in the file: the load base is the exported symbol
+// minus this.
+constexpr std::uint32_t kHideMousePointer = 0x0177b31au;
+
+struct PointerSlot {
+    std::uint32_t address;
+    bool hidden;
+};
+
+constexpr PointerSlot kPointerSlots[] = {
+    {0x02aaa8e4, true},  {0x02aaaf08, true},  {0x02ac1678, true},
+    {0x02aaa8e8, false}, {0x02aaaf0c, false}, {0x02ac167c, false},
+};
+
+void ApplyMousePointerHooks() {
+    if (!g_mouse_input.load(std::memory_order_relaxed) || g_container == nullptr) {
+        return;
+    }
+    const std::uint32_t hide = g_container->Export("_ZN11AppPlatform16hideMousePointerEv");
+    const std::uint32_t show = g_container->Export("_ZN11AppPlatform16showMousePointerEv");
+    if (hide == 0 || show == 0) {
+        ARMBAT_LOG_WARN("Armbat", "input: the pointer functions are not exported");
+        return;
+    }
+    armbat::GuestArena& arena = g_container->Arena();
+    // 32 bytes of readable memory: two stubs of twelve bytes (four instructions
+    // and the literal they load) and neither the flag nor the stubs need to be
+    // host-executable, since the guest's instructions are fetched through the
+    // arena and never run by the host.
+    const std::uint32_t code = g_container->Heap().Allocate(32);
+    const std::uint32_t flag = g_container->Heap().Allocate(16);
+    if (code == 0 || flag == 0) {
+        ARMBAT_LOG_ERROR("Armbat", "input: no memory for the pointer hooks");
+        return;
+    }
+    // "ldr r1, [pc, #4] ; movs r0, #N ; strb r0, [r1] ; bx lr ; .word flag":
+    // the literal sits two words after the load, which is the offset the
+    // PC-relative load of the first instruction points at.
+    const auto write_stub = [&arena, flag](std::uint32_t address, std::uint16_t value) {
+        const std::uint16_t words[6] = {0x4901, value, 0x7008, 0x4770,
+                                        static_cast<std::uint16_t>(flag & 0xffffu),
+                                        static_cast<std::uint16_t>(flag >> 16)};
+        std::memcpy(arena.Ptr(address), words, sizeof(words));
+    };
+    write_stub(code, 0x2001);       // hideMousePointer: o ponteiro é preso
+    write_stub(code + 12, 0x2000);  // showMousePointer: o ponteiro volta
+    *reinterpret_cast<std::uint8_t*>(arena.Ptr(flag)) = 0;
+    g_mouse_flag.store(flag, std::memory_order_release);
+
+    // O slot é um endereço de arquivo, e o módulo está numa base do guest: o
+    // mesmo slot existe em cada módulo mapeado, e o certo é o que já aponta para
+    // a função esperada. Comparar o conteúdo dispensa saber a base.
+    // A biblioteca é mapeada pelo linker do guest, não pelo nosso: a base sai
+    // do próprio símbolo exportado, que é essa base mais o endereço de arquivo
+    // de hideMousePointer. Cada slot é conferido contra o esperado antes da
+    // escrita, então uma base errada não escreve nada.
+    const std::uint32_t base = (hide & ~1u) - kHideMousePointer;
+    int patched = 0;
+    for (const PointerSlot& slot : kPointerSlots) {
+        const std::uint32_t address = base + slot.address;
+        // Bit 0 diz "Thumb" num ponteiro de função: o slot e o exportado podem
+        // discordar nele sem discordar da função.
+        const std::uint32_t expected = (slot.hidden ? hide : show) | 1u;
+        const std::uint32_t target = slot.hidden ? (code | 1u) : ((code + 12) | 1u);
+        if (!arena.IsMapped(address, 4) ||
+            (*reinterpret_cast<const std::uint32_t*>(arena.Ptr(address)) | 1u) != expected) {
+            ARMBAT_LOG_WARN("Armbat", "input: pointer slot 0x%08x is not the expected function",
+                            static_cast<unsigned>(address));
+            continue;
+        }
+        if (!arena.Protect(address, 4, 0x6)) {
+            ARMBAT_LOG_ERROR("Armbat", "input: cannot open pointer slot 0x%08x",
+                             static_cast<unsigned>(address));
+            continue;
+        }
+        *reinterpret_cast<std::uint32_t*>(arena.Ptr(address)) = target;
+        arena.Protect(address, 4, 0x5);
+        ++patched;
+    }
+    ARMBAT_LOG_INFO("Armbat",
+                    "input: pointer hooks at 0x%08x (flag 0x%08x, base 0x%08x), %d of %d vtable slots",
+                    static_cast<unsigned>(code), static_cast<unsigned>(flag),
+                    static_cast<unsigned>(base), patched,
+                    static_cast<int>(sizeof(kPointerSlots) / sizeof(kPointerSlots[0])));
+}
+
 }  // namespace
+
+// O pedido de ponteiro em vigor, lido pelo cliente a cada centésimo de segundo
+// (ver GuestLauncher.syncMouseGrab) e antes de cada evento de mouse: 1 quando o
+// motor quer o ponteiro preso e escondido, 0 quando quer o cursor de volta, e -1
+// quando o gancho não existe (o Kotlin mantém o ponteiro como está).
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_armbat_GuestNatives_mousePointer(JNIEnv*, jobject /*self*/) {
+    const std::uint32_t flag = g_mouse_flag.load(std::memory_order_acquire);
+    if (flag == 0 || g_container == nullptr) {
+        return -1;
+    }
+    return *reinterpret_cast<const volatile std::uint8_t*>(g_container->Arena().Ptr(flag)) != 0 ? 1
+                                                                                               : 0;
+}
 
 // A opção do cliente chega aqui bem antes de a atividade do archive começar: o
 // Kotlin a manda logo depois de carregar o archive (ver loadArchive). Só vale

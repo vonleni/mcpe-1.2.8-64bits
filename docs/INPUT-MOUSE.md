@@ -114,24 +114,62 @@ reiniciar o jogo.
   - roda: botão 4 com o número de dentes no estado, de `AXIS_VSCROLL`.
   - `ACTION_HOVER_ENTER/EXIT`: a referência do delta é descartada (um delta
     calculado ali seria um salto).
+- O pedido de ponteiro do motor (`hideMousePointer`/`showMousePointer`) prende e
+  solta o cursor do Android; o detalhe está na seção seguinte.
 - `GuestNatives.feedMouse` resolve `_ZN5Mouse4feedEccssss` pelo `Export` das
   imagens já mapeadas (o `libminecraftpe.so` é mapeado pelo linker do guest, não
   pelo `DynamicLoader`) e chama a função com `RunOnGuestThread`.
 - O mouse é interceptado antes da árvore de views, porque o `SurfaceView` do
   guest fica no topo da janela e engoliria o hover.
 
+## O ponteiro preso
+
+O motor pede o ponteiro por dois virtuais da plataforma, e não por evento do
+Android: `AppPlatform::hideMousePointer()` quando o jogador assume o mundo (cursor
+preso e invisível, como o `GLFW_CURSOR_DISABLED` do mcpelauncher) e
+`AppPlatform::showMousePointer()` quando o menu, a pausa ou o fim da partida
+devolvem o cursor. No binário do 1.2.8 as duas são `bx lr`, dois bytes cada, e
+nenhum código as chama pelo nome -- nem `bl` direto nem PLT: quem as chama é o
+`ClientInstance`, pela vtable.
+
+Por isso o gancho é a vtable. Cada uma aparece em três slots (três herdeiros de
+`AppPlatform`), que passam a apontar para um stub de doze bytes alocado na arena:
+
+```
+ldr  r1, [pc, #4]   ; r1 = &flag
+movs r0, #1         ; (ou #0, em showMousePointer)
+strb r0, [r1]
+bx   lr
+.word flag
+```
+
+A base do módulo sai do próprio símbolo exportado (`hide & ~1` menos o endereço
+de arquivo `0x0177b31a`), e cada slot é conferido contra o conteúdo esperado antes
+da escrita: num archive que não seja este 1.2.8 nada é tocado. O byte lido pelo
+cliente diz se o jogo quer o ponteiro (ver `GuestNatives.mousePointer`).
+
+Do lado do Android o pedido vira `View.requestPointerCapture`: o cursor do sistema
+some, a posição deixa de mudar e cada movimento chega como delta
+(`SOURCE_MOUSE_RELATIVE`, em `AXIS_RELATIVE_X/Y`), que é o que o `Mouse::feed`
+recebe. O evento capturado chega ao view que pediu a captura
+(`GuestFrame.onCapturedPointerEvent`), não à árvore do guest. Soltar a captura
+(`releasePointerCapture`) devolve o cursor do sistema, e o pedido é relido a cada
+120 ms porque ele nasce dentro do jogo, sem evento do Android.
+
 ## O que saiu
 
-- Conversão de mouse em toque e captura de ponteiro (`View.requestPointerCapture`).
+- Conversão de mouse em toque.
+- O override do source `0x2002` e a cópia do evento relativo para a fila do motor
+  (`mouseRelative`): era uma segunda rota para o mesmo movimento.
 - `feedKey`: escrevia no `Keyboard::_inputs` do motor com o keycode do Android.
   O `Keyboard::feed` do 1.2.8 é o teclado *legacy* de 12 bytes por evento
   (`evento`, `tecla`, `controllerId`, stride 12) e tem um chamador só
   (`engine_handle_cmd+0x8a0`), que espera o keycode interno do jogo, não o do
   Android. As teclas vão pelo caminho normal, `GuestNatives.key` →
   `AINPUT_EVENT_TYPE_KEY` na fila do motor.
-- `mouseRelative` e os eixos `AXIS_RELATIVE_X/Y` (`axes[48]`/`[49]`) junto com o
-  override de source `0x2002`: `AMotionEvent_getAxisValue` não é o caminho do
-  olhar, e o evento reescrito escondia isso.
+- O `mouseRelative` e os eixos `axes[48]`/`[49]`: `AMotionEvent_getAxisValue`
+  não é o caminho do olhar. Os eixos `AXIS_RELATIVE_X/Y` continuam valendo, mas
+  só como origem do delta lido em Java, que vai pelo `Mouse::feed`.
 
 ## Opções na aba Entrada
 
@@ -150,6 +188,9 @@ reiniciar o jogo.
 input: mouse input mode on
 input: Mouse::feed at 0x25035489
 input: default input mode forced to mouse at 0x2503xxxx (was 0xe59fc0xx)
+input: pointer hooks at 0x02000008 (flag 0x02000038, base 0x239ad000), 6 of 6 vtable slots
+input: pointer captured      (o jogo assumiu o mundo)
+input: pointer released      (menu, pausa ou painel)
 input: motion action=7 source=0x2002 x=... y=... pushed=true   (gamepad)
 ```
 

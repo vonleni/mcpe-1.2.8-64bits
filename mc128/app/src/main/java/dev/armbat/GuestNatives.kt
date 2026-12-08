@@ -230,6 +230,18 @@ internal object GuestNatives {
     external fun mouseInput(enabled: Boolean)
 
     /**
+     * O pedido de ponteiro do motor: 1 prender e esconder o cursor (jogador no
+     * mundo), 0 devolvê-lo (menu, pausa, fim da partida), -1 quando o gancho não
+     * existe neste archive.
+     *
+     * `AppPlatform::hideMousePointer()` e `showMousePointer()` do 1.2.8 são
+     * vazios e ninguém os chama pelo nome -- quem os chama é a vtable --, então o
+     * container os intercepta na própria vtable e anota o pedido num byte da
+     * arena; é o que esta chamada lê.
+     */
+    external fun mousePointer(): Int
+
+    /**
      * Lenix Client's frame-path settings: the rate the container paces to (zero
      * for "livre"), whether the swap follows vsync, and the process priority.
      * Read as atomics on the swap path, so a change applies from the next frame.

@@ -8,6 +8,11 @@ Todas as mudanças relevantes deste projeto. O formato segue
 
 ### Adicionado
 
+- **Ponteiro preso no mundo**: o pedido de ponteiro do motor
+  (`AppPlatform::hideMousePointer`/`showMousePointer`, interceptados na vtable)
+  prende e solta o cursor do Android (`View.requestPointerCapture`), como o
+  `GLFW_CURSOR_DISABLED` do mcpelauncher. No mundo o cursor some e o movimento
+  chega como delta; no menu e na pausa ele volta.
 - **Lenix Client**, o menu dentro da janela do jogo (`Lenix.kt`,
   `LenixOverlay.kt`), sem pedir permissão de sobreposição: botão flutuante
   arrastável, HUD de FPS, tempo de quadro, RAM e bateria, e um painel roxo

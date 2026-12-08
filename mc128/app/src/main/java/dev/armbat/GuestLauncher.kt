@@ -729,6 +729,22 @@ class GuestLauncher(private val host: Activity) {
     ) : FrameLayout(context) {
         private var factor = 1f
 
+        /**
+         * O movimento com o ponteiro preso, quando o cliente prende o cursor
+         * (ver GuestLauncher.syncMouseGrab).
+         */
+        var capturedPointer: ((MotionEvent) -> Boolean)? = null
+
+        init {
+            // A captura entrega o evento ao view que tem o foco, e a árvore do
+            // guest não pede foco: o frame é quem tem que poder recebê-lo.
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+
+        override fun onCapturedPointerEvent(event: MotionEvent): Boolean =
+            capturedPointer?.invoke(event) ?: super.onCapturedPointerEvent(event)
+
         private var shiftX = 0f
         private var shiftY = 0f
 
@@ -1975,6 +1991,9 @@ class GuestLauncher(private val host: Activity) {
         // behind it. Registered first, the same finish() becomes the ordinary
         // "finish while creating" the queue already supports.
         val frame = GuestFrame(host, session.virtualWidth, session.virtualHeight, activity)
+        // O movimento com o ponteiro preso volta por aqui: o Android entrega o
+        // evento ao view que pediu a captura, não à árvore do guest.
+        frame.capturedPointer = { event -> mouseEvent(event) }
         val hosted = Hosted(hostedInfo(archive), activity, window, frame, request.requestCode)
         session.stack.addLast(hosted)
         try {
@@ -2053,6 +2072,8 @@ class GuestLauncher(private val host: Activity) {
         bars.systemBarsBehavior =
             androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         this.hosted = hosted
+        // O pedido de ponteiro do motor é lido enquanto o mundo está na tela.
+        watchMouseGrab()
         ArmbatLog.i(TAG, "guest activity shown: ${hosted.info.name}")
         // The frame is on screen, so the window can answer input now: it takes
         // the focus it was refused while the archive was loading (see
@@ -2440,6 +2461,9 @@ class GuestLauncher(private val host: Activity) {
      * on it.
      */
     fun pause() {
+        // The active pointer belongs to the game, and a game that is not on
+        // screen must not keep it (see syncMouseGrab).
+        stopWatchingMouseGrab()
         // The client's window is put away with the picture; it is anchored to
         // this activity, so it comes back with it (see resume).
         overlay?.dismiss()
@@ -2489,6 +2513,87 @@ class GuestLauncher(private val host: Activity) {
     private var mouseRemainderX = 0f
     private var mouseRemainderY = 0f
 
+    /** Se o cliente está com o cursor preso (ver [syncMouseGrab]). */
+    private var mouseCaptured = false
+
+    /**
+     * Onde o cursor estava no último evento, em pixels do guest.
+     *
+     * O menu do 1.2.8 se orienta pela posição absoluta que vai no `Mouse::feed`,
+     * e com o ponteiro preso a posição do evento deixa de mudar: a última serve.
+     */
+    private val mouseCursor = intArrayOf(0, 0)
+
+    /**
+     * O pedido de ponteiro do motor, aplicado no Android.
+     *
+     * `AppPlatform::hideMousePointer()` é o `GLFW_CURSOR_DISABLED` do
+     * mcpelauncher: o jogador está no mundo e quer o cursor preso e invisível,
+     * com a posição do mouse deixando de ter significado. `showMousePointer()` é
+     * o contrário -- menu, pausa, fim da partida.
+     *
+     * Aqui quem prende o ponteiro é `View.requestPointerCapture`: o cursor do
+     * sistema some, a posição não anda mais e cada movimento chega como delta
+     * (SOURCE_MOUSE_RELATIVE, em AXIS_RELATIVE_X/Y). O painel do cliente e a
+     * pausa devolvem o ponteiro, porque aí quem precisa do mouse é o Android.
+     */
+    private fun syncMouseGrab() {
+        val wants = GuestNatives.mousePointer()
+        if (wants < 0) {
+            // Sem gancho: o ponteiro fica como o sistema o deixou.
+            return
+        }
+        val hold = wants == 1 && hosted != null && overlay?.isPanelOpen != true &&
+            Lenix.cached(host).mouse
+        if (hold == mouseCaptured) {
+            return
+        }
+        mouseCaptured = hold
+        val frame = hosted?.frame
+        if (frame != null) {
+            if (hold) {
+                frame.requestFocus()
+                frame.requestPointerCapture()
+            } else {
+                frame.releasePointerCapture()
+            }
+        }
+        // Capturar e soltar troca a origem do movimento: um delta entre as duas
+        // seria o salto de um cursor que reapareceu em outro lugar.
+        forgetMouse()
+        ArmbatLog.i(TAG, "input: pointer ${if (hold) "captured" else "released"}")
+    }
+
+    /**
+     * O pedido de ponteiro chega por dentro do jogo, sem evento do Android: ele é
+     * lido enquanto o mundo roda, e antes de cada evento de mouse.
+     */
+    private val grabHandler = android.os.Handler(Looper.getMainLooper())
+
+    private val grabTicker = object : Runnable {
+        override fun run() {
+            if (hosted == null) {
+                return
+            }
+            syncMouseGrab()
+            grabHandler.postDelayed(this, 120)
+        }
+    }
+
+    private fun watchMouseGrab() {
+        grabHandler.removeCallbacks(grabTicker)
+        grabHandler.postDelayed(grabTicker, 120)
+    }
+
+    private fun stopWatchingMouseGrab() {
+        grabHandler.removeCallbacks(grabTicker)
+        if (mouseCaptured) {
+            mouseCaptured = false
+            hosted?.frame?.releasePointerCapture()
+            forgetMouse()
+        }
+    }
+
     /**
      * Um evento do mouse, entregue ao motor pelo caminho nativo dele.
      *
@@ -2512,9 +2617,17 @@ class GuestLauncher(private val host: Activity) {
         }
         val frame = hosted?.frame ?: return false
         val config = Lenix.cached(host)
-        val point = frame.guestPoint(event.x, event.y)
-        val cursorX = point[0].toInt()
-        val cursorY = point[1].toInt()
+        // O pedido de ponteiro é aplicado antes de o evento virar olhar: o
+        // primeiro movimento depois do pedido já chega como delta.
+        syncMouseGrab()
+        val captured = mouseCaptured
+        if (!captured) {
+            val point = frame.guestPoint(event.x, event.y)
+            mouseCursor[0] = point[0].toInt()
+            mouseCursor[1] = point[1].toInt()
+        }
+        val cursorX = mouseCursor[0]
+        val cursorY = mouseCursor[1]
         when (event.actionMasked) {
             // O ponteiro apareceu ou saiu da janela: a posição seguinte não é
             // continuação desta, e um delta calculado aqui seria um salto.
@@ -2532,7 +2645,7 @@ class GuestLauncher(private val host: Activity) {
                 if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
                     return true
                 }
-                val delta = mouseDelta(event, config)
+                val delta = mouseDelta(event, config, captured)
                 // Sem delta o feed ainda leva o cursor, que é o que os menus
                 // usam para saber onde o ponteiro está.
                 return GuestNatives.feedMouse(0, 0, cursorX, cursorY, delta[0], delta[1])
@@ -2567,6 +2680,31 @@ class GuestLauncher(private val host: Activity) {
     }
 
     /**
+     * O deslocamento do evento, em pixels do Android, antes da sensibilidade.
+     *
+     * Um mouse informa o quanto andou em `AXIS_RELATIVE_X/Y`, e é a única fonte
+     * que sobrevive à captura, quando a posição do evento para de mudar. Sem os
+     * eixos, o deslocamento é a diferença de posição desde o evento anterior, e
+     * aí não há referência enquanto o ponteiro está preso (devolve null).
+     */
+    private fun mouseStep(event: MotionEvent, captured: Boolean): FloatArray? {
+        val relX = event.getAxisValue(MotionEvent.AXIS_RELATIVE_X)
+        val relY = event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y)
+        if (relX != 0f || relY != 0f) {
+            return floatArrayOf(relX, relY)
+        }
+        if (captured) {
+            return null
+        }
+        val lastX = mouseX
+        val lastY = mouseY
+        if (lastX.isNaN() || lastY.isNaN()) {
+            return null
+        }
+        return floatArrayOf(event.x - lastX, event.y - lastY)
+    }
+
+    /**
      * O deslocamento desde o evento anterior, em pixels do motor.
      *
      * Devolve zero quando ainda não há referência. A fração que não fecha um
@@ -2574,17 +2712,16 @@ class GuestLauncher(private val host: Activity) {
      * sequência de deltas menores que um pixel, e arredondar cada um deles para
      * zero trava a mira.
      */
-    private fun mouseDelta(event: MotionEvent, config: Lenix.Config): IntArray {
-        val lastX = mouseX
-        val lastY = mouseY
+    private fun mouseDelta(event: MotionEvent, config: Lenix.Config, captured: Boolean): IntArray {
+        val step = mouseStep(event, captured)
         mouseX = event.x
         mouseY = event.y
-        if (lastX.isNaN() || lastY.isNaN()) {
+        if (step == null) {
             return intArrayOf(0, 0)
         }
         val scale = config.mouseSensitivity.coerceIn(1, 10) / 5f
-        val stepX = (event.x - lastX) * scale + mouseRemainderX
-        val stepY = (event.y - lastY) * scale
+        val stepX = step[0] * scale + mouseRemainderX
+        val stepY = step[1] * scale
         val totalY = (if (config.mouseInvertY) -stepY else stepY) + mouseRemainderY
         val dx = stepX.toInt()
         val dy = totalY.toInt()
@@ -2675,6 +2812,9 @@ class GuestLauncher(private val host: Activity) {
         }
         windowFocus(hosted, true)
         hosted.resumed = true
+        // O jogo pode ter continuado com o ponteiro preso enquanto estava fora:
+        // o pedido dele é relido assim que a janela volta.
+        watchMouseGrab()
         if (failure == null) {
             ArmbatLog.i(TAG, "resumed: ${hosted.info.name} in ${since(start)} ms")
         } else {
@@ -2755,6 +2895,7 @@ class GuestLauncher(private val host: Activity) {
     }
 
     fun destroy() {
+        stopWatchingMouseGrab()
         overlay?.dismiss()
         overlay = null
         displayListener?.let { listener ->
