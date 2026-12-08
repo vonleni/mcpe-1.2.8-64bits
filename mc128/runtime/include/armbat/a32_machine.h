@@ -31,8 +31,13 @@ public:
         bool fastmem = true;
         // Guest-visible architecture: ARMv7-A covers the armeabi-v7a target.
         bool enable_vfp = true;
-        // Cycle counting keeps guest time, but it costs host calls per block.
-        bool cycle_counting = true;
+        // Cycle counting is a host call at the end of every translated block
+        // (AddTicks, plus a GetTicksRemaining check in the emitted code), and a
+        // game's inner loops run a lot of small blocks. Off by default: the only
+        // thing that needed the count was the run slice, which is 20 million
+        // ticks, and diagnostics. The container turns it on when asked with
+        // debug.armbat.ticks=1.
+        bool cycle_counting = false;
         // Block linking lets a compiled block jump straight to the next one. It
         // is what makes the JIT a JIT: without it every basic block returns to
         // the dispatcher, and a game's inner loops pay that on every iteration.

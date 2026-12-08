@@ -52,6 +52,14 @@ fechar a distância estrutural:
 | PGO | `ARMBAT_PGO=generate` / `use` | 5–15% com um trace de jogo real | infraestrutura pronta, falta a rodada instrumentada no aparelho |
 | Diff contínuo contra o upstream (`dima-xd/armbat`) | `scripts/` | Cada otimização que o upstream faz chega de graça; hoje o fork divergiu sem um registro do que é local | pendente |
 
+O **tick por bloco** saiu e foi o primeiro ganho medido de verdade: o dynarmic
+emite, no fim de cada bloco traduzido, uma chamada de host (`AddTicks`) mais a
+checagem de fatia. Nada disso paga aluguel — a fatia é de 20 milhões de ticks e
+só os relatórios de diagnóstico usavam o número. Desligado por padrão
+(`debug.armbat.ticks=1` liga de volta), no mesmo APK `-O3`+LTO, no SM-A576B com
+8 chunks: **15,3 ms de CPU por frame e 83,4 FPS com ticks** contra **13,9–14,2 ms
+e 89,5–93,3 FPS sem** — cerca de 9% do trabalho do frame, sem mudar um pixel.
+
 Sobre a page table, o que o código do dynarmic mostra (e que muda a expectativa
 do plano): com `fastmem_pointer` configurado, ele **nunca** consulta a tabela —
 `ShouldFastmem` vem primeiro, e só um site que já deu fault é recompilado para o

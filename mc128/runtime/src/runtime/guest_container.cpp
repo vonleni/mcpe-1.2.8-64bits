@@ -278,7 +278,19 @@ struct GuestContainer::Impl {
         // platform (ART recovers from some of them) instead of ending the
         // process by itself.
         InstallCrashHandler();
-        machine = std::make_unique<A32Machine>(arena);
+        // Cycle counting off: see A32Machine::Config. debug.armbat.ticks=1 turns
+        // it back on for a run that needs guest tick numbers in the log -- the
+        // price is the per-block tick, and the only thing lost besides the log
+        // numbers is the bound on a static initializer that never returns
+        // (SetTickBudget is a no-op without ticks).
+        A32Machine::Config machine_config;
+        {
+            char value[92] = {};
+            const bool ticks = ::__system_property_get("debug.armbat.ticks", value) > 0 &&
+                               value[0] == '1';
+            machine_config.cycle_counting = ticks;
+        }
+        machine = std::make_unique<A32Machine>(arena, machine_config);
         SetCrashMachine(machine.get());
         machine->SetSp(kMainStackAddr + kMainStackSize - 64);
         machine->SetReturnTrap(kTrapAddr);

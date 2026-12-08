@@ -82,6 +82,12 @@ propriedade, `profile` fica `none` e o caminho quente não lê relógio nenhum.
   pergunta.
 - O staging de upload vem de um bloco reaproveitado por thread, em vez de uma
   alocação na arena (com lock e mapeamento de páginas) por mip level.
+- `-O3` com LTO thin no container e no dynarmic (`-ParmbatOptimize=OFF`
+  reproduz o build antigo, para A/B), e PGO pronto
+  (`ARMBAT_PGO=generate`/`use`) para a rodada instrumentada no aparelho.
+- Tick por bloco desligado: o JIT não chama mais o host no fim de cada bloco só
+  para contar tempo. No SM-A576B, 8 chunks, mesmo APK: 13,9–14,2 ms de CPU por
+  frame e 89,5–93,3 FPS, contra 15,3 ms e 83,4 FPS com o tick ligado.
 - A thread que apresenta pede prioridade de exibição uma vez, no primeiro swap.
   Sem perfil medido ainda, o efeito é desconhecido: nos aparelhos em que o limite
   de `nice` do processo permite, reduz jitter; onde não permite, a chamada é
