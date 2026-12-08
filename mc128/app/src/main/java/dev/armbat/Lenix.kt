@@ -296,6 +296,30 @@ object LenixKeys {
  * panel keeps the previous count and the elapsed time, so the rate is the
  * difference between two ticks and never a value the emulator made up.
  */
+/**
+ * Cliques e tempo de sessão, para os mods CPS e cronômetro.
+ *
+ * O clique entra pelo mesmo caminho do toque que o jogo recebe: quem encaminha
+ * avisa aqui, e o HUD lê. Nada de amostrar o passado.
+ */
+object LenixClicks {
+    private val times = ArrayDeque<Long>()
+    val sessionStart = SystemClock.elapsedRealtime()
+
+    fun click() {
+        val now = SystemClock.elapsedRealtime()
+        times.addLast(now)
+        while (times.isNotEmpty() && now - times.first() > 1000) {
+            times.removeFirst()
+        }
+    }
+
+    /** Cliques no último segundo. */
+    fun perSecond(): Int = times.size
+
+    fun sessionSeconds(): Long = (SystemClock.elapsedRealtime() - sessionStart) / 1000
+}
+
 class LenixStats {
     private var lastSwaps = -1L
     private var lastAt = 0L

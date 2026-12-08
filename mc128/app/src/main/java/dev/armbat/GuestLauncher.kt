@@ -2515,6 +2515,9 @@ class GuestLauncher(private val host: Activity) {
         if (overlay?.isPanelOpen == true) {
             return false
         }
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            LenixClicks.click()
+        }
         return GuestNatives.motion(event)
     }
 

@@ -643,6 +643,11 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             if (config.hudTemp) parts += String.format("%.0f°C", stats.batteryTempC)
             if (config.hudBattery) parts += "${batteryPercent()}%"
             if (config.hudInfo) parts += panelInfo()
+            if (LenixMods.enabled(context, "cps")) parts += "CPS ${LenixClicks.perSecond()}"
+            if (LenixMods.enabled(context, "stopwatch")) {
+                val seconds = LenixClicks.sessionSeconds()
+                parts += String.format("%d:%02d", seconds / 60, seconds % 60)
+            }
             hudText.text = if (config.hudCompact) {
                 parts.joinToString("  ·  ")
             } else {
@@ -717,6 +722,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             2 -> screenTab()
             3 -> inputTab()
             4 -> appearanceTab()
+            5 -> modsTab()
             else -> aboutTab()
         }
 
@@ -1091,6 +1097,32 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         content.addView(subtitle("O botão é a única entrada do menu: o HUD não recebe toque fora do modo de mover."))
     }
 
+    /**
+     * O catálogo, como página própria.
+     *
+     * Cada linha diz o que o mod faz e de onde ele tira o número: os que só usam
+     * a sobreposição acendem agora; os que esperam endereço no mapa do Ghidra
+     * aparecem apagados e com a razão à vista, para ninguém achar que estão
+     * quebrados.
+     */
+    private fun modsTab() {
+        content.addView(subtitle(LenixMods.summary()))
+        LenixMods.ALL.groupBy { it.group }.forEach { (group, mods) ->
+            content.addView(group(group, mods.map { mod ->
+                if (mod.ready) {
+                    switchRow(mod.name, mod.description, LenixMods.enabled(context, mod.id)) { on ->
+                        LenixMods.setEnabled(context, mod.id, on)
+                        refreshHud()
+                    }
+                } else {
+                    switchRow(mod.name, "${mod.description} · espera o mapa de símbolos", false) {
+                        note("este depende de um endereço no jogo, ainda não mapeado")
+                    }
+                }
+            }))
+        }
+    }
+
     private fun aboutTab() {
         content.addView(group("Cliente", listOf(
             subtitle("Lenix Client ${Lenix.VERSION}"),
@@ -1422,7 +1454,9 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
         /** Ritmos de atualização do HUD, em milissegundos. */
         private val HUD_INTERVALS = intArrayOf(250, 500, 1000)
-        private val TABS = arrayOf("HUD", "Desempenho", "Tela", "Entrada", "Aparência", "Sobre")
+        private val TABS = arrayOf(
+            "HUD", "Desempenho", "Tela", "Entrada", "Aparência", "Mods", "Sobre",
+        )
 
         /** Os endereços da aba Sobre. */
         private const val LINK_LENI_DISCORD = "https://dsc.gg/leni"
