@@ -21,6 +21,7 @@
 #include <android/log.h>
 
 #include "armbat/log.h"
+#include "armbat/stats.h"
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/futex.h>
@@ -1094,6 +1095,36 @@ bool GuestKernel::Prepare(std::string* error) {
     return true;
 }
 
+// Which bucket a syscall's time goes in. Only the calls that can wait are named;
+// everything else shares one, which is enough to tell a load that waited from one
+// that computed.
+armbat::stats::SyscallBucket& SyscallBucketFor(std::uint32_t number) {
+    using armbat::stats::syscall_buckets;
+    std::size_t index = sizeof(armbat::stats::syscall_buckets) /
+                            sizeof(armbat::stats::syscall_buckets[0]) -
+                        1;  // "other"
+    switch (number) {
+        case kSysFutex: index = 0; break;
+        case kSysRead: index = 1; break;
+        case kSysReadv: index = 1; break;
+        case kSysPread64: index = 2; break;
+        case kSysWrite: index = 3; break;
+        case kSysWritev: index = 3; break;
+        case kSysIoctl: index = 4; break;
+        case kSysMmap2: index = 5; break;
+        case kSysMprotect: index = 6; break;
+        case kSysGetdents64: index = 7; break;
+        case kSysNanosleep: index = 8; break;
+        case kSysClockNanosleep: index = 8; break;
+        case kSysPoll: index = 9; break;
+        case kSysPpoll: index = 9; break;
+        case kSysEpollWait: index = 10; break;
+        case kSysEpollPwait: index = 10; break;
+        default: break;
+    }
+    return syscall_buckets[index];
+}
+
 bool GuestKernel::Handle(std::uint32_t svc, A32Machine& machine) {
     if (svc != kSyscallSvc) {
         return false;
@@ -1137,8 +1168,24 @@ bool GuestKernel::Handle(std::uint32_t svc, A32Machine& machine) {
     // Named for the watchdog: a handler can wait (futex, epoll, a socket read) and
     // then the thread has to say so, or it reads as idle.
     machine.SetHleCall(SyscallLabelOrNumber(number));
+    // Timed around the handler, which is where a wait happens. An SVC never
+    // becomes an import, so without this a load parked in futex or reading a file
+    // in small pieces has no line in the log at all.
+    const bool timing = armbat::stats::stall_timing.load(std::memory_order_relaxed);
+    const auto started = timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
     const std::int32_t result = number >= kArmNrBase ? DispatchPrivate(number, args)
                                                      : Dispatch(number, args);
+    if (timing) {
+        const std::uint64_t elapsed = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() -
+                                                                 started)
+                .count());
+        armbat::stats::thread_syscall_ns += elapsed;
+        armbat::stats::thread_syscall_calls += 1;
+        armbat::stats::SyscallBucket& bucket = SyscallBucketFor(number);
+        bucket.ns.fetch_add(elapsed, std::memory_order_relaxed);
+        bucket.calls.fetch_add(1, std::memory_order_relaxed);
+    }
     machine.SetHleCall(nullptr);
     machine.SetReg(0, static_cast<std::uint32_t>(result));
 

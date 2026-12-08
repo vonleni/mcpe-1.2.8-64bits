@@ -112,6 +112,11 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
   `texto novo` = compilações de texto que a sessão ainda não tinha compilado. A
   diferença para `compiles` é material construído de novo — o que o cache de
   §2.13 remove.
+- **Sinal de orçamento (ver §2.14):** duas linhas a mais por stall:
+  ```
+  gfx: budget <gap> ms: guest <ms>, import <ms>/<chamadas>, gl <ms>/<chamadas>, sys <ms>/<chamadas>, jit <ms>
+  sys: <syscall>=<ms>/<chamadas> ...
+  ```
 - **Status:** rodando; números de 08/12 registrados abaixo.
 
 ### 2.8 Cache de assets e de listagem de diretório
@@ -250,6 +255,40 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
   tem o que salvar (aí o ganho teria de vir de cache de programa binário, que é
   outro risco).
 
+### 2.14 Orçamento do stall de load
+
+- **Pergunta:** o stall de load medido é de 7,4–7,8 s; `AAssetManager_open` explica
+  1,2–2,1 s e shader ~0,14 s. O que é o resto?
+- **O que o código mostrava (as três cegueiras):**
+  1. `HleRegistry::Call` devolve **antes** do bloco de perfil quando
+     `RenderQueue::Active()` — ou seja, **todo** o trabalho de GL feito na thread
+     de render (upload de textura, `glTexImage2D` do atlas, buffers) não entrava em
+     nenhuma contagem.
+  2. Syscall não é import: SVC é tratado em `GuestKernel::Handle` e não passa pelo
+     registro HLE. `futex`, `read`/`pread64` do level, `getdents64`, `nanosleep`
+     ficavam invisíveis.
+  3. A tabela de imports era **amostrada 1 em 16** e truncada nas **8 primeiras**
+     linhas: o total da cauda longa não aparecia em lugar nenhum, e o número por
+     import era estimativa (`×16`), não medição.
+- **Mudou:** contabilização do orçamento na própria thread que troca o buffer
+  (`thread_import_ns`, `thread_render_ns`, `thread_syscall_ns`), sem amostragem, e
+  buckets por syscall (`stats::syscall_buckets`). O que sobra do gap vira `guest`.
+- **Como ler** (`gfx: budget`):
+  | Dominante | Significa | Onde atacar |
+  |---|---|---|
+  | `guest` | código do jogo rodando no JIT: geração de mundo, meshing, JSON/PNG | velocidade do JIT / tradução / núcleos (não é container) |
+  | `gl` | uploads e montagem de buffers na thread de render | caminho de textura (`glTexImage2D`, formato, mipmap) |
+  | `sys` futex | o load está esperando outra thread do próprio jogo | estrutura de threads do engine, não há o que otimizar do nosso lado |
+  | `sys` read/pread64 | leitura de arquivos do mundo em pedaços pequenos | buffer de leitura do kernel/libc do guest |
+  | `import` | chamadas de plataforma (assets, EGL, JNI) | já medido em §2.8/§2.9 |
+- **Cuidados:** `sys` e `import` podem se sobrepor se um handler de import fizer
+  syscall na thread do guest; `guest` é calculado como resto e nunca fica negativo
+  (satura em 0). O `jit` continua sendo global, não por thread.
+- **Critério de aceite:** num load, as três parcelas somadas mais `jit` devem
+  chegar perto do `gap` (o `guest` é o resto), e a linha `sys:` deve dizer em qual
+  syscall o carregamento esperou.
+- **Status:** instrumentação pronta, build verde, não medida no aparelho.
+
 ---
 
 ## 3. Fila de código (sem aparelho)
@@ -264,6 +303,7 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
 | 6 | ~~Shim `libGLESv3.so`~~ | `runtime/CMakeLists.txt`, `guest_sysroot.cpp`, `elf32_loader.cpp` | **feito** — gerado do stub do NDK e embutido (§2.11) |
 | 7 | ~~Fila de input só com a primeira janela~~ | `guest_container.cpp` (`SetNativeWindow`) | **feito** — um callback 11 por lançamento (§2.12) |
 | 8 | ~~Custo de shader no load (144–192 compilações)~~ | `guest_gles.cpp` | **feito** — contagem exata + texto aprendido aplicado no `glShaderSource` (§2.13); falta medir |
+| 9 | ~~O que domina o stall além de assets e shaders~~ | `hle.cpp`, `guest_kernel.cpp` | **feito** — orçamento por thread (import/gl/sys/guest) e buckets de syscall (§2.14); falta medir |
 
 Itens 4–8 entram aqui de novo, um por um, com o sinal que os prova.
 
@@ -288,6 +328,7 @@ erro em vez de seguir com um build que não corresponde ao código.
 | B | A/B da page table | mesma bancada, com e sem `debug.armbat.pagetable=1` |
 | C | A/B de `-O3`/LTO/PGO | mesma bancada, `-ParmbatOptimize=OFF` como controle |
 | D | Tempo de tradução real no load | `gfx: stall ... (jit ... insn, ... ms)` com `pcsample=1` |
+| F | Orçamento do stall: quanto é guest, gl, sys | `gfx: budget` + `sys:` (§2.14) |
 | E | Zerar as props ao fim de cada sessão | `debug.armbat.profile`, `.pcsample`, `.pagetable`, `.ticks` |
 
 ---

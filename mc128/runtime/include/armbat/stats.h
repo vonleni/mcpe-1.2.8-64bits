@@ -52,4 +52,36 @@ inline std::atomic<std::uint64_t> shader_recompiles{0};
 // program it belongs to links on the first try.
 inline std::atomic<std::uint64_t> shader_prewritten{0};
 
+// Set with the other timing flags. Same reasoning as translation_timing: a normal
+// run pays one predictable branch and never reads a clock.
+inline std::atomic<bool> stall_timing{false};
+
+// The load stall is a gap between two buffer swaps, so only what the thread that
+// swapped did can add up to it. These are that thread's own totals: the same
+// import on the loading thread is real work, but it happens beside the gap, not
+// inside it.
+inline thread_local std::uint64_t thread_import_ns = 0;
+inline thread_local std::uint64_t thread_import_calls = 0;
+// Graphics calls handed to the render thread. The profiler returns before timing
+// that path, so a load that uploads textures was completely invisible: this is
+// where those seconds are.
+inline thread_local std::uint64_t thread_render_ns = 0;
+inline thread_local std::uint64_t thread_render_calls = 0;
+// Inside the guest's kernel syscalls. An SVC is never an import either, so a load
+// parked in futex or reading a file 4 KB at a time shows up nowhere else.
+inline thread_local std::uint64_t thread_syscall_ns = 0;
+inline thread_local std::uint64_t thread_syscall_calls = 0;
+
+// Where the syscall time went, by bucket. Kept by call, not by thread: the point
+// is which call waited, not who made it.
+struct SyscallBucket {
+    const char* name = "other";
+    std::atomic<std::uint64_t> ns{0};
+    std::atomic<std::uint64_t> calls{0};
+};
+inline SyscallBucket syscall_buckets[] = {
+    {"futex"},      {"read"},          {"pread64"},   {"write"},      {"ioctl"},
+    {"mmap2"},      {"mprotect"},      {"getdents64"}, {"nanosleep"}, {"poll"},
+    {"epoll_wait"}, {"clock_gettime"}, {"other"}};
+
 }  // namespace armbat::stats

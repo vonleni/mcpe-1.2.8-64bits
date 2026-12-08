@@ -322,6 +322,7 @@ HleRegistry::HleRegistry(A32Machine& machine, GuestArena& arena, std::uint32_t s
     // The translator counts only while someone is reading the counters.
     armbat::stats::translation_timing.store(profiling_, std::memory_order_relaxed);
     armbat::stats::asset_timing.store(profiling_, std::memory_order_relaxed);
+    armbat::stats::stall_timing.store(profiling_, std::memory_order_relaxed);
     // Phase 3 of the render plan: when the EGL context moves to the render
     // thread, the queue runs handlers through the same table lookup Dispatch
     // uses. Installed once, before any handoff.
@@ -782,22 +783,42 @@ bool HleRegistry::DispatchIndex(std::uint32_t index, A32Machine& machine) {
         // blocked meanwhile, so the machine registers the handler writes are
         // not in use by two threads.
         if (RenderQueue::Instance().Active()) {
-            RenderQueue::Instance().Run(index, call);
+            // This path returned before the profiler was ever reached, so every
+            // texture upload and buffer build a load does on the render thread had
+            // no line in the log. Its own counter is the only thing that measures
+            // it, and it is the waiting thread's time, which is what a stall is.
+            if (profiling_) {
+                const auto started = std::chrono::steady_clock::now();
+                RenderQueue::Instance().Run(index, call);
+                armbat::stats::thread_render_ns += static_cast<std::uint64_t>(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now() - started)
+                        .count());
+                armbat::stats::thread_render_calls += 1;
+            } else {
+                RenderQueue::Instance().Run(index, call);
+            }
             machine.SetHleCall(nullptr);
             return true;
         }
     }
-    if (profiling_ && index < profile_size_ &&
-        (profile_tick_.fetch_add(1, std::memory_order_relaxed) & 15u) == 0) {
+    if (profiling_) {
+        // Every import is timed while profiling, not one in sixteen: the sampled
+        // table answers "which call is slow", the totals answer "how much of the
+        // stall is the platform at all".
         const auto started = std::chrono::steady_clock::now();
         Invoke(index, call);
-        const auto elapsed =
+        const std::uint64_t elapsed = static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() -
                                                                  started)
-                .count();
-        profile_ns_[index].fetch_add(static_cast<std::uint64_t>(elapsed),
-                                     std::memory_order_relaxed);
-        profile_samples_[index].fetch_add(1, std::memory_order_relaxed);
+                .count());
+        armbat::stats::thread_import_ns += elapsed;
+        armbat::stats::thread_import_calls += 1;
+        if (index < profile_size_ &&
+            (profile_tick_.fetch_add(1, std::memory_order_relaxed) & 15u) == 0) {
+            profile_ns_[index].fetch_add(elapsed, std::memory_order_relaxed);
+            profile_samples_[index].fetch_add(1, std::memory_order_relaxed);
+        }
     } else {
         Invoke(index, call);
     }
@@ -970,6 +991,93 @@ void HleRegistry::ReportStall() const {
                 previous_link_ns = link_ns;
                 previous_recompiles = recompiles;
                 previous_prewritten = prewritten;
+            }
+        }
+        {
+            // The gap is one thread's, so the split is that thread's too: an
+            // import made by the loading thread is real work that happens beside
+            // the stall, not inside it. What is left after imports, render-thread
+            // calls and syscalls is guest code executing -- world generation,
+            // meshing, JSON and PNG decoding -- which no container change can
+            // remove, only make faster.
+            static thread_local std::uint64_t previous_import_ns = 0;
+            static thread_local std::uint64_t previous_import_calls = 0;
+            static thread_local std::uint64_t previous_render_ns = 0;
+            static thread_local std::uint64_t previous_render_calls = 0;
+            static thread_local std::uint64_t previous_syscall_ns = 0;
+            static thread_local std::uint64_t previous_syscall_calls = 0;
+            static thread_local std::uint64_t previous_buckets[16] = {};
+            const std::uint64_t import_ns = armbat::stats::thread_import_ns;
+            const std::uint64_t import_calls = armbat::stats::thread_import_calls;
+            const std::uint64_t render_ns = armbat::stats::thread_render_ns;
+            const std::uint64_t render_calls = armbat::stats::thread_render_calls;
+            const std::uint64_t syscall_ns = armbat::stats::thread_syscall_ns;
+            const std::uint64_t syscall_calls = armbat::stats::thread_syscall_calls;
+            const std::uint64_t measured = (import_ns - previous_import_ns) +
+                                           (render_ns - previous_render_ns) +
+                                           (syscall_ns - previous_syscall_ns);
+            const std::uint64_t gap_ns = static_cast<std::uint64_t>(gap);
+            const std::uint64_t guest_ns = gap_ns > measured ? gap_ns - measured : 0;
+            ARMBAT_LOG_INFO(
+                "Armbat",
+                "gfx: budget %lld ms: guest %llu ms, import %llu ms/%llu, gl %llu ms/%llu, "
+                "sys %llu ms/%llu, jit %llu ms",
+                static_cast<long long>(gap / 1000000),
+                static_cast<unsigned long long>(guest_ns / 1000000),
+                static_cast<unsigned long long>((import_ns - previous_import_ns) / 1000000),
+                static_cast<unsigned long long>(import_calls - previous_import_calls),
+                static_cast<unsigned long long>((render_ns - previous_render_ns) / 1000000),
+                static_cast<unsigned long long>(render_calls - previous_render_calls),
+                static_cast<unsigned long long>((syscall_ns - previous_syscall_ns) / 1000000),
+                static_cast<unsigned long long>(syscall_calls - previous_syscall_calls),
+                static_cast<unsigned long long>(translating / 1000000));
+            previous_import_ns = import_ns;
+            previous_import_calls = import_calls;
+            previous_render_ns = render_ns;
+            previous_render_calls = render_calls;
+            previous_syscall_ns = syscall_ns;
+            previous_syscall_calls = syscall_calls;
+            // Which syscall was waited in, when the window waited in one at all.
+            struct Bucket {
+                std::uint64_t nanoseconds = 0;
+                std::uint64_t calls = 0;
+                const char* name = nullptr;
+            };
+            static thread_local std::uint64_t previous_bucket_calls[16] = {};
+            std::vector<Bucket> buckets;
+            for (std::size_t i = 0;
+                 i < sizeof(armbat::stats::syscall_buckets) /
+                         sizeof(armbat::stats::syscall_buckets[0]);
+                 ++i) {
+                const auto& bucket = armbat::stats::syscall_buckets[i];
+                const std::uint64_t total = bucket.ns.load(std::memory_order_relaxed);
+                const std::uint64_t calls = bucket.calls.load(std::memory_order_relaxed);
+                if (total > previous_buckets[i]) {
+                    buckets.push_back({total - previous_buckets[i], calls - previous_bucket_calls[i],
+                                       bucket.name});
+                }
+                previous_buckets[i] = total;
+                previous_bucket_calls[i] = calls;
+            }
+            if (!buckets.empty()) {
+                std::sort(buckets.begin(), buckets.end(), [](const Bucket& left, const Bucket& right) {
+                    return left.nanoseconds > right.nanoseconds;
+                });
+                if (buckets.size() > 4) {
+                    buckets.resize(4);
+                }
+                std::string text;
+                for (const Bucket& bucket : buckets) {
+                    if (!text.empty()) {
+                        text += ' ';
+                    }
+                    text += bucket.name;
+                    text += '=';
+                    text += std::to_string(bucket.nanoseconds / 1000000);
+                    text += "ms/";
+                    text += std::to_string(bucket.calls);
+                }
+                ARMBAT_LOG_INFO("Armbat", "sys: %s", text.c_str());
             }
         }
         ARMBAT_LOG_INFO("Armbat", "gfx: stall %lld ms (jit %llu insn, %llu ms): %s",
