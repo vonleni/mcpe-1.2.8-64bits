@@ -46,8 +46,11 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
 - **Mudou:** a thread principal é presa ao cluster de maior desempenho.
 - **Sinal:** `eglSwapBuffers` sem quedas periódicas; `top -H` no processo `:guest`
   mostrando as threads nos núcleos grandes.
-- **Status:** base feita; **falta** validar em SoC big.LITTLE diferente (Exynos 1580
-  é o único medido). *aparelho*.
+- **Status:** base feita. Medido no SM-A576B (s5e8865): o jogo inteiro roda em
+  ~1,2 de 8 núcleos e a thread que apresenta já está num núcleo do cluster rápido,
+  então fixar afinidade não muda o frame nesse aparelho — o gargalo é CPU de um
+  núcleo só (§2.19). Continua valendo para SoC em que o escalonador deixe a thread
+  cair num núcleo pequeno; **falta** validar em big.LITTLE diferente. *aparelho*.
 
 ### 2.3 Page table inline do JIT (L1)
 
@@ -409,6 +412,37 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
   com a escala antiga na mesma porcentagem.
 - **Status:** compilado; **não medido no aparelho**.
 
+
+### 2.19 Instrumentação fora do caminho do frame (e o que ela mentia)
+
+- **Mudou:** o orçamento do `gfx: stall` passou a descrever o mesmo intervalo que
+  o gap que ele reporta, os buckets de syscall passaram a ser **por thread**, e o
+  log por chamada de EGL deixou de pagar mutex, mapa e montagem de string quando o
+  nível de log não pede Debug. O scaffolding do ANGLE (`host_gl`) foi removido:
+  era caminho de driver que, com GL em 0–4 ms por frame, não muda gargalo nenhum.
+- **O que estava errado antes:** os instantâneos de `import/tex/sys` só eram
+  atualizados quando havia stall, então o delta cobria segundos; e os buckets de
+  syscall eram uma tabela global, somando as threads de carregamento. Foi assim
+  que o log mostrou `gfx: budget 222 ms ... import 1974 ms/743218, sys 1299 ms` e
+  `sys: futex=67495ms/210` dentro de um frame de 857 ms.
+- **Sinal:** a soma dos componentes de `gfx: budget` tem de dar o gap
+  (`budget 142 ms: guest 134, import 6, gl 0, sys 2`), e nenhum `sys:` pode passar
+  do gap.
+- **Pesado, para nunca deixar ligado em uso normal:** `debug.armbat.pcsample=1`
+  força `enable_cycle_counting` no Dynarmic (contagem de ciclos por bloco) para
+  poder amostrar PC; `debug.armbat.profile=1` paga um relógio por import para
+  preencher os buckets. Os dois são de diagnóstico.
+- **Medição no aparelho (SM-A576B, 2026-12-08), build limpo e props em zero:**
+  `./scripts/bench.sh 30 --settle 100 --samples 2 --label limpo` →
+  63,6 FPS / 37,8 ms de CPU por frame (amostra 1, mundo ainda fazendo streaming) e
+  75,5 FPS / 18,7 ms de CPU por frame (amostra 2).
+- **Diagnóstico que sobrou desta sessão:** o frame é **um núcleo só** de código do
+  guest (`budget 143 ms: guest 138`) com o processo inteiro em ~1,2 de 8 núcleos;
+  GL responde por 0–4 ms. Afinidade de cluster, invalidação de depth/stencil,
+  upscale e troca de driver não podem mover esse custo — o alvo real é o tempo de
+  CPU do guest (L4).
+- **Status:** medido no aparelho.
+
 ---
 
 ## 3. Fila de código (sem aparelho)
@@ -468,7 +502,7 @@ citados):
 |---|---|---|
 | L1 — paridade com o ZettaBridge (page table, flags, PGO, diff upstream) | implementado, falta medir | `PLAN-PERFORMANCE.md` |
 | L2 — onde a thread roda (afinidade por cluster) | base feita, falta tuning por SoC | idem |
-| L3 — ANGLE: GLES 3.0 sobre Vulkan | não começou | idem |
+| L3 — ANGLE: GLES 3.0 sobre Vulkan | encanamento feito e **removido**: com GL em 0–4 ms por frame neste aparelho, trocar de driver não muda o gargalo; volta no dia em que a GPU for o limite | idem |
 | L4 — AOT das funções quentes ("recompilação estática" aplicada ao jogo) | não começou; precisa do perfil com símbolos fechado | idem |
 | L5 — LOD e algoritmos no binário | não começou | idem |
 | L6 — apresentação: upscale espacial **feito** (§2.18), falta medir; frame gen não começou | falta medir | idem |

@@ -75,6 +75,14 @@ GuestHeap* g_heap = nullptr;
 GuestMemory* g_memory = nullptr;
 
 void Log(const std::string& line) {
+    // This path is reached once per frame through eglMakeCurrent, and with the
+    // log at Info the record below drops it. Bailing out here keeps the mutex and
+    // the name map off the frame path for a message nobody would read. Only the
+    // file filter is consulted: a logcat set to Debug on its own is a developer
+    // setup, and it is the file that the tests read.
+    if (armbat::LogFileLevel() > armbat::LogLevel::Debug) {
+        return;
+    }
     // Per-call platform logging is a trace, not a feature. An engine asks for
     // EGL config attributes thousands of times while it picks a configuration
     // and again on every frame, and the guest's own log shares the container's
@@ -2520,9 +2528,11 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
             image::CurrentSurface(draw);
             image::CurrentContext(context);
         }
-        Log("eglMakeCurrent(display=" + std::to_string(call.Arg(0)) + " draw=" +
-            std::to_string(call.Arg(1)) + " read=" + std::to_string(call.Arg(2)) + " context=" +
-            std::to_string(call.Arg(3)) + ") -> " + std::to_string(result));
+        if (armbat::LogFileLevel() <= armbat::LogLevel::Debug) {
+            Log("eglMakeCurrent(display=" + std::to_string(call.Arg(0)) + " draw=" +
+                std::to_string(call.Arg(1)) + " read=" + std::to_string(call.Arg(2)) +
+                " context=" + std::to_string(call.Arg(3)) + ") -> " + std::to_string(result));
+        }
         call.Return(static_cast<std::uint32_t>(result));
     });
     registry.Add("eglSwapBuffers", [](HleCall& call) {
