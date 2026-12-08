@@ -25,6 +25,7 @@
 #include "armbat/guest_modules.h"
 #include "armbat/hle.h"
 #include "armbat/handles.h"
+#include "armbat/lenix.h"
 #include "armbat/stats.h"
 #include "armbat/image_enhance.h"
 
@@ -2017,6 +2018,8 @@ void CountDraw(std::uint64_t vertices, bool executed) {
         return;
     }
     g_draws_vertices.fetch_add(vertices, std::memory_order_relaxed);
+    // The menu limiter classifies a frame by how much geometry it submitted.
+    armbat::lenix::NoteDraw(vertices);
     const std::uint64_t executed_so_far =
         g_draws_executed.fetch_add(1, std::memory_order_relaxed) + 1;
     if (executed_so_far % 600 == 0) {
@@ -3937,6 +3940,7 @@ void RegisterGlesFunctions(HleRegistry& registry) {
         static const auto function =
             Gl<void (*)(unsigned int, int, int, int)>("glDrawArraysInstanced");
         if (function != nullptr) {
+            armbat::lenix::NoteDraw(static_cast<std::uint64_t>(call.Arg(2)) * call.Arg(3));
             function(call.Arg(0), static_cast<int>(call.Arg(1)),
                      static_cast<int>(call.Arg(2)), static_cast<int>(call.Arg(3)));
         }
@@ -3946,6 +3950,7 @@ void RegisterGlesFunctions(HleRegistry& registry) {
             Gl<void (*)(unsigned int, int, unsigned int, const void*, int)>(
                 "glDrawElementsInstanced");
         if (function != nullptr) {
+            armbat::lenix::NoteDraw(static_cast<std::uint64_t>(call.Arg(2)) * call.Arg(4));
             function(call.Arg(0), static_cast<int>(call.Arg(1)), call.Arg(2),
                      reinterpret_cast<const void*>(static_cast<std::uintptr_t>(call.Arg(3))),
                      static_cast<int>(call.Arg(4)));

@@ -68,6 +68,11 @@ object Lenix {
         // Fixar esse thread no cluster mais rápido vale mais que qualquer
         // micro-otimização, e não mexe em qualidade de imagem.
         val fastCores: Boolean = true,
+        // Menu screens are static and the guest renders them as fast as the panel
+        // allows: the same swaps of heat as a living world, for a picture that
+        // does not change. Zero leaves them uncapped; the world is never paced by
+        // this, only by the limiter above.
+        val menuFps: Int = 30,
         // Screen
         val fill: Boolean = true,
         val resolution: Int = 0,
@@ -133,6 +138,7 @@ object Lenix {
             hudInterval = prefs.getInt("hud_interval", defaults.hudInterval),
             hudCompact = prefs.getBoolean("hud_compact", defaults.hudCompact),
             fpsLimit = prefs.getInt("fps_limit", defaults.fpsLimit),
+            menuFps = prefs.getInt("menu_fps", defaults.menuFps),
             vsync = prefs.getBoolean("vsync", defaults.vsync),
             priority = prefs.getInt("priority", defaults.priority),
             fastCores = prefs.getBoolean("fast_cores", defaults.fastCores),
@@ -172,6 +178,7 @@ object Lenix {
             putInt("hud_interval", config.hudInterval)
             putBoolean("hud_compact", config.hudCompact)
             putInt("fps_limit", config.fpsLimit)
+            putInt("menu_fps", config.menuFps)
             putBoolean("vsync", config.vsync)
             putInt("priority", config.priority)
             putBoolean("fast_cores", config.fastCores)
@@ -194,7 +201,13 @@ object Lenix {
     /** Hands the frame-path settings to native. */
     fun push(config: Config) {
         runCatching {
-            GuestNatives.lenix(config.fpsLimit, config.vsync, config.priority, config.fastCores)
+            GuestNatives.lenix(
+                config.fpsLimit,
+                config.vsync,
+                config.priority,
+                config.fastCores,
+                config.menuFps,
+            )
         }
     }
 

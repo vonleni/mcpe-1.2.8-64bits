@@ -15,6 +15,13 @@ namespace armbat::lenix {
 namespace {
 
 std::atomic<int> g_fps_limit{0};
+std::atomic<int> g_menu_fps{0};
+
+// What the frame being built has submitted so far, for the menu classification:
+// a menu is a handful of quads, a world frame is the terrain underneath it.
+std::atomic<std::uint64_t> g_frame_vertices{0};
+std::atomic<std::uint64_t> g_frame_draws{0};
+
 std::atomic<bool> g_vsync{true};
 std::atomic<int> g_priority{-4};
 std::atomic<bool> g_fast_cores{true};
@@ -23,6 +30,14 @@ std::atomic<std::uint64_t> g_swaps{0};
 // Every CPU the kernel can describe. SoCs with more than 32 cores do not run
 // this game, and a fixed array keeps the swap path free of allocation.
 constexpr int kMaxCpus = 32;
+
+// What a menu frame looks like, against what a world frame looks like. MCPE draws
+// tens of thousands of vertices per world frame and a few hundred per menu, so the
+// thresholds sit far from both: a wrong answer leaves a menu uncapped rather than
+// capping the world, and the log line in PaceFrame prints the numbers that decided
+// it when a frame is anywhere near the line.
+constexpr std::uint64_t kMenuVertices = 4096;
+constexpr std::uint64_t kMenuDraws = 512;
 
 long ReadLong(const char* path) {
     FILE* file = std::fopen(path, "re");
@@ -206,14 +221,56 @@ std::uint64_t Swaps() { return g_swaps.load(std::memory_order_relaxed); }
 
 void CountSwap() { g_swaps.fetch_add(1, std::memory_order_relaxed); }
 
+void SetMenuFpsLimit(int limit) {
+    g_menu_fps.store(std::clamp(limit, 0, 240), std::memory_order_relaxed);
+    g_frame_vertices.store(0, std::memory_order_relaxed);
+    g_frame_draws.store(0, std::memory_order_relaxed);
+}
+
+int MenuFpsLimit() { return g_menu_fps.load(std::memory_order_relaxed); }
+
+void NoteDraw(std::uint64_t vertices) {
+    if (g_menu_fps.load(std::memory_order_relaxed) == 0) {
+        return;
+    }
+    g_frame_vertices.fetch_add(vertices, std::memory_order_relaxed);
+    g_frame_draws.fetch_add(1, std::memory_order_relaxed);
+}
+
 void PaceFrame() {
     const int limit = g_fps_limit.load(std::memory_order_relaxed);
+    const int menu = g_menu_fps.load(std::memory_order_relaxed);
+    // The frame that was just presented is what classifies this one: the menu
+    // limit only ever lowers the limit, so a world frame keeps the player's own
+    // setting.
+    int effective = limit;
+    if (menu > 0) {
+        const std::uint64_t vertices = g_frame_vertices.exchange(0, std::memory_order_relaxed);
+        const std::uint64_t draws = g_frame_draws.exchange(0, std::memory_order_relaxed);
+        const bool menu_frame = vertices <= kMenuVertices && draws <= kMenuDraws;
+        // The log is the only way to check the classification on the device: it
+        // prints the load of the frame that decided it, so a menu the setting
+        // missed and a world it wrongly caught both show their numbers.
+        static thread_local int last_verdict = -1;
+        const int verdict = menu_frame ? 1 : 0;
+        if (verdict != last_verdict) {
+            last_verdict = verdict;
+            ARMBAT_LOG_INFO("Armbat", "gfx: frame %s (%llu draws, %llu vertices): %s",
+                            menu_frame ? "de menu" : "de mundo",
+                            static_cast<unsigned long long>(draws),
+                            static_cast<unsigned long long>(vertices),
+                            menu_frame ? "limitado pelo menu" : "sem limite de menu");
+        }
+        if (menu_frame) {
+            effective = limit > 0 ? std::min(limit, menu) : menu;
+        }
+    }
     // The swap path is the only caller, so the deadline is a plain local: one
     // thread presents, and a second one would have its own frame budget.
     static thread_local std::int64_t due = 0;
     const std::int64_t now = NowNs();
-    if (limit > 0) {
-        const std::int64_t frame = 1000000000LL / limit;
+    if (effective > 0) {
+        const std::int64_t frame = 1000000000LL / effective;
         if (due != 0 && due > now) {
             std::this_thread::sleep_for(std::chrono::nanoseconds(due - now));
         }

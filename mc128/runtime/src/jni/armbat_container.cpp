@@ -1435,11 +1435,12 @@ Java_dev_armbat_GuestNatives_mouseInput(JNIEnv*, jobject /*self*/, jboolean enab
 // only stores the values; a change is in force from the next presented frame.
 extern "C" JNIEXPORT void JNICALL
 Java_dev_armbat_GuestNatives_lenix(JNIEnv*, jobject /*self*/, jint fps_limit, jboolean vsync,
-                                   jint priority, jboolean fast_cores) {
+                                   jint priority, jboolean fast_cores, jint menu_fps) {
     armbat::lenix::SetFpsLimit(static_cast<int>(fps_limit));
     armbat::lenix::SetVsync(vsync == JNI_TRUE);
     armbat::lenix::SetPriority(static_cast<int>(priority));
     armbat::lenix::SetFastCores(fast_cores == JNI_TRUE);
+    armbat::lenix::SetMenuFpsLimit(static_cast<int>(menu_fps));
 }
 
 // Presented frames, which is what the HUD turns into FPS: it keeps the previous

@@ -324,6 +324,34 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
   (`glCompressedTexImage2D`/`3D`) ainda não são contadas nesta linha.
 - **Status:** instrumentação e correção prontas, build verde, não medido no aparelho.
 
+### 2.16 Menu a 30 fps
+
+- **Pergunta:** menu é tela parada, mas o jogo a redesenha na taxa do painel — o
+  mesmo calor de um mundo vivo para uma imagem que não muda.
+- **Como decide:** cada quadro apresentado é classificado pelo que ele desenhou,
+  somado no próprio caminho dos draws (`lenix::NoteDraw`, chamado pelo
+  `CountDraw` do `guest_gles.cpp`). Frame de menu ≤ 4096 vértices e ≤ 512 draws;
+  frame de mundo em MCPE passa de dezenas de milhares de vértices.
+- **O que faz:** só quando o quadro é de menu o limite efetivo cai para
+  `menuFps` (30 por padrão), e nunca abaixo do limite global se ele já for menor.
+  Frame de mundo continua exatamente na taxa do jogador — o limite de menu só
+  **diminui**, nunca aumenta nem impõe taxa à cena.
+- **Onde mexe:** `lenix::PaceFrame()` depois do swap (mesma espera que o limite
+  global já usava); nenhum trabalho é adicionado ao frame além de dois `atomic`
+  no caminho dos draws, e só enquanto o limite de menu estiver armado.
+- **Onde se ajusta:** painel do cliente → aba Desempenho → **"Menu a 30 fps"**
+  (`Lenix.Config.menuFps`, 0 = desligado; o JNI `GuestNatives.lenix` leva o valor).
+- **Como conferir no log** (uma linha por troca de veredito, com os números que a
+  decidiram):
+  ```
+  gfx: frame de menu (37 draws, 812 vertices): limitado pelo menu
+  gfx: frame de mundo (214 draws, 41820 vertices): sem limite de menu
+  ```
+- **Cuidado conhecido:** um frame de mundo muito vazio (só céu, por exemplo) pode
+  cair abaixo do limiar e ser limitado a 30. Se isso acontecer, a linha acima
+  mostra a contagem real: desligue a opção e anote o número no item da §4.
+- **Status:** pronto e compilado; **não medido no aparelho**.
+
 ---
 
 ## 3. Fila de código (sem aparelho)
@@ -366,6 +394,7 @@ erro em vez de seguir com um build que não corresponde ao código.
 | D | Tempo de tradução real no load | `gfx: stall ... (jit ... insn, ... ms)` com `pcsample=1` |
 | F | Orçamento do stall: quanto é guest, gl, sys | `gfx: budget` + `sys:` (§2.14) |
 | G | Upload de textura: container ou driver | `tex: ... container ... driver ...` (§2.15) |
+| H | Menu a 30 fps: o veredito acerta menu e mundo | `gfx: frame de menu/de mundo ...` (§2.16) |
 | E | Zerar as props ao fim de cada sessão | `debug.armbat.profile`, `.pcsample`, `.pagetable`, `.ticks` |
 
 ---

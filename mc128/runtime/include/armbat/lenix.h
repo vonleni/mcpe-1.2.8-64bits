@@ -44,4 +44,18 @@ void CountSwap();
 // Sleeps whatever is left of the current frame's budget, if a limit is set.
 void PaceFrame();
 
+// A second limiter that only applies to what is not the world.
+//
+// A menu is a static screen and the guest renders it as fast as the display
+// allows -- the same 60 swaps of heat a living world costs, for a picture that
+// does not change. A frame whose whole draw load is UI-sized is paced to this
+// limit; a world frame is never touched, so the game's own frame rate is not
+// changed by this setting. Zero disables it.
+void SetMenuFpsLimit(int limit);
+int MenuFpsLimit();
+
+// One executed draw, reported by the graphics layer so the classification above
+// has something to look at. Only counted while a menu limit is set.
+void NoteDraw(std::uint64_t vertices);
+
 }  // namespace armbat::lenix

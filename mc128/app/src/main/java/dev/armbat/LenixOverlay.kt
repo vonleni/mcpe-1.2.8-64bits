@@ -663,6 +663,14 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             arrayOf("Livre", "30", "45", "60", "90", "120", "144"),
             Lenix.LIMITS.indexOf(config.fpsLimit).coerceAtLeast(0),
         ) { index -> update(config.copy(fpsLimit = Lenix.LIMITS[index])) })
+        content.addView(switchRow(
+            "Menu a 30 fps",
+            "Menu e telas paradas a 30 fps; o mundo não é afetado",
+            config.menuFps > 0,
+        ) { on ->
+            update(config.copy(menuFps = if (on) 30 else 0))
+            note(if (on) "aplica no próximo quadro" else "menu volta a rodar livre")
+        })
         content.addView(divider())
         content.addView(switchRow("VSync", "Sincroniza com o painel (menos rasgos, mais atraso)", config.vsync) {
             update(config.copy(vsync = it))

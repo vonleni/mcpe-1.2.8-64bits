@@ -244,10 +244,18 @@ internal object GuestNatives {
     /**
      * Lenix Client's frame-path settings: the rate the container paces to (zero
      * for "livre"), whether the swap follows vsync, the process priority, and
-     * whether the presenting thread is pinned to the fastest cluster. Read as
-     * atomics on the swap path, so a change applies from the next frame.
+     * whether the presenting thread is pinned to the fastest cluster, and the rate
+     * a menu frame is paced to (zero for "sem limite de menu"; the world keeps the
+     * rate above). Read as atomics on the swap path, so a change applies from the
+     * next frame.
      */
-    external fun lenix(fpsLimit: Int, vsync: Boolean, priority: Int, fastCores: Boolean)
+    external fun lenix(
+        fpsLimit: Int,
+        vsync: Boolean,
+        priority: Int,
+        fastCores: Boolean,
+        menuFps: Int,
+    )
 
     /** Frames the container has presented since the process started. */
     external fun swaps(): Long
