@@ -112,9 +112,11 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
   `texto novo` = compilações de texto que a sessão ainda não tinha compilado. A
   diferença para `compiles` é material construído de novo — o que o cache de
   §2.13 remove.
-- **Sinal de orçamento (ver §2.14):** duas linhas a mais por stall:
+- **Sinal de orçamento (ver §2.14 e §2.15):** linhas a mais por stall:
   ```
   gfx: budget <gap> ms: guest <ms>, import <ms>/<chamadas>, gl <ms>/<chamadas>, sys <ms>/<chamadas>, jit <ms>
+  gfx: imports <ms>/<chamadas> (included in import)
+  tex: <n> uploads <KB> KB: container <ms>, driver <ms>
   sys: <syscall>=<ms>/<chamadas> ...
   ```
 - **Status:** rodando; números de 08/12 registrados abaixo.
@@ -260,10 +262,12 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
 - **Pergunta:** o stall de load medido é de 7,4–7,8 s; `AAssetManager_open` explica
   1,2–2,1 s e shader ~0,14 s. O que é o resto?
 - **O que o código mostrava (as três cegueiras):**
-  1. `HleRegistry::Call` devolve **antes** do bloco de perfil quando
-     `RenderQueue::Active()` — ou seja, **todo** o trabalho de GL feito na thread
-     de render (upload de textura, `glTexImage2D` do atlas, buffers) não entrava em
-     nenhuma contagem.
+  1. Quando a ponte de render está ativa, `HleRegistry::Call` devolve **antes** do
+     bloco de perfil: todo o trabalho entregue à fila de render (upload de
+     textura, buffers) não entrava em nenhuma contagem. A ponte é recusada no
+     aparelho (§ nota em `render_queue.cpp`), então hoje o caminho é direto e os
+     `gl*` caem no total de imports — mas diluídos com assets e JNI, sem linha
+     própria. A linha `gfx: imports` separa os dois.
   2. Syscall não é import: SVC é tratado em `GuestKernel::Handle` e não passa pelo
      registro HLE. `futex`, `read`/`pread64` do level, `getdents64`, `nanosleep`
      ficavam invisíveis.
@@ -289,6 +293,37 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
   syscall o carregamento esperou.
 - **Status:** instrumentação pronta, build verde, não medida no aparelho.
 
+### 2.15 Custo de upload de textura
+
+- **Pergunta:** se o orçamento de §2.14 mostrar gráficos dominando, o custo é o
+  driver copiando pixels (não há o que fazer daqui) ou é o container preparando o
+  upload (há)?
+- **Instrumentação:** as quatro chamadas de upload (`glTexImage2D`,
+  `glTexSubImage2D`, `glTexImage3D`, `glTexSubImage3D`) marcam dois tempos por
+  chamada: **container** (tudo antes de o driver ver os pixels — mapear a faixa do
+  guest, empacotar quando ela está fragmentada, o `glPixelStorei` do caminho
+  empacotado) e **driver** (a chamada em si). Também contam uploads e KB.
+  ```
+  tex: 412 uploads 18320 KB: container 96 ms, driver 240 ms
+  ```
+- **O que já foi corrigido por código:** o caminho empacotado alocava um
+  `std::vector` do tamanho da imagem **por upload** (para um atlas de 16 MB:
+  `malloc`, falta de página e `free` na frente da leitura do driver). O estágio
+  passou a ser um bloco por thread reaproveitado (`ImageStaging()`), mesma
+  ideia do `ThreadStagingPool` já existente para buffers. Nada muda no que o
+  driver recebe: mesmos bytes, mesmo layout.
+- **Como ler:**
+  | Resultado | Conclusão |
+  |---|---|
+  | `container` ≪ `driver` | o custo é memória/GPU do driver; otimizar daqui não rende |
+  | `container` comparável a `driver` | há trabalho nosso por upload; o próximo passo é o empacotamento página a página (`ImagePixels`) |
+  | `KB` muito maior que o tamanho dos atlas do pack | o jogo reenvia textura que não mudou; aí sim um cache de upload seria ganho real |
+- **Cuidados:** no caminho empacotado o `~UnpackDefaults` restaura 4
+  `glPixelStorei` **depois** da marca, então eles entram no tempo de `driver` (~µs
+  por upload, desprezível diante do `memcpy`); chamadas comprimidas
+  (`glCompressedTexImage2D`/`3D`) ainda não são contadas nesta linha.
+- **Status:** instrumentação e correção prontas, build verde, não medido no aparelho.
+
 ---
 
 ## 3. Fila de código (sem aparelho)
@@ -304,6 +339,7 @@ já custou uma sessão inteira de "o jogo está travando" (era `pcsample=1`).
 | 7 | ~~Fila de input só com a primeira janela~~ | `guest_container.cpp` (`SetNativeWindow`) | **feito** — um callback 11 por lançamento (§2.12) |
 | 8 | ~~Custo de shader no load (144–192 compilações)~~ | `guest_gles.cpp` | **feito** — contagem exata + texto aprendido aplicado no `glShaderSource` (§2.13); falta medir |
 | 9 | ~~O que domina o stall além de assets e shaders~~ | `hle.cpp`, `guest_kernel.cpp` | **feito** — orçamento por thread (import/gl/sys/guest) e buckets de syscall (§2.14); falta medir |
+| 10 | ~~Custo de upload de textura: container × driver~~ | `guest_gles.cpp` | **feito** — tempo separado por upload, uploads/KB contados e estágio reaproveitado (§2.15); falta medir |
 
 Itens 4–8 entram aqui de novo, um por um, com o sinal que os prova.
 
@@ -329,6 +365,7 @@ erro em vez de seguir com um build que não corresponde ao código.
 | C | A/B de `-O3`/LTO/PGO | mesma bancada, `-ParmbatOptimize=OFF` como controle |
 | D | Tempo de tradução real no load | `gfx: stall ... (jit ... insn, ... ms)` com `pcsample=1` |
 | F | Orçamento do stall: quanto é guest, gl, sys | `gfx: budget` + `sys:` (§2.14) |
+| G | Upload de textura: container ou driver | `tex: ... container ... driver ...` (§2.15) |
 | E | Zerar as props ao fim de cada sessão | `debug.armbat.profile`, `.pcsample`, `.pagetable`, `.ticks` |
 
 ---

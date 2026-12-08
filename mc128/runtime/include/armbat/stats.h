@@ -67,6 +67,20 @@ inline thread_local std::uint64_t thread_import_calls = 0;
 // where those seconds are.
 inline thread_local std::uint64_t thread_render_ns = 0;
 inline thread_local std::uint64_t thread_render_calls = 0;
+// Graphics imports, which on the direct path (the bridge is refused) is where
+// every gl* call is measured. Kept apart from the rest of the imports because
+// "the platform" and "the driver" answer to different fixes: an atlas upload is
+// the driver's memory bandwidth, an AAssetManager_open is our archive walk.
+inline thread_local std::uint64_t thread_graphics_ns = 0;
+inline thread_local std::uint64_t thread_graphics_calls = 0;
+// Texture uploads: what the container did before the driver saw the pixels
+// (staging a fragmented guest range, juggling unpack state) against what the
+// driver's own call cost. Only the first is ours to remove, so a report that
+// does not split them cannot say whether there is anything to fix.
+inline thread_local std::uint64_t thread_texture_container_ns = 0;
+inline thread_local std::uint64_t thread_texture_driver_ns = 0;
+inline thread_local std::uint64_t thread_texture_calls = 0;
+inline thread_local std::uint64_t thread_texture_bytes = 0;
 // Inside the guest's kernel syscalls. An SVC is never an import either, so a load
 // parked in futex or reading a file 4 KB at a time shows up nowhere else.
 inline thread_local std::uint64_t thread_syscall_ns = 0;

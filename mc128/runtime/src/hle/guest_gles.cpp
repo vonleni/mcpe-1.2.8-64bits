@@ -797,6 +797,78 @@ const void* ImagePixels3D(HleCall& call, std::uint32_t address, unsigned width, 
     return packed->data();
 }
 
+// Bytes a guest image occupies at its own pixel layout, ignoring the guest's
+// padding: exactly what the driver reads once the image has been packed.
+std::size_t ImageBytes(unsigned width, unsigned height, unsigned depth, unsigned format,
+                       unsigned type) {
+    const std::size_t pixel = PixelSize(format, type);
+    if (pixel == 0) {
+        return 0;
+    }
+    return pixel * static_cast<std::size_t>(width) * static_cast<std::size_t>(height) *
+           static_cast<std::size_t>(depth == 0 ? 1 : depth);
+}
+
+// The stage a fragmented guest image is packed into. One per thread and reused,
+// for the same reason ThreadStagingPool exists: a fragmented atlas upload used to
+// allocate the whole image, fault its pages in and free it again right before the
+// driver read it. The stage lives only inside the upload that asked for it, so one
+// buffer per thread is enough.
+std::vector<std::byte>& ImageStaging() {
+    static thread_local std::vector<std::byte> staging;
+    staging.clear();
+    return staging;
+}
+
+// Splits a texture upload's cost in two: what the container did before the driver
+// saw the pixels (staging a fragmented guest range page by page, juggling the
+// unpack state) and what the driver's own upload cost. Only the first half can be
+// removed from here, so a number that does not split them cannot say whether there
+// is anything to fix.
+class UploadCost {
+public:
+    UploadCost()
+        : timing_(armbat::stats::stall_timing.load(std::memory_order_relaxed)),
+          enter_(timing_ ? Clock::now() : Clock::time_point()) {}
+
+    // Called immediately before the driver's call, with the bytes it will read.
+    void Driver(std::size_t bytes) {
+        if (!timing_) {
+            return;
+        }
+        bytes_ = bytes;
+        driver_start_ = Clock::now();
+        marked_ = true;
+    }
+
+    ~UploadCost() {
+        if (!timing_) {
+            return;
+        }
+        const auto end = Clock::now();
+        const auto before_driver = marked_ ? driver_start_ : end;
+        armbat::stats::thread_texture_container_ns += static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(before_driver - enter_).count());
+        if (marked_) {
+            armbat::stats::thread_texture_driver_ns += static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(end - driver_start_).count());
+        }
+        armbat::stats::thread_texture_calls += 1;
+        armbat::stats::thread_texture_bytes += bytes_;
+    }
+
+    UploadCost(const UploadCost&) = delete;
+    UploadCost& operator=(const UploadCost&) = delete;
+
+private:
+    using Clock = std::chrono::steady_clock;
+    bool timing_ = false;
+    Clock::time_point enter_;
+    Clock::time_point driver_start_;
+    bool marked_ = false;
+    std::size_t bytes_ = 0;
+};
+
 // A staging block owned by the calling thread.
 //
 // An upload stages the guest's pixels once per mip level, and the arena block
@@ -5212,6 +5284,8 @@ private:
         if (function == nullptr) {
             return;
         }
+        UploadCost cost;
+        const std::size_t bytes = ImageBytes(call.Arg(3), call.Arg(4), 0, call.Arg(6), call.Arg(7));
         PixelStore store;
         std::uint32_t unpack_buffer = 0;
         {
@@ -5220,7 +5294,7 @@ private:
             unpack_buffer = state->unpack_buffer;
         }
         void* pixels = nullptr;
-        std::vector<std::byte> packed;
+        std::vector<std::byte>& packed = ImageStaging();
         if (unpack_buffer != 0) {
             // A bound pixel-unpack buffer turns the argument into an offset; the
             // bytes are already on the GPU and no guest memory is involved.
@@ -5236,11 +5310,13 @@ private:
             }
             pixels = const_cast<void*>(source);
             UnpackDefaults defaults(!packed.empty(), store);
+            cost.Driver(bytes);
             function(call.Arg(0), static_cast<int>(call.Arg(1)), static_cast<int>(call.Arg(2)),
                      static_cast<int>(call.Arg(3)), static_cast<int>(call.Arg(4)),
                      static_cast<int>(call.Arg(5)), call.Arg(6), call.Arg(7), pixels);
             return;
         }
+        cost.Driver(bytes);
         function(call.Arg(0), static_cast<int>(call.Arg(1)), static_cast<int>(call.Arg(2)),
                  static_cast<int>(call.Arg(3)), static_cast<int>(call.Arg(4)),
                  static_cast<int>(call.Arg(5)), call.Arg(6), call.Arg(7), pixels);
@@ -5264,8 +5340,10 @@ private:
         // glTexSubImage2D(target, level, xoffset, yoffset, width, height, format,
         // type, pixels): the size of the source image comes from width and
         // height, which sit two slots later than in glTexImage2D.
+        UploadCost cost;
+        const std::size_t bytes = ImageBytes(call.Arg(4), call.Arg(5), 0, call.Arg(6), call.Arg(7));
         void* pixels = nullptr;
-        std::vector<std::byte> packed;
+        std::vector<std::byte>& packed = ImageStaging();
         if (unpack_buffer != 0) {
             pixels = reinterpret_cast<void*>(static_cast<std::uintptr_t>(call.Arg(8)));
         } else {
@@ -5279,11 +5357,13 @@ private:
             }
             pixels = const_cast<void*>(source);
             UnpackDefaults defaults(!packed.empty(), store);
+            cost.Driver(bytes);
             function(call.Arg(0), static_cast<int>(call.Arg(1)), static_cast<int>(call.Arg(2)),
                      static_cast<int>(call.Arg(3)), static_cast<int>(call.Arg(4)),
                      static_cast<int>(call.Arg(5)), call.Arg(6), call.Arg(7), pixels);
             return;
         }
+        cost.Driver(bytes);
         function(call.Arg(0), static_cast<int>(call.Arg(1)), static_cast<int>(call.Arg(2)),
                  static_cast<int>(call.Arg(3)), static_cast<int>(call.Arg(4)),
                  static_cast<int>(call.Arg(5)), call.Arg(6), call.Arg(7), pixels);
@@ -5366,8 +5446,11 @@ private:
             store = UnpackStoreLocked(*state);
             unpack_buffer = state->unpack_buffer;
         }
+        UploadCost cost;
+        const std::size_t bytes =
+            ImageBytes(call.Arg(3), call.Arg(4), call.Arg(5), call.Arg(7), call.Arg(8));
         void* pixels = nullptr;
-        std::vector<std::byte> packed;
+        std::vector<std::byte>& packed = ImageStaging();
         if (unpack_buffer != 0) {
             pixels = reinterpret_cast<void*>(static_cast<std::uintptr_t>(call.Arg(9)));
         } else {
@@ -5381,12 +5464,14 @@ private:
             }
             pixels = const_cast<void*>(source);
             UnpackDefaults defaults(!packed.empty(), store);
+            cost.Driver(bytes);
             function(call.Arg(0), static_cast<int>(call.Arg(1)), static_cast<int>(call.Arg(2)),
                      static_cast<int>(call.Arg(3)), static_cast<int>(call.Arg(4)),
                      static_cast<int>(call.Arg(5)), static_cast<int>(call.Arg(6)), call.Arg(7),
                      call.Arg(8), pixels);
             return;
         }
+        cost.Driver(bytes);
         function(call.Arg(0), static_cast<int>(call.Arg(1)), static_cast<int>(call.Arg(2)),
                  static_cast<int>(call.Arg(3)), static_cast<int>(call.Arg(4)),
                  static_cast<int>(call.Arg(5)), static_cast<int>(call.Arg(6)), call.Arg(7),
@@ -5404,8 +5489,11 @@ private:
             store = UnpackStoreLocked(*state);
             unpack_buffer = state->unpack_buffer;
         }
+        UploadCost cost;
+        const std::size_t bytes =
+            ImageBytes(call.Arg(5), call.Arg(6), call.Arg(7), call.Arg(8), call.Arg(9));
         void* pixels = nullptr;
-        std::vector<std::byte> packed;
+        std::vector<std::byte>& packed = ImageStaging();
         if (unpack_buffer != 0) {
             pixels = reinterpret_cast<void*>(static_cast<std::uintptr_t>(call.Arg(10)));
         } else {
@@ -5419,12 +5507,14 @@ private:
             }
             pixels = const_cast<void*>(source);
             UnpackDefaults defaults(!packed.empty(), store);
+            cost.Driver(bytes);
             function(call.Arg(0), static_cast<int>(call.Arg(1)), static_cast<int>(call.Arg(2)),
                      static_cast<int>(call.Arg(3)), static_cast<int>(call.Arg(4)),
                      static_cast<int>(call.Arg(5)), static_cast<int>(call.Arg(6)),
                      static_cast<int>(call.Arg(7)), call.Arg(8), call.Arg(9), pixels);
             return;
         }
+        cost.Driver(bytes);
         function(call.Arg(0), static_cast<int>(call.Arg(1)), static_cast<int>(call.Arg(2)),
                  static_cast<int>(call.Arg(3)), static_cast<int>(call.Arg(4)),
                  static_cast<int>(call.Arg(5)), static_cast<int>(call.Arg(6)),

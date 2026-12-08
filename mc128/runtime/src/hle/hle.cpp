@@ -814,6 +814,10 @@ bool HleRegistry::DispatchIndex(std::uint32_t index, A32Machine& machine) {
                 .count());
         armbat::stats::thread_import_ns += elapsed;
         armbat::stats::thread_import_calls += 1;
+        if (kinds_[index] == kKindGraphics) {
+            armbat::stats::thread_graphics_ns += elapsed;
+            armbat::stats::thread_graphics_calls += 1;
+        }
         if (index < profile_size_ &&
             (profile_tick_.fetch_add(1, std::memory_order_relaxed) & 15u) == 0) {
             profile_ns_[index].fetch_add(elapsed, std::memory_order_relaxed);
@@ -1006,6 +1010,12 @@ void HleRegistry::ReportStall() const {
             static thread_local std::uint64_t previous_render_calls = 0;
             static thread_local std::uint64_t previous_syscall_ns = 0;
             static thread_local std::uint64_t previous_syscall_calls = 0;
+            static thread_local std::uint64_t previous_graphics_ns = 0;
+            static thread_local std::uint64_t previous_graphics_calls = 0;
+            static thread_local std::uint64_t previous_texture_container_ns = 0;
+            static thread_local std::uint64_t previous_texture_driver_ns = 0;
+            static thread_local std::uint64_t previous_texture_calls = 0;
+            static thread_local std::uint64_t previous_texture_bytes = 0;
             static thread_local std::uint64_t previous_buckets[16] = {};
             const std::uint64_t import_ns = armbat::stats::thread_import_ns;
             const std::uint64_t import_calls = armbat::stats::thread_import_calls;
@@ -1037,6 +1047,44 @@ void HleRegistry::ReportStall() const {
             previous_render_calls = render_calls;
             previous_syscall_ns = syscall_ns;
             previous_syscall_calls = syscall_calls;
+            // The graphics imports are a part of `import`, not a fourth parcel:
+            // printed apart so the split between "the driver" and "the platform"
+            // is visible without reading the sampled table.
+            {
+                const std::uint64_t graphics_ns = armbat::stats::thread_graphics_ns;
+                const std::uint64_t graphics_calls = armbat::stats::thread_graphics_calls;
+                ARMBAT_LOG_INFO(
+                    "Armbat", "gfx: imports %llu ms/%llu (included in import)",
+                    static_cast<unsigned long long>(
+                        (graphics_ns - previous_graphics_ns) / 1000000),
+                    static_cast<unsigned long long>(graphics_calls - previous_graphics_calls));
+                previous_graphics_ns = graphics_ns;
+                previous_graphics_calls = graphics_calls;
+            }
+            {
+                // Texture uploads, split into the container's own work before the
+                // driver saw the pixels and the driver's call itself. The first is
+                // the only half this code can remove.
+                const std::uint64_t container_ns = armbat::stats::thread_texture_container_ns;
+                const std::uint64_t driver_ns = armbat::stats::thread_texture_driver_ns;
+                const std::uint64_t calls = armbat::stats::thread_texture_calls;
+                const std::uint64_t bytes = armbat::stats::thread_texture_bytes;
+                if (calls != previous_texture_calls) {
+                    ARMBAT_LOG_INFO(
+                        "Armbat",
+                        "tex: %llu uploads %llu KB: container %llu ms, driver %llu ms",
+                        static_cast<unsigned long long>(calls - previous_texture_calls),
+                        static_cast<unsigned long long>((bytes - previous_texture_bytes) / 1024),
+                        static_cast<unsigned long long>(
+                            (container_ns - previous_texture_container_ns) / 1000000),
+                        static_cast<unsigned long long>((driver_ns - previous_texture_driver_ns) /
+                                                        1000000));
+                }
+                previous_texture_container_ns = container_ns;
+                previous_texture_driver_ns = driver_ns;
+                previous_texture_calls = calls;
+                previous_texture_bytes = bytes;
+            }
             // Which syscall was waited in, when the window waited in one at all.
             struct Bucket {
                 std::uint64_t nanoseconds = 0;
