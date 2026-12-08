@@ -39,6 +39,18 @@ std::uint32_t GameHookAddress(const std::string& name);
 // Uma linha com o que foi carregado, para o log de início.
 std::string GameHooksReport();
 
+// As duas primeiras instruções de um alvo viram um salto para o stub:
+//   ldr pc, [pc, #-4]   ; 0xE51FF004
+//   .word <stub>
+// As oito bytes originais ficam guardadas, porque desligar um mod tem de
+// devolver o jogo ao estado de fábrica. `image_base` é o ponteiro de host da
+// imagem (arena de 4 GB + endereço), não o endereço do guest: quem escreve é o
+// host, e um ponteiro de guest aqui seria um endereço virtual qualquer.
+bool PatchGameHook(void* image_base, std::uint32_t target, std::uint32_t stub);
+
+// Devolve as oito bytes originais ao alvo.
+bool UnpatchGameHook(void* image_base, std::uint32_t target);
+
 void ClearGameHooks();
 
 }  // namespace armbat

@@ -1,6 +1,7 @@
 #include "armbat/game_hooks.h"
 
 #include <cstdio>
+#include <array>
 #include <mutex>
 #include <unordered_map>
 #include <utility>
@@ -176,6 +177,55 @@ std::string GameHooksReport() {
     }
     return g_map.module + " base 0x" + std::to_string(g_map.base) + ", " +
            std::to_string(g_map.entries.size()) + " símbolos";
+}
+
+namespace {
+
+// O que foi trocado, para poder voltar atrás: alvo -> oito bytes originais.
+std::mutex g_patch_lock;
+std::unordered_map<std::uint32_t, std::array<std::uint32_t, 2>> g_originals;
+
+}  // namespace
+
+bool PatchGameHook(void* image_base, std::uint32_t target, std::uint32_t stub) {
+    if (image_base == nullptr || target == 0 || stub == 0) {
+        return false;
+    }
+    // Duas instruções e quatro bytes alinhados: qualquer outra coisa é um alvo
+    // que não é começo de função.
+    if ((target & 3u) != 0) {
+        return false;
+    }
+    auto* words = reinterpret_cast<std::uint32_t*>(static_cast<unsigned char*>(image_base) + target);
+    std::lock_guard<std::mutex> lock(g_patch_lock);
+    if (g_originals.count(target) == 0) {
+        g_originals[target] = {words[0], words[1]};
+    }
+    // ldr pc, [pc, #-4]: o literal está nos quatro bytes seguintes.
+    words[0] = 0xE51FF004u;
+    words[1] = stub;
+    __builtin___clear_cache(reinterpret_cast<char*>(words),
+                            reinterpret_cast<char*>(words) + 8);
+    ARMBAT_LOG_INFO("Armbat", "hooks: patch 0x%08x -> stub 0x%08x", target, stub);
+    return true;
+}
+
+bool UnpatchGameHook(void* image_base, std::uint32_t target) {
+    if (image_base == nullptr) {
+        return false;
+    }
+    auto* words = reinterpret_cast<std::uint32_t*>(static_cast<unsigned char*>(image_base) + target);
+    std::lock_guard<std::mutex> lock(g_patch_lock);
+    const auto found = g_originals.find(target);
+    if (found == g_originals.end()) {
+        return false;
+    }
+    words[0] = found->second[0];
+    words[1] = found->second[1];
+    __builtin___clear_cache(reinterpret_cast<char*>(words),
+                            reinterpret_cast<char*>(words) + 8);
+    g_originals.erase(found);
+    return true;
 }
 
 void ClearGameHooks() {
