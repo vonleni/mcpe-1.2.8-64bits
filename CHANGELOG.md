@@ -62,6 +62,12 @@ Todas as mudanças relevantes deste projeto. O formato segue
 
 ### Corrigido
 
+- **Mouse de verdade no jogo**: o movimento sem botão vira uma chamada do
+  `Mouse::feed` do motor, que é a fila que o olhar lê, e o jogo passa a começar
+  em modo de mouse em vez de toque — em toque o cursor do menu andava e o mundo
+  não girava. Botão direito e do meio e a roda também entraram. Saíram a
+  conversão em toque, a captura de ponteiro e o teclado injetado no
+  `Keyboard::_inputs` ([docs/INPUT-MOUSE.md](docs/INPUT-MOUSE.md)).
 - Uploads 3D (`glTexImage3D`/`glTexSubImage3D`) recebem a mesma cópia empacotada
   dos uploads 2D, com os parâmetros de unpack aplicados uma única vez.
 
