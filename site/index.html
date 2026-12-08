@@ -38,6 +38,7 @@
       <a href="#problema">O problema</a>
       <a href="#dentro">O que tem dentro</a>
       <a href="#estado">Estado</a>
+      <a href="#lenix">Lenix Client</a>
       <a href="#instalar">Instalar</a>
       <a href="https://github.com/vonleni/mcpe-1.2.8-64bits/tree/main/docs" class="nav-docs">Documentação</a>
       <a class="btn btn-small" href="https://github.com/vonleni/mcpe-1.2.8-64bits/releases">Baixar</a>
@@ -57,15 +58,16 @@
           O jogo só foi compilado para <code>armeabi-v7a</code>. Este projeto executa o
           <code>libminecraftpe.so</code> de 32 bits no mesmo processo, traduzido por um JIT,
           com as chamadas de sistema atendidas por uma camada de compatibilidade e o GLES
-          indo direto para a GPU do aparelho. Sem root, sem segundo Android, sem repack.
+          indo direto para a GPU do aparelho. Sem root, sem segundo Android, sem repack —
+          e com som, multijogador local, mouse e teclado.
         </p>
         <div class="hero-actions">
           <a class="btn" href="https://github.com/vonleni/mcpe-1.2.8-64bits/releases">Baixar a build</a>
           <a class="btn btn-ghost" href="https://github.com/vonleni/mcpe-1.2.8-64bits">Ver no GitHub</a>
         </div>
         <dl class="facts">
-          <div><dt>FPS no menu</dt><dd>60</dd></div>
-          <div><dt>No mundo</dt><dd>~44</dd></div>
+          <div><dt>FPS no limite de 144 Hz</dt><dd>144</dd></div>
+          <div><dt>Entrada</dt><dd>mouse + teclado</dd></div>
           <div><dt>minSdk</dt><dd>31</dd></div>
           <div><dt>ABI</dt><dd>arm64</dd></div>
         </dl>
@@ -191,25 +193,24 @@
       <div>
         <h2>O que já funciona</h2>
         <p class="section-lede">
-          Jogável do menu ao mundo. O que ainda está em avaliação tem motivo técnico
-          registrado na documentação, não é promessa vaga.
+          Tudo funciona menos o Xbox Live. O que está aqui é o que vem depois.
         </p>
         <ul class="status-list">
           <li class="ok"><span>Boot do <code>libminecraftpe.so</code></span><span>bionic 32 bits, TLS, exceções</span></li>
           <li class="ok"><span>Interface e texto</span><span>atlas de glifos e unpack de texturas</span></li>
           <li class="ok"><span>Mundo, entidades e HUD</span><span>GLES na GPU do host</span></li>
-          <li class="ok"><span>Input</span><span>toque, teclado, mouse e sensores</span></li>
-          <li class="wip"><span>Áudio OpenSL ES</span><span>em avaliação</span></li>
-          <li class="wip"><span>Importar e exportar mundos</span><span>em avaliação</span></li>
-          <li class="no"><span>Multijogador e Xbox Live</span><span>fora de escopo por ora</span></li>
+          <li class="ok"><span>Áudio OpenSL ES</span><span>no alto-falante e no fone</span></li>
+          <li class="ok"><span>Mouse e teclado</span><span>jogo em modo de ponteiro, roda e atalhos</span></li>
+          <li class="ok"><span>Multijogador local</span><span>LAN e servidor por endereço</span></li>
+          <li class="ok"><span>Armazenamento</span><span>importar e exportar mundos</span></li>
+          <li class="no"><span>Xbox Live</span><span>login e serviços online</span></li>
         </ul>
       </div>
 
       <aside class="side-card">
         <h3>Próximos passos</h3>
         <ol class="steps">
-          <li>Áudio OpenSL ES estável</li>
-          <li>Importar e exportar mundos pelo armazenamento</li>
+          <li>Xbox Live: login e serviços online</li>
           <li>Prioridade da thread de render e escalonamento do JIT</li>
           <li>Build x86_64 para emulador sem tradução dupla</li>
           <li><code>minSdk</code> 26 depois de auditar as APIs</li>
@@ -219,7 +220,65 @@
     </div>
   </section>
 
-  <!-- 06 · instalar -->
+  <!-- 06 · lenix client -->
+  <section class="section" id="lenix">
+    <div class="wrap">
+      <h2>Lenix Client, o painel que abre dentro do jogo</h2>
+      <p class="section-lede">
+        O botão <strong>LENIX</strong> fica no canto da tela, arrasta para onde você quiser e
+        abre um painel translúcido sobre o jogo. É a mesma janela da atividade que hospeda o
+        archive — nenhuma permissão de sobreposição, e um toque que não acerta o botão continua
+        chegando ao jogo inteiro.
+      </p>
+      <div class="cards cards-3">
+        <article class="card">
+          <h3>HUD</h3>
+          <p>
+            FPS, tempo de quadro, RAM residente e bateria, num dos quatro cantos, com opacidade
+            e tamanho ajustáveis. O FPS vem do contador de swaps do container — é o que o jogo
+            apresentou, não um timer.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Desempenho</h3>
+          <p>
+            Limite de FPS (livre, 30, 45, 60, 90, 120, 144), vsync e prioridade do processo,
+            lidos no caminho do <code>eglSwapBuffers</code> a cada quadro.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Tela</h3>
+          <p>
+            Tela cheia sem barras laterais e resolução do canvas do jogo: automática, nativa,
+            1080p ou 720p.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Entrada</h3>
+          <p>
+            Toque sem buffer, mouse com sensibilidade e inverter Y, cursor lock no centro,
+            teclado e controle — cada um no mesmo barramento de entrada do jogo.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Aparência</h3>
+          <p>
+            Seis cores de destaque, entre elas o roxo padrão deste site, e o botão flutuante
+            que pode ser escondido quando atrapalha.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Sobre</h3>
+          <p>
+            Versão do cliente e os links do projeto: Discord do Leni Multiplayer, Discord de
+            desenvolvimento e o repositório, abertos com um toque.
+          </p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- 07 · instalar -->
   <section class="section" id="instalar">
     <div class="wrap split">
       <div>
@@ -256,36 +315,36 @@ cp ~/minecraft-1.2.8.0.apk mc128/app/src/main/assets/minecraft.apk
     </div>
   </section>
 
-  <!-- 07 · performance -->
+  <!-- 08 · performance -->
   <section class="section" id="performance">
     <div class="wrap">
-      <h2>O caminho quente é a CPU, e ele já está medido</h2>
+      <h2>A taxa segue a tela, não o emulador</h2>
       <p class="section-lede">
-        Números do ambiente de desenvolvimento: Waydroid x86_64, Mesa/radeonsi, 1080p, sem
-        aceleração de vídeo — ou seja, com tradução dupla. Em aparelho arm64 de verdade o
-        mesmo trabalho é menor.
+        Medido no aparelho de teste (arm64, tela de 144 Hz) pelo contador de swaps do próprio
+        container: 10 912 leituras de sessões reais. O limite escolhido no painel é o que manda.
       </p>
       <div class="meters">
         <div class="meter">
-          <div class="meter-head"><span>Menu principal</span><span class="meter-value">60 FPS</span></div>
+          <div class="meter-head"><span>Limite em 144 Hz</span><span class="meter-value">143–145 FPS</span></div>
           <div class="meter-track"><div class="meter-fill" style="--w:100%"></div></div>
-          <p>Limitado a 60 Hz pelo próprio swap.</p>
+          <p>Trechos longos, sem queda, com o limite no máximo da tela.</p>
         </div>
         <div class="meter">
-          <div class="meter-head"><span>Dentro do mundo, chunk carregado</span><span class="meter-value">~44 FPS</span></div>
-          <div class="meter-track"><div class="meter-fill" style="--w:73%"></div></div>
-          <p>Cada frame passa pelo JIT antes de chegar ao driver.</p>
+          <div class="meter-head"><span>Limite em 60 Hz</span><span class="meter-value">59,9 FPS</span></div>
+          <div class="meter-track"><div class="meter-fill" style="--w:42%"></div></div>
+          <p>Mediana das amostras; o mínimo fica em 57 e o máximo em 60,6.</p>
         </div>
       </div>
       <p class="meter-note">
-        As alavancas conhecidas — cache de faixa mapeada, staging reaproveitado, perfil por
-        chamada de plataforma — estão em
+        As quedas (20–50 FPS) aparecem em troca de tela, abertura de mundo e carregamento de
+        chunks, não em jogo contínuo. As alavancas conhecidas — cache de faixa mapeada, staging
+        reaproveitado, perfil por chamada de plataforma — estão em
         <a href="https://github.com/vonleni/mcpe-1.2.8-64bits/blob/main/docs/PERFORMANCE.md">docs/PERFORMANCE.md</a>.
       </p>
     </div>
   </section>
 
-  <!-- 08 · compatibilidade e aviso -->
+  <!-- 09 · compatibilidade e aviso -->
   <section class="section" id="compatibilidade">
     <div class="wrap split">
       <div>
@@ -316,7 +375,7 @@ cp ~/minecraft-1.2.8.0.apk mc128/app/src/main/assets/minecraft.apk
     </div>
   </section>
 
-  <!-- 09 · comunidade -->
+  <!-- 10 · comunidade -->
   <section class="section close" id="comunidade">
     <div class="wrap close-inner">
       <h2>O código está aberto, e a conversa também</h2>

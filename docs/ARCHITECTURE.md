@@ -84,4 +84,5 @@ Cada implementação segue o mesmo contrato:
 - Um ABI só: `arm64-v8a`. Em x86_64 (Waydroid/emulador) há tradução dupla e o
   desempenho cai; veja [COMPATIBILITY.md](COMPATIBILITY.md).
 - Sem aceleração de vídeo/áudio por hardware além do que o guest já faz.
-- Multijogador depende de serviços que o HLE ainda não cobre.
+- Xbox Live (login e serviços online) depende de serviços que o HLE não cobre;
+  sockets, DNS e LAN são atendidos.

@@ -54,12 +54,15 @@ renderizados pelo driver do aparelho — nenhum pixel passa por software.
 | Activity / AssetManager / Looper / JNI (o jogo acha que fala com o Android) | ✅ |
 | EGL + GLES **1.1, 2.0 e 3.0** na GPU do host (contexto 3.0 por padrão) | ✅ |
 | Render completo: menu, diálogos, texto, mundo, entidades, HUD | ✅ |
-| Input (toque, teclado, mouse) e sensores | ✅ |
-| Áudio (OpenSL ES) | 🟡 em avaliação |
-| Multijogador / Xbox Live / loja | ❌ fora de escopo por ora |
-| Armazenamento de mundo (importar/exportar) | 🟡 em avaliação |
+| Input: toque, **mouse e teclado**, controle e sensores | ✅ |
+| Áudio (OpenSL ES) | ✅ |
+| Multijogador local: LAN e servidores por endereço | ✅ |
+| Armazenamento: importar e exportar mundos | ✅ |
+| Xbox Live (login e serviços online) | ❌ |
 
-Jogável do menu ao mundo. O que falta está no [roadmap](#roadmap).
+Jogável do menu ao mundo, com som, teclado e mouse, e mundos indo e vindo pelo
+armazenamento do aparelho. O único item que não funciona é o Xbox Live. O que
+está no [roadmap](#roadmap) é o que vem depois.
 
 ## Como funciona, em um minuto
 
@@ -117,15 +120,20 @@ solução de problemas em [docs/BUILDING.md](docs/BUILDING.md).
 
 ## Performance
 
-Medido neste ambiente (Waydroid x86_64, Mesa/radeonsi, 1080p, sem aceleração de vídeo):
+Medido no aparelho de teste (arm64, tela de 144 Hz) pelo contador de swaps do
+próprio container — dez mil leituras de sessões reais:
 
-| Cena | FPS |
+| Situação | FPS |
 |---|---|
-| Menu principal (60 Hz travado) | **60** |
-| Dentro do mundo, chunk carregado | **~44** |
+| Com o limite em 60 Hz | mediana **59,9** |
+| Com o limite em 144 Hz | trechos sustentados de **143–145** |
 
-O caminho quente é CPU, não GPU: cada frame passa pelo JIT antes de chegar ao driver.
-As alavancas conhecidas — e o que já foi feito — estão em
+A taxa segue o limite escolhido no painel, não uma parede do emulador: quem
+decide é a tela. As quedas (20–50 FPS) aparecem nas transições de tela e no
+carregamento de chunks, não em jogo contínuo.
+
+O caminho quente é CPU, não GPU: cada frame passa pelo JIT antes de chegar ao
+driver. As alavancas conhecidas — e o que já foi feito — estão em
 [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Compatibilidade
@@ -159,6 +167,14 @@ mcpe-1.2.8-64bits/
 ├── screenshots/
 └── .github/                # CI (Pages, changelog no Discord) e templates
 ```
+
+## Lenix Client
+
+O painel que abre dentro do jogo, sem permissão de sobreposição: HUD de FPS,
+tempo de quadro, RAM e bateria; limite de FPS, vsync e prioridade; tela cheia e
+resolução; toque sem buffer, teclado, mouse e controle; cor de destaque; e a aba
+Sobre com os links do projeto. Detalhes em
+[docs/LENIX-CLIENT.md](docs/LENIX-CLIENT.md).
 
 ## Comunidade
 
@@ -201,8 +217,11 @@ engenharia de compatibilidade, sem qualquer vínculo com elas.
 - [x] Boot completo do `libminecraftpe.so` em arm64
 - [x] Interface e texto corretos (atlas de glifos, unpack de texturas)
 - [x] Mundo renderizado com a GPU do host
-- [ ] Áudio OpenSL ES estável
-- [ ] Importar/exportar mundos pelo armazenamento do aparelho
+- [x] Áudio OpenSL ES
+- [x] Importar/exportar mundos pelo armazenamento do aparelho
+- [x] Multijogador local (LAN e servidores por endereço)
+- [x] Mouse e teclado com o jogo em modo de ponteiro
+- [ ] Xbox Live (login e serviços online)
 - [ ] Prioridade da thread de render e escalonamento de threads do JIT
 - [ ] Build x86_64 do ZettaBridge para rodar em Waydroid/emulador sem tradução dupla
 - [ ] Reduzir `minSdk` para 26 após auditar as APIs usadas

@@ -11,8 +11,19 @@ aceleração de vídeo — ou seja, **tradução dupla** (NDK translation + Dyna
 | Dentro do mundo, chunks carregados | **~44** |
 | Carregamento de mundo (picos de I/O) | 5–15 |
 
-Em arm64 real o caminho tem uma tradução a menos; o número tende a ser melhor,
-mas ainda não medimos em aparelho.
+Em arm64 real o caminho tem uma tradução a menos, e é aí que os números mudam de
+patamar. No aparelho de teste (arm64, tela de 144 Hz), lendo o mesmo contador em
+10 912 amostras de sessões reais:
+
+| Situação | FPS |
+|---|---|
+| Limite em 60 Hz | mediana **59,9** (mín. 57, máx. 60,6) |
+| Limite em 144 Hz | trechos sustentados de **143–145** |
+| Limite em 120 Hz | trechos de **112–120** |
+
+Ou seja: a taxa acompanha o limite escolhido no painel — a parede é a tela, não
+o container. As quedas (20–50 FPS, e picos isolados menores) aparecem em troca
+de tela, abertura de mundo e carregamento de chunks.
 
 Como medir (o container registra um contador a cada 60 swaps):
 

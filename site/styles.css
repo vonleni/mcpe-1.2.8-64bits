@@ -477,6 +477,8 @@ p:last-child { margin-bottom: 0; }
   gap: 18px;
 }
 
+.cards-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
 .card {
   padding: 24px 22px;
   border-radius: var(--radius);

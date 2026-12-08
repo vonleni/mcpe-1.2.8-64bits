@@ -79,8 +79,11 @@ privado é uma mudança de arquitetura, não de manifesto.
 
 ## O que ainda não funciona
 
-- **Áudio**: OpenSL ES em avaliação; pode falhar ao abrir o dispositivo.
-- **Multijogador / Xbox Live / loja**: dependem de serviços e bibliotecas fora do HLE.
+- **Áudio**: OpenSL ES completo, pelo `AudioTrack` do aparelho.
+- **Multijogador**: LAN e servidores por endereço funcionam — o guest tem socket,
+  DNS real (`libarmbat_net.so`) e o estado de rede que o framework reporta.
+- **Xbox Live**: não funciona. O login e os serviços online saem do que o HLE
+  cobre.
 - **Importar/exportar mundos** pelo seletor do sistema: em avaliação.
 
 ## Reportando um problema de compatibilidade
