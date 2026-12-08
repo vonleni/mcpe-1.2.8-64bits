@@ -729,53 +729,9 @@ class GuestLauncher(private val host: Activity) {
     ) : FrameLayout(context) {
         private var factor = 1f
 
-        /** Para onde o coletor de hover entrega o evento do mouse. */
-        var hoverHandler: ((MotionEvent) -> Boolean)? = null
-
-        /**
-         * Coletor de hover no topo do frame.
-         *
-         * A árvore de views do guest recebe hover e o consome; qualquer
-         * listener abaixo dela nunca vê o movimento sem botão. Esta view fica
-         * acima do decor do guest, recebe o hover primeiro e devolve os toques
-         * (onTouchEvent falso), então cliques continuam chegando ao jogo.
-         */
-        private val hoverSink: View = object : View(context) {
-            override fun onHoverEvent(event: MotionEvent): Boolean {
-                if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
-                    ArmbatLog.i(
-                        TAG,
-                        "input: sink hover action=${event.actionMasked} buttons=${event.buttonState} x=${event.x.toInt()} y=${event.y.toInt()}",
-                    )
-                    return hoverHandler?.invoke(event) ?: false
-                }
-                return super.onHoverEvent(event)
-            }
-
-            override fun onTouchEvent(event: MotionEvent): Boolean = false
-        }
-
-        init {
-            hoverSink.isClickable = false
-            hoverSink.isFocusable = false
-            addView(hoverSink, LayoutParams(virtualWidth, virtualHeight))
-        }
-
-        /** O coletor tem que ser sempre o último filho, acima do guest. */
-        fun raiseHoverSink() {
-            hoverSink.bringToFront()
-        }
         private var shiftX = 0f
         private var shiftY = 0f
 
-        /**
-         * Gives the guest the canvas of a new shape, after the window rotated.
-         *
-         * The decor was laid out at the old size, so it is measured again at
-         * the new one: the guest's own views then re-layout for the screen they
-         * now describe, and the picture fills the window instead of sitting in
-         * a letterbox.
-         */
         /** Puts the guest's surface under the decor, at the virtual size. */
         fun addViewAtBottom(view: View, width: Int, height: Int) {
             addView(view, 0, FrameLayout.LayoutParams(width, height))
@@ -795,20 +751,6 @@ class GuestLauncher(private val host: Activity) {
         /** A posição do mouse em pixels do guest, já tirada da moldura. */
         fun guestPoint(x: Float, y: Float): FloatArray =
             floatArrayOf((x - shiftX) / factor, (y - shiftY) / factor)
-
-        private var hoverLogAt = 0L
-
-        override fun onHoverEvent(event: MotionEvent): Boolean {
-            val now = SystemClock.uptimeMillis()
-            if (now - hoverLogAt > 800) {
-                hoverLogAt = now
-                ArmbatLog.i(
-                    TAG,
-                    "input: frame hover action=${event.actionMasked} source=0x${event.source.toString(16)} buttons=${event.buttonState} x=${event.x.toInt()} y=${event.y.toInt()}",
-                )
-            }
-            return super.onHoverEvent(event)
-        }
 
         fun fit() {
             if (width == 0 || height == 0) {
@@ -1626,6 +1568,10 @@ class GuestLauncher(private val host: Activity) {
             prepared.packageName,
             GuestStorage.root().absolutePath,
         )
+        // The engine picks its control scheme once, when its activity starts,
+        // and the platform would hand it touch on a phone: the mouse is declared
+        // here, before any of the archive's code runs (see GuestNatives.mouseInput).
+        GuestNatives.mouseInput(Lenix.cached(host).mouse)
         // An archive that shipped a protection SDK may have asked the container
         // to leave it out of the picture (see Silence). Applied before any of
         // the archive's own code runs, and usually absent.
@@ -2029,7 +1975,6 @@ class GuestLauncher(private val host: Activity) {
         // behind it. Registered first, the same finish() becomes the ordinary
         // "finish while creating" the queue already supports.
         val frame = GuestFrame(host, session.virtualWidth, session.virtualHeight, activity)
-        frame.hoverHandler = { mouseEvent(it) }
         val hosted = Hosted(hostedInfo(archive), activity, window, frame, request.requestCode)
         session.stack.addLast(hosted)
         try {
@@ -2045,8 +1990,6 @@ class GuestLauncher(private val host: Activity) {
             window.decorView,
             FrameLayout.LayoutParams(session.virtualWidth, session.virtualHeight),
         )
-        // O decor acabou de ser adicionado acima do coletor; ele volta ao topo.
-        frame.raiseHoverSink()
         return hosted
     }
 
@@ -2098,13 +2041,6 @@ class GuestLauncher(private val host: Activity) {
         val client = LenixOverlay(host)
         client.show(host.window.decorView)
         overlay = client
-        // O mouse pertence ao jogo enquanto o painel está fechado: capturado,
-        // o sistema entrega o movimento relativo mesmo sem botão apertado. O
-        // painel solta a captura para os controles poderem ser clicados.
-        // Hover não passa por dispatchTouchEvent/onGenericMotionEvent: o
-        // Android o entrega à view sob o cursor. Sem este listener, o mouse
-        // só se move com um botão apertado (o gesto vira ACTION_MOVE).
-        frame.setOnHoverListener { _, event -> mouseEvent(event) }
         // The queue a native activity reads its touches from. It belongs to the
         // window, and the container hands it over with every window the archive
         // names to it (see windowCreated); this call is for an archive that
@@ -2538,85 +2474,123 @@ class GuestLauncher(private val host: Activity) {
         if (overlay?.isPanelOpen == true) {
             return false
         }
-        return GuestNatives.motion(event, 0f, 0f)
+        return GuestNatives.motion(event)
     }
-
-    /** Última posição do mouse, para o delta que o motor lê como câmera. */
-    private var mouseX = Float.NaN
-    private var mouseY = Float.NaN
 
     /**
-     * Um evento do mouse, traduzido para o que o archive lê.
-     *
-     * O motor de 1.2.8 tem um modo teclado-e-mouse (`keyboard_and_mouse_
-     * supported`) e lê os eixos relativos AMOTION_EVENT_AXIS_RELATIVE_X/Y para
-     * girar a câmera. O evento do Android carrega a posição absoluta e nem
-     * sempre o delta, então o deslocamento desde o evento anterior é calculado
-     * aqui, escalado pela sensibilidade do cliente e entregue junto (ver
-     * GuestNatives.motion).
+     * A posição do cursor no evento anterior, para o delta que o motor lê como
+     * câmera. `NaN` quer dizer "sem referência": o próximo movimento não tem
+     * deslocamento a calcular.
      */
-    fun mouseEvent(event: MotionEvent): Boolean {
-        if (overlay?.isPanelOpen == true) {
-            return false
-        }
-        val config = Lenix.cached(host)
-        val frame = hosted?.frame ?: return false
-        val lastX = mouseX
-        val lastY = mouseY
-        mouseX = event.x
-        mouseY = event.y
-        val scale = config.mouseSensitivity.coerceIn(1, 10) / 5f
-        val deltaX = if (lastX.isNaN()) 0f else (event.x - lastX) * scale
-        var deltaY = if (lastY.isNaN()) 0f else (event.y - lastY) * scale
-        if (config.mouseInvertY) {
-            deltaY = -deltaY
-        }
-        val point = frame.guestPoint(event.x, event.y)
-        val cursorX = point[0].toInt()
-        val cursorY = point[1].toInt()
-        when (event.actionMasked) {
-            MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE -> {
-                if (lastX.isNaN()) {
-                    return true
-                }
-                // Como no mcpelauncher: a posição vai como MOUSE e o delta
-                // como MOUSE_RELATIVE, o source que o caminho Android lê
-                // para o olhar (AXIS_RELATIVE_X/Y).
-                GuestNatives.motion(event, 0f, 0f)
-                return GuestNatives.mouseRelative(event, deltaX, deltaY)
-            }
-            // O Linux entrega os botões 1-based (GLFW left = 0, a janela soma
-            // 1): esquerdo é 1, direito 2, meio 3. Botão 0 não é botão.
-            MotionEvent.ACTION_DOWN ->
-                return GuestNatives.feedMouse(1, 1, cursorX, cursorY, 0, 0)
-            MotionEvent.ACTION_UP ->
-                return GuestNatives.feedMouse(1, 0, cursorX, cursorY, 0, 0)
-            MotionEvent.ACTION_SCROLL -> {
-                val scroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL).toInt()
-                return GuestNatives.feedMouse(4, scroll, 0, 0, 0, 0)
-            }
-        }
-        return false
-    }
-
-    /** Throttle do log de movimento: um mouse real manda centenas por segundo. */
-    private var mouseLogAt = 0L
+    private var mouseX = Float.NaN
+    private var mouseY = Float.NaN
 
     /** Fração de pixel que não coube no inteiro que o motor recebe. */
     private var mouseRemainderX = 0f
     private var mouseRemainderY = 0f
 
-    private fun logMouse(event: MotionEvent, dx: Float, dy: Float, handled: Boolean) {
-        val now = SystemClock.uptimeMillis()
-        if (event.actionMasked != MotionEvent.ACTION_MOVE || now - mouseLogAt > 1000) {
-            mouseLogAt = now
-            ArmbatLog.i(
-                TAG,
-                "input: mouse action=${event.actionMasked} source=0x" +
-                    "${event.source.toString(16)} x=${event.x} y=${event.y} " +
-                    "dx=$dx dy=$dy handled=$handled",
-            )
+    /**
+     * Um evento do mouse, entregue ao motor pelo caminho nativo dele.
+     *
+     * O 1.2.8 tem uma fila de mouse própria -- `Mouse::feed`, a mesma que o
+     * mcpelauncher chama no Linux -- e é a única que o olhar consome: botão,
+     * estado, cursor e delta vão todos por ela. A fila do Android
+     * (`AInputEvent`) não serve para isso; ela é a rota de toque, gamepad e
+     * tecla, e o `MouseMapper` do motor nunca a lê.
+     *
+     * O evento do Android carrega a posição absoluta do cursor, nunca o delta:
+     * o deslocamento desde o evento anterior é calculado aqui, escalado pela
+     * sensibilidade do cliente e entregue junto.
+     */
+    fun mouseEvent(event: MotionEvent): Boolean {
+        if (overlay?.isPanelOpen == true) {
+            // O painel tem o mouse. Quando ele fecha o cursor não volta de onde
+            // parou, então a referência do delta é descartada aqui, no primeiro
+            // evento que o painel engole.
+            forgetMouse()
+            return false
         }
+        val frame = hosted?.frame ?: return false
+        val config = Lenix.cached(host)
+        val point = frame.guestPoint(event.x, event.y)
+        val cursorX = point[0].toInt()
+        val cursorY = point[1].toInt()
+        when (event.actionMasked) {
+            // O ponteiro apareceu ou saiu da janela: a posição seguinte não é
+            // continuação desta, e um delta calculado aqui seria um salto.
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_EXIT -> {
+                forgetMouse()
+                return true
+            }
+            MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE,
+            MotionEvent.ACTION_SCROLL -> {
+                // Botão 4 é a roda, e o estado carrega o número de dentes.
+                val scroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL).toInt()
+                if (scroll != 0) {
+                    return GuestNatives.feedMouse(4, scroll, cursorX, cursorY, 0, 0)
+                }
+                if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
+                    return true
+                }
+                val delta = mouseDelta(event, config)
+                // Sem delta o feed ainda leva o cursor, que é o que os menus
+                // usam para saber onde o ponteiro está.
+                return GuestNatives.feedMouse(0, 0, cursorX, cursorY, delta[0], delta[1])
+            }
+            // O Linux entrega os botões 1-based (GLFW left = 0, a janela soma
+            // 1): esquerdo é 1, direito 2, meio 3. Botão 0 não é botão, e um
+            // clique não é olhar: o delta vai zerado.
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_BUTTON_PRESS,
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_BUTTON_RELEASE -> {
+                val down = event.actionMasked == MotionEvent.ACTION_DOWN ||
+                    event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS
+                // actionButton nomeia o botão que mudou; o estado diz quais
+                // estão apertados agora, e no ACTION_UP já não há nenhum.
+                val changed = if (event.actionButton != 0) event.actionButton else event.buttonState
+                val button = when (changed) {
+                    MotionEvent.BUTTON_SECONDARY -> 2
+                    MotionEvent.BUTTON_TERTIARY -> 3
+                    else -> 1
+                }
+                return GuestNatives.feedMouse(button, if (down) 1 else 0, cursorX, cursorY, 0, 0)
+            }
+        }
+        return false
+    }
+
+    /** Esquece a referência do delta: o próximo movimento não gira a câmera. */
+    private fun forgetMouse() {
+        mouseX = Float.NaN
+        mouseY = Float.NaN
+        mouseRemainderX = 0f
+        mouseRemainderY = 0f
+    }
+
+    /**
+     * O deslocamento desde o evento anterior, em pixels do motor.
+     *
+     * Devolve zero quando ainda não há referência. A fração que não fecha um
+     * pixel fica guardada para o próximo evento: um movimento lento é uma
+     * sequência de deltas menores que um pixel, e arredondar cada um deles para
+     * zero trava a mira.
+     */
+    private fun mouseDelta(event: MotionEvent, config: Lenix.Config): IntArray {
+        val lastX = mouseX
+        val lastY = mouseY
+        mouseX = event.x
+        mouseY = event.y
+        if (lastX.isNaN() || lastY.isNaN()) {
+            return intArrayOf(0, 0)
+        }
+        val scale = config.mouseSensitivity.coerceIn(1, 10) / 5f
+        val stepX = (event.x - lastX) * scale + mouseRemainderX
+        val stepY = (event.y - lastY) * scale
+        val totalY = (if (config.mouseInvertY) -stepY else stepY) + mouseRemainderY
+        val dx = stepX.toInt()
+        val dy = totalY.toInt()
+        mouseRemainderX = stepX - dx
+        mouseRemainderY = totalY - dy
+        return intArrayOf(dx, dy)
     }
 
     /**

@@ -383,12 +383,6 @@ class GuestActivity : ComponentActivity() {
         if (guest.isRunning()) {
             val config = Lenix.cached(this)
             if (config.keyboard || config.gamepad) {
-                // A fila do motor é o que faz o jogo entrar no modo
-                // teclado-e-mouse; a fila da atividade sozinha não muda o modo.
-                GuestNatives.feedKey(
-                    event.keyCode,
-                    if (event.action == KeyEvent.ACTION_UP) 0 else 1,
-                )
                 if (guest.forwardKey(event)) {
                     return true
                 }
@@ -398,42 +392,23 @@ class GuestActivity : ComponentActivity() {
     }
 
     /**
-     * A joystick, a gamepad or a mouse. The platform reports these as generic
-     * motion events -- their sticks and triggers are axes, their buttons are
-     * keys -- and the archive reads them from its input queue, which is the
-     * half of the controller support this container was missing.
+     * A joystick or a gamepad. The platform reports a controller as generic
+     * motion events -- its sticks and triggers are axes, its buttons are keys --
+     * and the archive reads them from its input queue, which is the half of the
+     * controller support this container was missing. The mouse does not come
+     * here: it is taken above the view tree, in dispatchGenericMotionEvent.
      */
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (guest.isRunning()) {
-            val config = Lenix.cached(this)
             val joystick = event.isFromSource(InputDevice.SOURCE_JOYSTICK) ||
                 event.isFromSource(InputDevice.SOURCE_GAMEPAD)
-            val mouse = event.isFromSource(InputDevice.SOURCE_MOUSE)
-            if (joystick && config.gamepad && guest.forwardMotion(event)) {
-                return true
-            }
-            if (mouse && config.mouse && guest.mouseEvent(event)) {
+            if (joystick && Lenix.cached(this).gamepad && guest.forwardMotion(event)) {
                 return true
             }
         }
         return super.onGenericMotionEvent(event)
     }
 
-    /**
-     * Um clique de mouse chega como toque, com a fonte do mouse.
-     *
-     * O botão esquerdo vira ACTION_DOWN/UP e o motor o trata como o botão de
-     * ataque da tela; a roda e o cursor chegam por onGenericMotionEvent. Sem
-     * esta rota o mouse só moveria o cursor do sistema, que o jogo não vê.
-     */
-    /**
-     * O mouse antes da árvore de views.
-     *
-     * Movimento sem botão é hover: o SurfaceView do guest fica no topo da
-     * janela e engole o evento antes de onGenericMotionEvent, então um mouse
-     * movido sobre o jogo não chegava ao cliente. Interceptar no topo garante
-     * que todo evento de mouse -- hover, clique e roda -- tenha um dono só.
-     */
     /** Que evento o Android entrega de fato, sem interpretar. */
     private var motionLogAt = 0L
     private fun logRawMotion(where: String, event: MotionEvent) {
@@ -448,6 +423,15 @@ class GuestActivity : ComponentActivity() {
         )
     }
 
+    /**
+     * O mouse antes da árvore de views.
+     *
+     * Movimento sem botão chega como hover e um clique chega como toque, ambos
+     * com a fonte do mouse: o SurfaceView do guest fica no topo da janela e
+     * engole o evento antes de onGenericMotionEvent, então interceptar no topo é
+     * o que garante que todo evento de mouse -- hover, clique e roda -- tenha um
+     * dono só (ver GuestLauncher.mouseEvent).
+     */
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
             logRawMotion("generic", event)

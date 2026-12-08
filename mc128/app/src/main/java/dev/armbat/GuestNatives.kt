@@ -193,27 +193,23 @@ internal object GuestNatives {
     external fun key(event: KeyEvent): Boolean
 
     /**
-     * One generic motion event: a joystick, a gamepad or a mouse. The platform
-     * splits a controller in two -- sticks and triggers are axes of a motion
-     * event, buttons are keys -- and the archive reads the axes through
+     * One generic motion event: a joystick or a gamepad. The platform splits a
+     * controller in two -- sticks and triggers are axes of a motion event,
+     * buttons are keys -- and the archive reads the axes through
      * AMotionEvent_getAxisValue, which is what makes a controller work at all.
      *
      * Answers true when the archive is reading its queue, exactly as [touch].
      */
-    external fun motion(event: MotionEvent, relativeX: Float, relativeY: Float): Boolean
+    external fun motion(event: MotionEvent): Boolean
 
     /**
      * O `Mouse::feed` do próprio motor: botão, estado, cursor e delta.
      *
-     * É a entrada que o modo teclado-e-mouse do 1.2.8 lê, a mesma que o
-     * mcpelauncher usa no Linux. Não passa por evento Android nenhum.
+     * É a única entrada que o olhar do 1.2.8 consome, a mesma que o
+     * mcpelauncher chama no Linux: botão 0 com delta é movimento, 1..3 são os
+     * botões e 4 é a roda, com o número de dentes no estado. Não passa por
+     * evento Android nenhum.
      */
-    /** Movimento relativo do mouse como SOURCE_MOUSE_RELATIVE. */
-    external fun mouseRelative(event: android.view.MotionEvent, dx: Float, dy: Float): Boolean
-
-    /** Um evento de teclado na fila do motor (`Keyboard::_inputs`). */
-    external fun feedKey(keyCode: Int, down: Int)
-
     external fun feedMouse(
         button: Int,
         state: Int,
@@ -222,6 +218,16 @@ internal object GuestNatives {
         dx: Int,
         dy: Int,
     ): Boolean
+
+    /**
+     * O esquema de controle com que o motor começa.
+     *
+     * O jogo escolhe uma vez, no início, e o Android se declara plataforma de
+     * toque: sem isto o mundo roda com o mapeamento de toque e descarta as
+     * direções que o mouse enfileira. Precisa ser chamado antes de [create], e
+     * só vale para o mouse: com o toque, o mapeamento de toque é o certo.
+     */
+    external fun mouseInput(enabled: Boolean)
 
     /**
      * Lenix Client's frame-path settings: the rate the container paces to (zero

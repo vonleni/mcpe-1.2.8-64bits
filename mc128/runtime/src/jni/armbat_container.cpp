@@ -55,6 +55,10 @@ std::unique_ptr<armbat::GuestContainer> g_container;
 // finger must not wait for it.
 std::atomic<bool> g_input_live{false};
 
+// Rewrites the engine's default input mode; called with g_mutex held, right
+// before the archive's activity starts (see the mouse input section below).
+void ApplyMouseInputMode();
+
 // The first touch of a launch: a report then says whether the window received
 // one at all and in which pixels the archive sees it, which is the first thing
 // to check when a title ignores the screen.
@@ -669,6 +673,7 @@ Java_dev_armbat_GuestNatives_create(JNIEnv* env, jobject /*self*/, jobject /*sur
         ARMBAT_LOG_ERROR("Armbat", "native activity: no container");
         return;
     }
+    ApplyMouseInputMode();
     const std::string report = g_container->StartNativeActivity(std::string());
     LogLines(report);
     g_input_live.store(true, std::memory_order_relaxed);
@@ -1106,14 +1111,15 @@ Java_dev_armbat_GuestNatives_key(JNIEnv* env, jobject /*self*/, jobject event) {
         return armbat::GuestInputQueue::Instance().Push(std::move(input)) ? JNI_TRUE : JNI_FALSE;
 }
 
-// One generic motion event: a joystick, a gamepad or a mouse. The platform
-// splits a controller between two event types -- its sticks and triggers are
-// axes of a motion event, its buttons are key events -- and the archive reads
-// the axes through AMotionEvent_getAxisValue, so they travel with the event
-// instead of pointers. A touch never comes here.
+// One generic motion event: a joystick or a gamepad. The platform splits a
+// controller between two event types -- its sticks and triggers are axes of a
+// motion event, its buttons are key events -- and the archive reads the axes
+// through AMotionEvent_getAxisValue, so they travel with the event instead of
+// pointers. A touch never comes here, and neither does a mouse: a mouse goes to
+// the engine's own Mouse::feed, which is the only queue its look reads (see
+// feedMouse).
 extern "C" JNIEXPORT jboolean JNICALL
-PushMouseMotion(JNIEnv* env, jobject event, jfloat relative_x, jfloat relative_y,
-                bool relative_source) {
+PushGenericMotion(JNIEnv* env, jobject event) {
     if (event == nullptr || !g_input_live.load(std::memory_order_relaxed)) {
         return JNI_FALSE;
     }
@@ -1140,12 +1146,6 @@ PushMouseMotion(JNIEnv* env, jobject event, jfloat relative_x, jfloat relative_y
     for (int axis = 0; axis < 64; ++axis) {
         input.axes[axis] = env->CallFloatMethod(event, methods.axis_value, axis);
     }
-    // AMOTION_EVENT_AXIS_RELATIVE_X (48) and _Y (49): the delta the platform
-    // reports for a mouse, and what the engine's keyboard-and-mouse mode reads
-    // to turn the camera. A device that fills neither gets the container's own
-    // delta from the previous event.
-    input.axes[48] = relative_x;
-    input.axes[49] = relative_y;
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
         return JNI_FALSE;
@@ -1159,15 +1159,8 @@ PushMouseMotion(JNIEnv* env, jobject event, jfloat relative_x, jfloat relative_y
     pointer.raw_y = pointer.y;
     pointer.tool_type = env->CallIntMethod(event, methods.tool_type, 0);
     input.pointers.push_back(pointer);
-    if (relative_source) {
-        // AINPUT_SOURCE_MOUSE_RELATIVE (0x00020004) é o source com que o
-        // Android entrega o delta do mouse; o caminho do motor lê
-        // AXIS_RELATIVE_X/Y daqui para girar a câmera sem botão.
-        input.source = 0x00020004;
-        input.action = 7;  // AMOTION_EVENT_ACTION_HOVER_MOVE
-    }
-    const int mouse_action = input.action;
-    const int mouse_source = input.source;
+    const int motion_action = input.action;
+    const int motion_source = input.source;
     // Device 0: o guest não conhece os ids de dispositivo do host, e o
     // caminho do Android procura o dispositivo pelo id.
     input.device_id = 0;
@@ -1176,26 +1169,20 @@ PushMouseMotion(JNIEnv* env, jobject event, jfloat relative_x, jfloat relative_y
     // and the log would be the slowest part of the input path. Moves are
     // throttled on the Java side.
     static int motion_logs = 0;
-    if (motion_logs < 3) {
+    static auto last_motion_log = std::chrono::steady_clock::now();
+    const auto motion_now = std::chrono::steady_clock::now();
+    if (motion_now - last_motion_log > std::chrono::seconds(1)) {
+        last_motion_log = motion_now;
         ++motion_logs;
-        ARMBAT_LOG_INFO("Armbat",
-                        "input: mouse action=%d source=0x%x x=%.1f y=%.1f rel=%.1f,%.1f pushed=%d",
-                        mouse_action, mouse_source, pointer.x, pointer.y, relative_x,
-                        relative_y, pushed ? 1 : 0);
+        ARMBAT_LOG_INFO("Armbat", "input: motion action=%d source=0x%x x=%.1f y=%.1f pushed=%d",
+                        motion_action, motion_source, pointer.x, pointer.y, pushed ? 1 : 0);
     }
     return pushed ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_dev_armbat_GuestNatives_motion(JNIEnv* env, jobject /*self*/, jobject event,
-                                    jfloat relative_x, jfloat relative_y) {
-    return PushMouseMotion(env, event, relative_x, relative_y, false);
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_dev_armbat_GuestNatives_mouseRelative(JNIEnv* env, jobject /*self*/, jobject event,
-                                           jfloat dx, jfloat dy) {
-    return PushMouseMotion(env, event, dx, dy, true);
+Java_dev_armbat_GuestNatives_motion(JNIEnv* env, jobject /*self*/, jobject event) {
+    return PushGenericMotion(env, event);
 }
 
 // ---- mouse nativo ---------------------------------------------------------
@@ -1242,95 +1229,73 @@ Java_dev_armbat_GuestNatives_feedMouse(JNIEnv*, jobject /*self*/, jint button, j
                                        &result, &high)) {
         return JNI_FALSE;
     }
-    // Prova de que o feed guardou o delta: getDX lê de volta o último valor.
-    // Um delta que não volta aqui não chegou ao motor, e o log separa isso de
-    // "o motor recebeu e não usou".
-    if (wide_dx != 0 || wide_dy != 0) {
-        static std::uint32_t get_dx = 0;
-        static int logged = 0;
-        if (get_dx == 0) {
-            get_dx = g_container->Export("_ZN5Mouse5getDXEv");
-        }
-        if (get_dx != 0 && logged < 4) {
-            ++logged;
-            std::uint32_t stored = 0;
-            std::uint32_t stored_high = 0;
-            if (g_container->RunOnGuestThread(get_dx, {}, &stored, &stored_high)) {
-                ARMBAT_LOG_INFO("Armbat", "input: mouse feed stored dx=%d dy=%d",
-                                static_cast<int>(static_cast<std::int16_t>(stored)),
-                                static_cast<int>(static_cast<std::int16_t>(dx)));
-            }
-        }
-    }
     return JNI_TRUE;
 }
 
-// ---- teclado do motor -----------------------------------------------------
+// ---- modo de entrada do motor ---------------------------------------------
 //
-// O 1.2.8 é legacy: `Keyboard::_inputs` é um std::vector de eventos de 12
-// bytes (evento, tecla, controllerId), como em symbols.h do mcpelauncher. O
-// motor troca para o modo teclado-e-mouse quando vê eventos de teclado; sem
-// isso o Mouse::feed move o cursor do menu, mas o mundo continua em toque.
-// O buffer do vetor é alocado no heap do guest, então o ponteiro continua
-// válido no espaço do guest.
-extern "C" JNIEXPORT void JNICALL
-Java_dev_armbat_GuestNatives_feedKey(JNIEnv*, jobject /*self*/, jint key, jint down) {
-    if (!g_container) {
-        return;
-    }
-    static std::uint32_t inputs = 0;
-    static std::uint32_t states = 0;
-    static std::uint32_t controller = 0;
-    static std::uint32_t buffer = 0;
-    static std::uint32_t capacity = 0;
-    if (inputs == 0) {
-        inputs = g_container->Export("_ZN8Keyboard7_inputsE");
-        states = g_container->Export("_ZN8Keyboard7_statesE");
-        controller = g_container->Export("_ZN8Keyboard17_gameControllerIdE");
-        ARMBAT_LOG_INFO("Armbat", "input: Keyboard inputs=0x%08x states=0x%08x",
-                        static_cast<unsigned>(inputs), static_cast<unsigned>(states));
-    }
-    if (inputs == 0 || states == 0) {
+// O esquema de controle é escolhido uma vez, no início, e vem da plataforma:
+// `AppPlatform::getDefaultInputMode()` traduz o tipo de plataforma em
+// `InputMode`, e o Android se declara celular -- tipo 1, que cai em toque
+// (Mouse = 1, Touch = 2, Gamepad = 3, MotionController = 4). O mcpelauncher não
+// precisa disso porque no Linux a plataforma se declara desktop.
+//
+// Em toque o `MouseMapper` continua rodando e enfileirando as direções do
+// mouse como `InputMode::Mouse`, mas o mapeamento em vigor é o de toque e elas
+// são descartadas: o cursor dos menus anda (a posição do ponteiro não depende do
+// modo) e o mundo não gira. É o que este container mostrava.
+//
+// O override do Android é um salto de duas instruções; a entrada passa a
+// devolver Mouse. A escrita é feita antes da atividade começar, quando nenhum
+// bloco de código foi traduzido ainda.
+std::atomic<bool> g_mouse_input{false};
+
+void ApplyMouseInputMode() {
+    if (!g_mouse_input.load(std::memory_order_relaxed) || g_container == nullptr) {
         return;
     }
     armbat::GuestArena& arena = g_container->Arena();
-    auto* vector = reinterpret_cast<std::uint32_t*>(arena.Ptr(inputs));
-    std::uint32_t begin = vector[0];
-    std::uint32_t end = vector[1];
-    std::uint32_t cap = vector[2];
-    // O vetor encolhendo entre duas teclas prova que o motor consumiu eventos.
-    static int writes = 0;
-    if (writes < 6) {
-        ++writes;
-        ARMBAT_LOG_INFO("Armbat", "input: Keyboard key=%d begin=%u end=%u cap=%u",
-                        static_cast<int>(key), static_cast<unsigned>(begin),
-                        static_cast<unsigned>(end), static_cast<unsigned>(cap));
+    // As duas entradas: a da plataforma, que é a que está na vtable, e a base,
+    // que é onde a da plataforma cai. A da plataforma é um veneer que salta
+    // para o PLT da base, então as duas devolvem Mouse e nenhum caminho fica
+    // de fora.
+    const char* const names[] = {
+        "_ZNK17AppPlatform_android19getDefaultInputModeEv",
+        "_ZNK11AppPlatform19getDefaultInputModeEv",
+    };
+    // "movs r0, #1 ; bx lr" (Mouse = 1).
+    const std::uint16_t patch[4] = {0x2001, 0x4770, 0xbf00, 0xbf00};
+    for (const char* name : names) {
+        const std::uint32_t exported = g_container->Export(name);
+        if (exported == 0) {
+            ARMBAT_LOG_WARN("Armbat", "input: %s not exported", name);
+            continue;
+        }
+        const std::uint32_t address = exported & ~1u;
+        const std::uint32_t before =
+            *reinterpret_cast<const std::uint32_t*>(arena.Ptr(address));
+        // A página é executável para o guest e somente leitura no host: a
+        // escrita precisa da permissão que a arena dá ao mprotect do guest.
+        if (!arena.Protect(address, sizeof(patch), 0x6)) {
+            ARMBAT_LOG_ERROR("Armbat", "input: cannot open 0x%08x for the input mode patch",
+                             static_cast<unsigned>(address));
+            continue;
+        }
+        std::memcpy(arena.Ptr(address), patch, sizeof(patch));
+        arena.Protect(address, sizeof(patch), 0x5);
+        ARMBAT_LOG_INFO("Armbat",
+                        "input: default input mode forced to mouse at 0x%08x (was 0x%08x)",
+                        static_cast<unsigned>(address), static_cast<unsigned>(before));
     }
-    if (cap == 0 || end + 12 > cap) {
-        if (buffer == 0) {
-            capacity = 4096;
-            buffer = g_container->Heap().Allocate(capacity);
-        }
-        if (buffer == 0) {
-            return;
-        }
-        const std::uint32_t count = end > begin ? end - begin : 0;
-        if (begin != 0 && count != 0 && count <= capacity) {
-            std::memcpy(arena.Ptr(buffer), arena.Ptr(begin), count);
-        }
-        vector[0] = buffer;
-        vector[1] = buffer + (count <= capacity ? count : 0);
-        vector[2] = buffer + capacity;
-        end = vector[1];
-    }
-    auto* event = reinterpret_cast<std::int32_t*>(arena.Ptr(end));
-    event[0] = down ? 1 : 0;
-    event[1] = key & 0xff;
-    event[2] = controller != 0
-                   ? *reinterpret_cast<std::int32_t*>(arena.Ptr(controller))
-                   : 0;
-    vector[1] = end + 12;
-    *reinterpret_cast<std::int32_t*>(arena.Ptr(states + (key & 0xff) * 4)) = down ? 1 : 0;
+}
+
+// A opção do cliente chega aqui bem antes de a atividade do archive começar: o
+// Kotlin a manda logo depois de carregar o archive (ver loadArchive). Só vale
+// para o início do jogo; trocar a opção no meio da partida pede reiniciar.
+extern "C" JNIEXPORT void JNICALL
+Java_dev_armbat_GuestNatives_mouseInput(JNIEnv*, jobject /*self*/, jboolean enabled) {
+    g_mouse_input.store(enabled == JNI_TRUE, std::memory_order_relaxed);
+    ARMBAT_LOG_INFO("Armbat", "input: mouse input mode %s", enabled == JNI_TRUE ? "on" : "off");
 }
 
 // ---- Lenix client ---------------------------------------------------------
