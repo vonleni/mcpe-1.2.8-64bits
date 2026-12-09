@@ -79,9 +79,8 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         }
     }
 
-    private val hud = LinearLayout(context)
-    private val hudText = TextView(context)
-    private val hudGraph = FrameGraphView(context)
+    /** O HUD inteiro: um passe de desenho, um elemento por leitor. */
+    private val hud = LenixHudView(context)
     private val button = TextView(context)
     private val panel = LinearLayout(context)
 
@@ -216,100 +215,31 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         }
 
     private fun buildHud() {
-        hud.orientation = LinearLayout.VERTICAL
-        hud.setPadding(dp(7f), dp(4f), dp(7f), dp(4f))
-        hudText.typeface = Typeface.MONOSPACE
-        hudText.setShadowLayer(2f, 0f, 1f, LenixUi.shadowSolid)
-        hud.addView(
-            hudGraph,
-            LinearLayout.LayoutParams(dp(150f), dp(24f)).apply { bottomMargin = dp(3f) },
-        )
-        hud.addView(hudText)
-        // The HUD is a readout, never a control: a touch that lands on it
-        // belongs to the game and is forwarded like any other (see
-        // dispatchTouchEvent), so it can sit over a button of the archive
-        // without stealing it.
-        hud.isClickable = false
         hud.isFocusable = false
-        // A FrameLayout gives a child MATCH_PARENT by default; that would stretch
-        // the HUD's box over the whole picture (and swallow every touch as its
-        // own). It is a compact corner readout, so it wraps its text.
-        addView(
-            hud,
-            LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.START,
-            ),
-        )
-        hud.setOnTouchListener(MoveListener(hud) { x, y ->
-            update(config.copy(hudX = x, hudY = y), rebuild = false)
-        })
+        hud.visibility = GONE
+        hud.onMoved = { elements ->
+            update(config.copy(hudLayout = LenixHudSpec.format(elements)), rebuild = false)
+        }
+        addView(hud, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         applyHudStyle()
     }
 
     private fun applyHudStyle() {
-        hud.background = if (config.hudBackground) {
-            rounded(
-                LenixUi.withAlpha(
-                    LenixUi.hudBackdrop,
-                    (config.hudOpacity.coerceIn(0.10f, 1f) * 255).toInt(),
-                ),
-                8f,
-                1f,
-                LenixUi.withAlpha(accent(), 90),
-            )
-        } else {
-            null
-        }
-        hudText.setTextColor(hudColor())
-        hudText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * config.hudScale.coerceIn(0.7f, 1.8f))
-        hudGraph.setTint(hudColor())
-        hudGraph.visibility = if (config.hudGraph) VISIBLE else GONE
+        hud.color = hudColor()
+        hud.accent = accent()
+        hud.showBackground = config.hudBackground
+        hud.opacity = config.hudOpacity
+        hud.scale = config.hudScale.coerceIn(0.75f, 1.5f)
+        hud.compact = config.hudCompact
+        hud.elements = LenixHudSpec.load(config)
         hud.visibility = if (config.hud) VISIBLE else GONE
+        hud.alpha = if (hudEdit) 0.78f else 1f
         hud.isClickable = hudEdit
-        positionHud()
+        hud.invalidate()
     }
 
-    /** The colour choices of the readout, MangoHud style. */
+    /** A cor dos números do HUD, escolhida na aba HUD. */
     private fun hudColor(): Int = LenixTheme.hudText(config, accent())
-
-    /**
-     * Places the readout: the dragged position when there is one, the corner
-     * otherwise. A position saved by an older build is clamped here, so a drag
-     * that ran past an edge can never hide the HUD.
-     */
-    private fun positionHud() {
-        val params = hud.layoutParams as? LayoutParams ?: LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        )
-        hud.translationX = 0f
-        hud.translationY = 0f
-        if (config.hudX >= 0f && config.hudY >= 0f) {
-            if (width == 0 || hud.width == 0) {
-                if (hud.visibility == VISIBLE) post { positionHud() }
-                return
-            }
-            params.gravity = Gravity.TOP or Gravity.START
-            val left = (config.hudX * width - hud.width / 2f).toInt()
-                .coerceIn(0, (width - hud.width).coerceAtLeast(0))
-            val top = (config.hudY * height - hud.height / 2f).toInt()
-                .coerceIn(0, (height - hud.height).coerceAtLeast(0))
-            params.setMargins(left, top, 0, 0)
-        } else {
-            params.gravity = when (config.hudCorner) {
-                1 -> Gravity.TOP or Gravity.END
-                2 -> Gravity.BOTTOM or Gravity.START
-                3 -> Gravity.BOTTOM or Gravity.END
-                else -> Gravity.TOP or Gravity.START
-            }
-            params.setMargins(dp(10f), dp(8f), dp(10f), dp(10f))
-        }
-        hud.layoutParams = params
-    }
-
-    // ---- keystrokes ----------------------------------------------------------
 
     private fun buildKeys() {
         keysView.visibility = GONE
@@ -763,43 +693,36 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     // ---- HUD ---------------------------------------------------------------
 
     private fun refreshHud() {
-        if (config.hud) {
-            stats.sample(context)
-            if (config.hudGraph) {
-                hudGraph.push(stats.frameMs)
-            }
-            val parts = ArrayList<String>(8)
-            if (config.hudFps) parts += "${stats.fps.roundToInt()} FPS"
-            if (config.hudFrame) parts += String.format("%.1f ms", stats.frameMs)
-            if (config.hudCpu) parts += "CPU ${stats.cpuPercent.roundToInt()}%"
-            if (config.hudRam) parts += "${stats.ramMb} MB"
-            if (config.hudTemp) parts += String.format("%.0f°C", stats.batteryTempC)
-            if (config.hudBattery) parts += "${batteryPercent()}%"
-            if (config.hudInfo) parts += panelInfo()
-            // Vida e armadura vem do jogo (sonda em LocalPlayer::normalTick), nao
-            // de estimativa: NaN/-1 significam "a sonda ainda nao viu o jogador"
-            // e a linha simplesmente nao aparece.
-            val health = LenixHooks.health()
-            if (!health.isNaN()) parts += String.format("HP %.0f", health)
-            val armor = LenixHooks.armor()
-            if (armor >= 0) parts += "ARM $armor"
-            if (LenixMods.enabled(context, "cps")) parts += "CPS ${LenixClicks.perSecond()}"
-            if (LenixMods.enabled(context, "stopwatch")) {
-                val seconds = LenixClicks.sessionSeconds()
-                parts += String.format("%d:%02d", seconds / 60, seconds % 60)
-            }
-            hudText.text = if (config.hudCompact) {
-                parts.joinToString("  ·  ")
-            } else {
-                parts.joinToString("\n")
-            }
-            hud.visibility = VISIBLE
-        } else {
+        if (!config.hud) {
             hud.visibility = GONE
+            return
         }
+        stats.sample(context)
+        if (config.hudGraph) {
+            hud.pushFrame(stats.frameMs)
+        }
+        val extras = ArrayList<String>(6)
+        if (config.hudCpu) extras += "CPU ${stats.cpuPercent.roundToInt()}%"
+        if (config.hudRam) extras += "${stats.ramMb} MB"
+        if (config.hudTemp) extras += String.format("%.0f°C", stats.batteryTempC)
+        if (config.hudBattery) extras += "${batteryPercent()}%"
+        if (config.hudInfo) extras += panelInfo()
+        if (LenixMods.enabled(context, "cps")) extras += "CPS ${LenixClicks.perSecond()}"
+        if (LenixMods.enabled(context, "stopwatch")) {
+            val seconds = LenixClicks.sessionSeconds()
+            extras += String.format("%d:%02d", seconds / 60, seconds % 60)
+        }
+        hud.visibility = VISIBLE
+        // Vida e armadura sao dado do jogo, nao estimativa: NaN/-1 significam
+        // "a sonda ainda nao viu o jogador" e o elemento nao desenha nada.
+        hud.setValues(
+            fps = if (config.hudFps) stats.fps.roundToInt() else null,
+            frameMs = if (config.hudFrame) stats.frameMs else null,
+            extras = extras,
+            health = LenixHooks.health(),
+            armor = LenixHooks.armor(),
+        )
     }
-
-    /** A resolução e a taxa que o painel entrega ao jogo agora. */
     private fun panelInfo(): String {
         val metrics = resources.displayMetrics
         val rate = runCatching {
@@ -1717,49 +1640,6 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
  * janela, com uma linha de referência em 16,7 ms (60 Hz). Não guarda mais que
  * a largura do próprio gráfico: o histórico é do olho, não do processo.
  */
-private class FrameGraphView(context: Context) : View(context) {
-
-    private val samples = ArrayDeque<Float>()
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var tint = LenixUi.hudTextPrimary
-
-    fun setTint(color: Int) {
-        tint = color
-        invalidate()
-    }
-
-    fun push(milliseconds: Float) {
-        samples.addLast(milliseconds.coerceIn(0f, 120f))
-        while (samples.size > MAX_SAMPLES) {
-            samples.removeFirst()
-        }
-        invalidate()
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        if (samples.isEmpty()) {
-            return
-        }
-        val width = width.toFloat()
-        val height = height.toFloat()
-        val peak = max(16.7f, samples.max())
-        val reference = height - (16.7f / peak) * (height - 2f)
-        paint.color = LenixUi.hudLine
-        paint.strokeWidth = 1f
-        canvas.drawLine(0f, reference, width, reference, paint)
-        val bar = width / MAX_SAMPLES
-        paint.color = tint
-        samples.forEachIndexed { index, value ->
-            val top = height - (value / peak) * (height - 2f)
-            canvas.drawRect(index * bar, top, index * bar + bar * 0.7f, height, paint)
-        }
-    }
-
-    companion object {
-        private const val MAX_SAMPLES = 96
-    }
-}
-
 /**
  * As teclas que o teclado está segurando, como o readout de um cliente de jogo.
  *

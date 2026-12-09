@@ -59,6 +59,8 @@ object Lenix {
         // keeps the corner choice; once the HUD is dragged it owns its place.
         val hudX: Float = -1f,
         val hudY: Float = -1f,
+        // Layout dos elementos do HUD; vazio = montar a partir dos campos acima.
+        val hudLayout: String = "",
         // Keystrokes: the keys the keyboard is holding, drawn over the game.
         val keys: Boolean = false,
         val keysX: Float = -1f,
@@ -161,6 +163,7 @@ object Lenix {
             hudCompact = prefs.getBoolean("hud_compact", defaults.hudCompact),
             hudX = prefs.getFloat("hud_x", defaults.hudX),
             hudY = prefs.getFloat("hud_y", defaults.hudY),
+            hudLayout = prefs.getString("hud_layout", defaults.hudLayout) ?: "",
             keys = prefs.getBoolean("keys", defaults.keys),
             keysX = prefs.getFloat("keys_x", defaults.keysX),
             keysY = prefs.getFloat("keys_y", defaults.keysY),
@@ -219,6 +222,7 @@ object Lenix {
             putBoolean("hud_compact", config.hudCompact)
             putFloat("hud_x", config.hudX)
             putFloat("hud_y", config.hudY)
+            putString("hud_layout", config.hudLayout)
             putBoolean("keys", config.keys)
             putFloat("keys_x", config.keysX)
             putFloat("keys_y", config.keysY)
