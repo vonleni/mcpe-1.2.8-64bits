@@ -1049,13 +1049,39 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     }
 
     /** Um cartão de função: switch à direita, toque no corpo abre a configuração. */
+    /**
+     * O estado da função em texto, como o botão "On/Off" do makoclient.
+     *
+     * Saiu o switch de iOS do cartão: aqui o próprio cartão muda de cor quando
+     * está ligado, e a pílula diz o estado sem esconder o toque.
+     */
+    private fun modStatePill(id: String, on: Boolean, locked: Boolean): TextView = TextView(context).apply {
+        text = when {
+            locked -> "—"
+            on -> "On"
+            else -> "Off"
+        }
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        setTextColor(if (on) LenixUi.textOnAccent else LenixUi.withAlpha(LenixUi.textMain, 190))
+        gravity = Gravity.CENTER
+        background = rounded(
+            if (on) accent() else LenixUi.withAlpha(LenixUi.textMain, 18),
+            6f,
+        )
+        setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+        isEnabled = !locked
+        isClickable = true
+        setOnClickListener { if (!locked) setMod(id, !on) }
+    }
+
     private fun modCard(mod: LenixMods.Mod): View {
         val on = modEnabled(mod.id)
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = rounded(
-                if (on) LenixUi.withAlpha(accent(), 26) else LenixUi.withAlpha(LenixUi.textMain, 12),
+                if (on) LenixUi.withAlpha(accent(), 38) else LenixUi.withAlpha(LenixUi.textMain, 10),
                 8f,
             )
             setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
@@ -1090,12 +1116,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             setPadding(0, dp(1f), 0, 0)
         })
         card.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        card.addView(LenixSwitch(context).apply {
-            accent = this@LenixOverlay.accent()
-            isOn = on
-            isEnabled = mod.ready
-            this.onChange = { value -> setMod(mod.id, value) }
-        }, LinearLayout.LayoutParams(dp(30f), dp(17f)))
+        card.addView(modStatePill(mod.id, on, !mod.ready))
         card.layoutParams = LinearLayout.LayoutParams(0, dp(58f), 1f)
         return card
     }
@@ -1296,12 +1317,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             setPadding(0, dp(1f), 0, 0)
         })
         head.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        head.addView(LenixSwitch(context).apply {
-            accent = this@LenixOverlay.accent()
-            isOn = modEnabled(id)
-            isEnabled = mod.ready
-            this.onChange = { value -> setMod(id, value) }
-        }, LinearLayout.LayoutParams(dp(34f), dp(19f)))
+        head.addView(modStatePill(id, modEnabled(id), !mod.ready))
         content.addView(head, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
