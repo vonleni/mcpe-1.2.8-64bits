@@ -19,16 +19,9 @@ object Lenix {
     private const val PREFS = "lenix.client"
 
     /** The colours the panel offers; the first one is the default purple. */
-    val ACCENTS = intArrayOf(
-        0xFFA855F7.toInt(), // roxo
-        0xFF7C3AED.toInt(), // violeta
-        0xFFEC4899.toInt(), // rosa
-        0xFF3B82F6.toInt(), // azul
-        0xFF22C55E.toInt(), // verde
-        0xFFF59E0B.toInt(), // âmbar
-    )
+    val ACCENTS = LenixUi.ACCENTS
 
-    val ACCENT_NAMES = arrayOf("Roxo", "Violeta", "Rosa", "Azul", "Verde", "Âmbar")
+    val ACCENT_NAMES = LenixUi.ACCENT_NAMES
 
     /** Frame rates the limiter offers; zero is "livre". */
     val LIMITS = intArrayOf(0, 30, 45, 60, 90, 120, 144)

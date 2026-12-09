@@ -312,7 +312,7 @@ para 0 ms, exceto o fade do véu.
 
 | Fase | Entrega | Aceite (prova) |
 |---|---|---|
-| **UI-0** Fundação | `LenixUi`, `LenixTheme`, migração de cores literais, teste de gradle que proíbe literal de cor fora de `LenixUi` | build verde; `grep` de `0xFF` só em `LenixUi.kt` |
+| **UI-0** Fundação ✅ | `LenixUi`, `LenixTheme`, migração de cores literais, teste de gradle que proíbe literal de cor fora de `LenixUi` | **feito 09/12**: `ColorTokensTest` (2 testes) verde, build verde, sobraram literais só em `LenixUi.kt` e na arte do launcher (`Launcher`, `LauncherIcons`, `LaunchScreen`) |
 | **UI-1** HUD por elemento | `HudModel`, `HudRenderer`, elementos fps/frame/graph/keys/watermark/stack; posição por elemento salva | screenshot de mundo com 4 elementos em cantos diferentes |
 | **UI-2** Editor | gestos, snap, guias, ficha do elemento, undo/reset, haptics | screenshot do editor com guias; vídeo/log de undo |
 | **UI-3** Painel | `PanelSheet`, `SegBar`, cards, todos os widgets; paridade 1:1 com as ~50 opções da v1 | screenshot de cada aba; checklist de opções migradas |

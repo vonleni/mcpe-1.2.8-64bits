@@ -206,7 +206,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         hud.orientation = LinearLayout.VERTICAL
         hud.setPadding(dp(7f), dp(4f), dp(7f), dp(4f))
         hudText.typeface = Typeface.MONOSPACE
-        hudText.setShadowLayer(2f, 0f, 1f, Color.BLACK)
+        hudText.setShadowLayer(2f, 0f, 1f, LenixUi.shadowSolid)
         hud.addView(
             hudGraph,
             LinearLayout.LayoutParams(dp(150f), dp(24f)).apply { bottomMargin = dp(3f) },
@@ -238,10 +238,13 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     private fun applyHudStyle() {
         hud.background = if (config.hudBackground) {
             rounded(
-                Color.argb((config.hudOpacity.coerceIn(0.10f, 1f) * 255).toInt(), 6, 4, 14),
+                LenixUi.withAlpha(
+                    LenixUi.hudBackdrop,
+                    (config.hudOpacity.coerceIn(0.10f, 1f) * 255).toInt(),
+                ),
                 8f,
                 1f,
-                Color.argb(90, Color.red(accent()), Color.green(accent()), Color.blue(accent())),
+                LenixUi.withAlpha(accent(), 90),
             )
         } else {
             null
@@ -256,12 +259,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     }
 
     /** The colour choices of the readout, MangoHud style. */
-    private fun hudColor(): Int = when (config.hudColor) {
-        1 -> accent()
-        2 -> Color.rgb(74, 222, 128)
-        3 -> Color.rgb(251, 191, 36)
-        else -> Color.WHITE
-    }
+    private fun hudColor(): Int = LenixTheme.hudText(config, accent())
 
     /**
      * Places the readout: the dragged position when there is one, the corner
@@ -400,13 +398,13 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     private fun buildButton() {
         button.text = "LENIX"
         button.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        button.setTextColor(Color.WHITE)
+        button.setTextColor(LenixUi.textOnAccent)
         button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         button.letterSpacing = 0.12f
         button.gravity = Gravity.CENTER
         button.setPadding(dp(13f), dp(8f), dp(13f), dp(8f))
         button.elevation = dp(6f).toFloat()
-        button.background = rounded(accent(), 18f, 1.5f, Color.argb(200, 255, 255, 255))
+        button.background = rounded(accent(), 18f, 1.5f, LenixUi.onAccentBorder)
         button.isClickable = true
         addView(button)
         applyButtonPosition()
@@ -493,12 +491,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     }
 
     /** A cor do painel, com a opacidade que a aba Aparência escolhe. */
-    private fun panelColor(): Int = Color.argb(
-        (config.panelOpacity.coerceIn(0.6f, 1f) * 255).toInt(),
-        18,
-        10,
-        38,
-    )
+    private fun panelColor(): Int = LenixTheme.panelColor(config)
 
     // ---- touch -------------------------------------------------------------
 
@@ -738,7 +731,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         applyHudStyle()
         applyKeysStyle()
         applyCrosshairStyle()
-        button.background = rounded(accent(), 18f, 1.5f, Color.argb(200, 255, 255, 255))
+        button.background = rounded(accent(), 18f, 1.5f, LenixUi.onAccentBorder)
         button.visibility = if (new.overlay) VISIBLE else GONE
         panel.background = rounded(panelColor(), 20f, 1.5f, accent())
         applyPanelSize()
@@ -762,11 +755,11 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     // ---- tokens -----------------------------------------------------------
     // Uma paleta só: tudo que o painel desenha sai daqui. Antes cada seção
     // escolhia o próprio cinza e o resultado era uma colagem.
-    private val panelBg = Color.rgb(11, 9, 16)
-    private val cardBg = Color.rgb(22, 18, 30)
-    private val cardLine = Color.argb(28, 255, 255, 255)
-    private val textMain = Color.rgb(240, 236, 250)
-    private val textMuted = Color.argb(150, 205, 195, 225)
+    private val panelBg = LenixUi.panel
+    private val cardBg = LenixUi.card
+    private val cardLine = LenixUi.cardLine
+    private val textMain = LenixUi.textMain
+    private val textMuted = LenixUi.textMuted
 
     private fun buildContent() {
         val scroll = panel.scrollY
@@ -798,7 +791,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         header.addView(TextView(context).apply {
             text = "L"
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+            setTextColor(LenixUi.textOnAccent)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             background = rounded(accent(), 11f)
@@ -827,7 +820,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             gravity = Gravity.CENTER
             setTextColor(textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            background = rounded(Color.argb(18, 255, 255, 255), 11f, 1f, cardLine)
+            background = rounded(LenixUi.fillFaint, 11f, 1f, cardLine)
             layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f))
             isClickable = true
             setOnClickListener { setPanel(false) }
@@ -853,13 +846,13 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
                 gravity = Gravity.CENTER
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                setTextColor(if (live) Color.rgb(134, 239, 172) else textMuted)
+                setTextColor(if (live) LenixUi.okSoft else textMuted)
                 setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
                 background = rounded(
-                    Color.argb(if (live) 26 else 14, 255, 255, 255),
+                    if (live) LenixUi.fillLive else LenixUi.fillGhost,
                     8f,
                     1f,
-                    if (live) Color.argb(70, 134, 239, 172) else cardLine,
+                    if (live) LenixUi.okLine else cardLine,
                 )
             }
         strip.addView(
@@ -908,9 +901,9 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
                     Typeface.DEFAULT,
                     if (selected) Typeface.BOLD else Typeface.NORMAL,
                 )
-                setTextColor(if (selected) Color.WHITE else textMuted)
+                setTextColor(if (selected) LenixUi.textOnAccent else textMuted)
                 background = rounded(
-                    if (selected) accent() else Color.argb(14, 255, 255, 255),
+                    if (selected) accent() else LenixUi.fillGhost,
                     9f,
                     1f,
                     if (selected) accent() else cardLine,
@@ -943,17 +936,17 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         val box = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(
-                Color.argb(16, 255, 255, 255),
+                LenixUi.cardFill,
                 14f,
                 1f,
-                Color.argb(26, 168, 85, 247),
+                LenixUi.accentEdge,
             )
             setPadding(dp(12f), dp(1f), dp(12f), dp(1f))
         }
         rows.forEachIndexed { index, row ->
             if (index > 0) {
                 box.addView(View(context).apply {
-                    setBackgroundColor(Color.argb(28, 168, 85, 247))
+                    setBackgroundColor(LenixUi.divider)
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         dp(1f),
@@ -1292,14 +1285,14 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     // ---- widgets -----------------------------------------------------------
 
     private fun divider(): View = View(context).apply {
-        setBackgroundColor(Color.argb(40, 168, 85, 247))
+        setBackgroundColor(LenixUi.heroFill)
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f))
             .apply { topMargin = dp(8f); bottomMargin = dp(8f) }
     }
 
     private fun subtitle(text: String): TextView = TextView(context).apply {
         this.text = text
-        setTextColor(Color.argb(155, 196, 181, 253))
+        setTextColor(LenixUi.heroTextDim)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, bodySp())
         setPadding(0, dp(4f), 0, dp(4f))
     }
@@ -1307,7 +1300,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     /** O título de uma seção: maiúsculas, espaçadas, no tom do destaque. */
     private fun sectionLabel(text: String): TextView = TextView(context).apply {
         this.text = text.uppercase()
-        setTextColor(Color.argb(215, 216, 180, 254))
+        setTextColor(LenixUi.heroText)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
         letterSpacing = 0.18f
         typeface = Typeface.DEFAULT_BOLD
@@ -1317,13 +1310,13 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     /** Uma linha de rótulo com o valor à direita, para sliders e escolhas. */
     private fun rowTitle(title: String): TextView = TextView(context).apply {
         text = title
-        setTextColor(Color.rgb(245, 243, 255))
+        setTextColor(LenixUi.heroTitle)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, titleSp())
     }
 
     private fun rowDescription(text: String): TextView = TextView(context).apply {
         this.text = text
-        setTextColor(Color.argb(145, 196, 181, 253))
+        setTextColor(LenixUi.heroHint)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, bodySp())
         setPadding(0, dp(1f), 0, 0)
     }
@@ -1353,7 +1346,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 thumbTintList = ColorStateList.valueOf(accent())
                 trackTintList = ColorStateList.valueOf(
-                    Color.argb(80, Color.red(accent()), Color.green(accent()), Color.blue(accent())),
+                    LenixUi.withAlpha(accent(), 80),
                 )
             }
             setOnCheckedChangeListener { _, value -> onChange(value) }
@@ -1393,9 +1386,9 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
                     Typeface.DEFAULT,
                     if (on) Typeface.BOLD else Typeface.NORMAL,
                 )
-                setTextColor(if (on) Color.WHITE else Color.argb(190, 232, 221, 255))
+                setTextColor(if (on) LenixUi.textOnAccent else LenixUi.textSoft)
                 background = rounded(
-                    if (on) accent() else Color.argb(26, 255, 255, 255),
+                    if (on) accent() else LenixUi.fillLive,
                     10f,
                     if (on) 1f else 0f,
                     accent(),
@@ -1427,7 +1420,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             val selected = index == config.accent
             swatches.addView(View(context).apply {
                 setBackgroundColor(Color.TRANSPARENT)
-                background = rounded(color, 16f, if (selected) 3f else 1f, if (selected) Color.WHITE else Color.argb(60, 255, 255, 255))
+                background = rounded(color, 16f, if (selected) 3f else 1f, if (selected) LenixUi.textPrimary else LenixUi.swatchLine)
                 layoutParams = LinearLayout.LayoutParams(dp(32f), dp(32f)).apply { rightMargin = dp(8f) }
                 isClickable = true
                 setOnClickListener { update(config.copy(accent = index)) }
@@ -1435,7 +1428,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         }
         swatches.addView(TextView(context).apply {
             text = Lenix.ACCENT_NAMES[config.accent.coerceIn(0, Lenix.ACCENT_NAMES.size - 1)]
-            setTextColor(Color.argb(170, 232, 221, 255))
+            setTextColor(LenixUi.textSoft)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, bodySp())
             gravity = Gravity.CENTER_VERTICAL
         }, LinearLayout.LayoutParams(
@@ -1465,7 +1458,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         colors.forEachIndexed { index, color ->
             val on = index == selected
             swatches.addView(View(context).apply {
-                background = rounded(color, 16f, if (on) 3f else 1f, if (on) accent() else Color.argb(70, 255, 255, 255))
+                background = rounded(color, 16f, if (on) 3f else 1f, if (on) accent() else LenixUi.swatchLineOn)
                 layoutParams = LinearLayout.LayoutParams(dp(30f), dp(30f)).apply { rightMargin = dp(8f) }
                 isClickable = true
                 setOnClickListener { onPick(index) }
@@ -1590,10 +1583,10 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
         /** Cores da mira: branco, preto, verde e o destaque do tema. */
         private val CROSS_COLORS = intArrayOf(
-            0xFFFFFFFF.toInt(),
-            0xFF111111.toInt(),
-            0xFF4ADE80.toInt(),
-            0xFFA855F7.toInt(),
+            LenixUi.textPrimary,
+            LenixUi.crossDark,
+            LenixUi.okText,
+            LenixUi.accentDefault,
         )
 
         /** Caixa da mira: o maior vão e comprimento que os sliders permitem. */
@@ -1601,10 +1594,10 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
         /** Cores de leitura do HUD: branco, destaque, verde e âmbar. */
         private val HUD_COLORS = intArrayOf(
-            Color.WHITE,
-            0xFFA855F7.toInt(),
-            0xFF4ADE80.toInt(),
-            0xFFFBBF24.toInt(),
+            LenixUi.textPrimary,
+            LenixUi.accentDefault,
+            LenixUi.okText,
+            LenixUi.warnText,
         )
     }
 }
@@ -1620,7 +1613,7 @@ private class FrameGraphView(context: Context) : View(context) {
 
     private val samples = ArrayDeque<Float>()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var tint = Color.WHITE
+    private var tint = LenixUi.textPrimary
 
     fun setTint(color: Int) {
         tint = color
@@ -1643,7 +1636,7 @@ private class FrameGraphView(context: Context) : View(context) {
         val height = height.toFloat()
         val peak = max(16.7f, samples.max())
         val reference = height - (16.7f / peak) * (height - 2f)
-        paint.color = Color.argb(70, 255, 255, 255)
+        paint.color = LenixUi.hudLine
         paint.strokeWidth = 1f
         canvas.drawLine(0f, reference, width, reference, paint)
         val bar = width / MAX_SAMPLES
@@ -1672,10 +1665,10 @@ private class KeystrokeView(context: Context) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pressed = BooleanArray(LenixKeys.CODES.size)
     private val boxes = Array(LenixKeys.CODES.size) { RectF() }
-    private var textColor = Color.WHITE
+    private var textColor = LenixUi.textPrimary
     private var boxAlpha = 0.55f
     private var scale = 1f
-    private var tint = Color.WHITE
+    private var tint = LenixUi.textPrimary
 
     private val unit: Float get() = 25f * density * scale
     private val gap: Float get() = 4f * density * scale
@@ -1729,21 +1722,21 @@ private class KeystrokeView(context: Context) : View(context) {
             val down = pressed[index]
             paint.style = Paint.Style.FILL
             paint.color = if (down) {
-                Color.argb((boxAlpha * 255).toInt(), Color.red(tint), Color.green(tint), Color.blue(tint))
+                LenixUi.withAlpha(tint, (boxAlpha * 255).toInt())
             } else {
-                Color.argb((boxAlpha * 170).toInt(), 12, 10, 22)
+                LenixUi.withAlpha(LenixUi.keyIdle, (boxAlpha * 170).toInt())
             }
             canvas.drawRoundRect(box, radius, radius, paint)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = density
             paint.color = if (down) {
-                Color.WHITE
+                LenixUi.textOnAccent
             } else {
-                Color.argb(120, Color.red(tint), Color.green(tint), Color.blue(tint))
+                LenixUi.withAlpha(tint, 120)
             }
             canvas.drawRoundRect(box, radius, radius, paint)
             paint.style = Paint.Style.FILL
-            paint.color = if (down) Color.BLACK else textColor
+            paint.color = if (down) LenixUi.shadowSolid else textColor
             paint.textSize = (if (index == 4) 6.5f else 9f) * density * scale
             paint.textAlign = Paint.Align.CENTER
             val baseline = box.centerY() - (paint.descent() + paint.ascent()) / 2f
@@ -1763,8 +1756,8 @@ private class CrosshairView(context: Context) : View(context) {
 
     private val density = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var accentColor = Color.WHITE
-    private var color = Color.WHITE
+    private var accentColor = LenixUi.textPrimary
+    private var color = LenixUi.textPrimary
     private var gap = 4
     private var length = 7
     private var thickness = 2
@@ -1781,7 +1774,7 @@ private class CrosshairView(context: Context) : View(context) {
         outline: Boolean,
     ) {
         accentColor = accent
-        this.color = if (color == 0xFFA855F7.toInt()) accent else color
+        this.color = if (color == LenixUi.accentDefault) accent else color
         this.gap = gap
         this.length = length
         this.thickness = thickness
@@ -1801,7 +1794,7 @@ private class CrosshairView(context: Context) : View(context) {
             if (outline) {
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = t + 2f * density
-                paint.color = Color.argb(200, 0, 0, 0)
+                paint.color = LenixUi.shadow
                 canvas.drawRect(left, top, right, bottom, paint)
             }
             paint.style = Paint.Style.FILL
@@ -1819,7 +1812,7 @@ private class CrosshairView(context: Context) : View(context) {
             if (outline) {
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = 2f * density
-                paint.color = Color.argb(200, 0, 0, 0)
+                paint.color = LenixUi.shadow
                 canvas.drawCircle(cx, cy, t, paint)
             }
             paint.style = Paint.Style.FILL

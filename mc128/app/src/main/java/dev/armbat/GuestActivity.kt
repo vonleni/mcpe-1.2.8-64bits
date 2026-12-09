@@ -113,8 +113,8 @@ class GuestActivity : ComponentActivity() {
             },
         )
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.BLACK),
-            navigationBarStyle = SystemBarStyle.dark(Color.BLACK),
+            statusBarStyle = SystemBarStyle.dark(LenixUi.backdrop),
+            navigationBarStyle = SystemBarStyle.dark(LenixUi.backdrop),
         )
         hideSystemBars()
         // The archive draws its own frames and asks for a screen that stays on
@@ -313,8 +313,8 @@ class GuestActivity : ComponentActivity() {
         ArmbatLog.e(TAG, "standalone launch failed: $message")
         val inset = (24 * resources.displayMetrics.density).toInt()
         val view = TextView(this).apply {
-            setBackgroundColor(Color.BLACK)
-            setTextColor(Color.rgb(0xD8, 0xA6, 0x57))
+            setBackgroundColor(LenixUi.backdrop)
+            setTextColor(LenixUi.gold)
             typeface = Typeface.MONOSPACE
             textSize = 14f
             gravity = Gravity.CENTER

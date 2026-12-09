@@ -50,9 +50,9 @@ class MainActivity : Activity() {
     /** A black window with one line, which the game's own window replaces. */
     private fun bootScreen(): FrameLayout {
         val screen = FrameLayout(this)
-        screen.setBackgroundColor(Color.BLACK)
+        screen.setBackgroundColor(LenixUi.backdrop)
         val text = TextView(this).apply {
-            setTextColor(Color.WHITE)
+            setTextColor(LenixUi.textPrimary)
             textSize = 16f
             gravity = Gravity.CENTER
             text = "Iniciando Minecraft…"
@@ -98,8 +98,8 @@ class MainActivity : Activity() {
 
     private fun showError(message: String) {
         val text = TextView(this).apply {
-            setBackgroundColor(Color.BLACK)
-            setTextColor(Color.rgb(0xD8, 0xA6, 0x57))
+            setBackgroundColor(LenixUi.backdrop)
+            setTextColor(LenixUi.gold)
             textSize = 14f
             gravity = Gravity.CENTER
             text = "$message\n\nToque para fechar"

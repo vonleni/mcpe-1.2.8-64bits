@@ -1,0 +1,55 @@
+package dev.armbat
+
+import android.graphics.Color
+
+/**
+ * O tema aplicado: destaque resolvido e as variações que a interface usa.
+ *
+ * `LenixUi` guarda os tons crus; aqui eles viram o que a tela pede na hora --
+ * destaque escolhido, texto do HUD e painel com a opacidade da configuração.
+ * Quando os temas da fase UI-5 entrarem, é este objeto que muda de conteúdo, e
+ * nenhuma tela precisa saber disso.
+ */
+object LenixTheme {
+
+    /** O destaque escolhido em Aparência. */
+    fun accent(config: Lenix.Config): Int =
+        LenixUi.ACCENTS[config.accent.coerceIn(0, LenixUi.ACCENTS.size - 1)]
+
+    /** O destaque escurecido, para o estado pressionado. */
+    fun press(accent: Int): Int = darken(accent, 0.90f)
+
+    /** O destaque a 16% de alfa, fundo de chip ativo. */
+    fun soft(accent: Int): Int = LenixUi.withAlpha(accent, 0x29)
+
+    /** O destaque a 24% de alfa, anel de foco. */
+    fun glow(accent: Int): Int = LenixUi.withAlpha(accent, 0x3D)
+
+    /**
+     * A cor do texto do HUD.
+     *
+     * `hudColor` é um índice escolhido na aba HUD; o tom 0 é branco puro e o 1
+     * segue o destaque, para que trocar o accent não deixe o HUD com a cor
+     * antiga.
+     */
+    fun hudText(config: Lenix.Config, accent: Int): Int = when (config.hudColor) {
+        1 -> accent
+        2 -> LenixUi.okText
+        3 -> LenixUi.warnText
+        else -> LenixUi.textPrimary
+    }
+
+    /** O painel com a opacidade que a aba Aparência escolhe. */
+    fun panelColor(config: Lenix.Config): Int =
+        LenixUi.withAlpha(
+            LenixUi.panelDeep,
+            (config.panelOpacity.coerceIn(0.6f, 1f) * 255).toInt(),
+        )
+
+    /** Escurece um tom por um fator, mantendo o alfa. */
+    fun darken(color: Int, factor: Float): Int =
+        LenixUi.withAlpha(
+            color,
+            (Color.alpha(color) * factor).toInt(),
+        )
+}
