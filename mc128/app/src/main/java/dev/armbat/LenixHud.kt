@@ -244,6 +244,8 @@ class LenixHudView(context: Context) : View(context) {
             text.typeface = when (value) {
                 1 -> Typeface.SANS_SERIF
                 2 -> Typeface.SERIF
+                3 -> Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+                4 -> Typeface.create("sans-serif-rounded", Typeface.NORMAL)
                 else -> Typeface.MONOSPACE
             }
             invalidate()
@@ -335,13 +337,8 @@ class LenixHudView(context: Context) : View(context) {
         paint.shader = null
         when (HudStyle.of(element.style)) {
             HudStyle.Normal -> {
-                paint.shader = LinearGradient(
-                    box.left, box.top, box.right, box.top,
-                    LenixUi.withAlpha(tone, alpha), LenixUi.withAlpha(accent2, alpha),
-                    Shader.TileMode.CLAMP,
-                )
+                paint.color = LenixUi.withAlpha(LenixUi.shadowSolid, (alpha * 0.66f).toInt())
                 canvas.drawRoundRect(box, radius, radius, paint)
-                paint.shader = null
             }
 
             HudStyle.Glow -> {

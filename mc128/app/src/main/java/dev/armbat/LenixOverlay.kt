@@ -298,16 +298,34 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
     private fun buildKeys() {
         keysView.visibility = GONE
-        keysView.setOnTouchListener(MoveListener(keysView) { x, y ->
+        val keysMover = MoveListener(keysView) { x, y ->
             update(config.copy(keysX = x, keysY = y), rebuild = false)
-        })
-        keysView.setOnClickListener {
-            if (editorRoot != null) {
-                editorSelected = "keystrokes"
-                editorPreview?.selected = null
-                rebuildEditorPanel()
-            }
         }
+        keysView.setOnTouchListener(object : View.OnTouchListener {
+            private var downX = 0f
+            private var downY = 0f
+
+            override fun onTouch(view: View, event: MotionEvent): Boolean {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.rawX
+                        downY = event.rawY
+                    }
+
+                    MotionEvent.ACTION_UP -> {
+                        val dx = event.rawX - downX
+                        val dy = event.rawY - downY
+                        if (editorRoot != null && dx * dx + dy * dy < 900f) {
+                            editorSelected = "keystrokes"
+                            editorPreview?.selected = null
+                            rebuildEditorPanel()
+                            return true
+                        }
+                    }
+                }
+                return keysMover.onTouch(view, event)
+            }
+        })
         addView(
             keysView,
             LayoutParams(
@@ -1788,7 +1806,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         )))
 
         content.addView(group("Leitura", listOf(
-            choiceRow("Fonte", arrayOf("Mono", "Sans", "Serif"), config.hudFont) {
+            choiceRow("Fonte", arrayOf("Mono", "Sans", "Serif", "Condensada", "Arredondada"), config.hudFont) {
                 update(config.copy(hudFont = it))
             },
             colorRow("Cor dos números", HUD_COLORS, config.hudColor) {
