@@ -120,10 +120,9 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     /** Coletor usado para montar as seções sem desenhá-las. */
     private var collectingSections: MutableList<Pair<String, List<View>>>? = null
     private val content = LinearLayout(context)
-    private val keysView = KeystrokeView(context)
     private val crossView = CrosshairView(context)
 
-    /** O modo de mover: HUD e teclas recebem o toque em vez de o jogo. */
+    /** O modo de mover: o HUD recebe o toque em vez de o jogo. */
     private var hudEdit = false
 
     private val keyListener: (Int, Boolean) -> Unit = { code, down -> onGuestKey(code, down) }
@@ -144,7 +143,6 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         isFocusable = false
         setBackgroundColor(Color.TRANSPARENT)
         buildHud()
-        buildKeys()
         buildCrosshair()
         buildButton()
         buildPanel()
@@ -286,6 +284,10 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         hud.scale = config.hudScale.coerceIn(0.9f, 1.5f)
         hud.compact = config.hudCompact
         hud.fontMode = config.hudFont
+        hud.keysScale = config.keysScale
+        hud.keysActive = config.keysActive
+        hud.keysIdle = config.keysIdle
+        hud.keysOpacity = config.keysOpacity
         hud.elements = LenixHudSpec.load(config)
         hud.visibility = if (config.hud) VISIBLE else GONE
         hud.alpha = if (hudEdit) 0.78f else 1f
@@ -296,97 +298,26 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     /** A cor dos números do HUD, escolhida na aba HUD. */
     private fun hudColor(): Int = LenixTheme.hudText(config, accent())
 
-    private fun buildKeys() {
-        keysView.visibility = GONE
-        val keysMover = MoveListener(keysView) { x, y ->
-            update(config.copy(keysX = x, keysY = y), rebuild = false)
-        }
-        keysView.setOnTouchListener(object : View.OnTouchListener {
-            private var downX = 0f
-            private var downY = 0f
-
-            override fun onTouch(view: View, event: MotionEvent): Boolean {
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        downX = event.rawX
-                        downY = event.rawY
-                    }
-
-                    MotionEvent.ACTION_UP -> {
-                        val dx = event.rawX - downX
-                        val dy = event.rawY - downY
-                        if (editorRoot != null && dx * dx + dy * dy < 900f) {
-                            editorSelected = "keystrokes"
-                            editorPreview?.selected = null
-                            rebuildEditorPanel()
-                            return true
-                        }
-                    }
-                }
-                return keysMover.onTouch(view, event)
-            }
-        })
-        addView(
-            keysView,
-            LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.START,
-            ),
-        )
-        applyKeysStyle()
-    }
-
-    private fun applyKeysStyle() {
-        keysView.setStyle(
-            hudColor(), config.keysOpacity, config.keysScale, accent(),
-            config.keysSpace, config.keysUnmarked, config.keysGap, config.keysRadius,
-            config.keysActive, config.keysIdle,
-        )
-        keysView.isClickable = hudEdit
-        keysView.visibility = if (config.keys) VISIBLE else GONE
-        positionKeys()
-    }
-
-    private fun positionKeys() {
-        val params = keysView.layoutParams as? LayoutParams ?: return
-        keysView.translationX = 0f
-        keysView.translationY = 0f
-        if (config.keysX >= 0f && config.keysY >= 0f) {
-            if (width == 0 || keysView.width == 0) {
-                if (keysView.visibility == VISIBLE) post { positionKeys() }
-                return
-            }
-            params.gravity = Gravity.TOP or Gravity.START
-            val left = (config.keysX * width - keysView.width / 2f).toInt()
-                .coerceIn(0, (width - keysView.width).coerceAtLeast(0))
-            val top = (config.keysY * height - keysView.height / 2f).toInt()
-                .coerceIn(0, (height - keysView.height).coerceAtLeast(0))
-            params.setMargins(left, top, 0, 0)
-        } else {
-            params.gravity = Gravity.BOTTOM or Gravity.START
-            params.setMargins(dp(12f), dp(8f), dp(12f), dp(14f))
-        }
-        keysView.layoutParams = params
-    }
-
-    /** O modo de mover: os dois readouts acendem e passam a receber o dedo. */
+    /** O modo de mover: o HUD acende e passa a receber o dedo. */
     private fun applyHudEdit() {
         hud.isClickable = hudEdit
-        keysView.isClickable = hudEdit
         hud.alpha = if (hudEdit) 0.78f else 1f
-        keysView.alpha = if (hudEdit) 0.78f else 1f
     }
 
+    /** O jogo avisou que uma tecla mudou: repinta o elemento do HUD. */
     private fun onGuestKey(code: Int, down: Boolean) {
         val index = LenixKeys.CODES.indexOf(code)
         if (index < 0 || !config.keys) {
             return
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            keysView.setKey(index, down)
+            hud.setKeyPressed(index, down)
+            editorPreview?.setKeyPressed(index, down)
         } else {
-            post { keysView.setKey(index, down) }
+            post {
+                hud.setKeyPressed(index, down)
+                editorPreview?.setKeyPressed(index, down)
+            }
         }
     }
 
@@ -462,7 +393,6 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        positionKeys()
         super.onSizeChanged(w, h, oldw, oldh)
         post {
             applyButtonPosition()
@@ -643,7 +573,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             super.dispatchTouchEvent(ev)
             return true
         }
-        if (hudEdit && (hits(hud, ev) || hits(keysView, ev))) {
+        if (hudEdit && hits(hud, ev)) {
             return super.dispatchTouchEvent(ev)
         }
         if (hits(button, ev)) {
@@ -819,59 +749,6 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         }
     }
 
-    /**
-     * Arrasta um readout quando o modo de mover está ligado, e só então: fora
-     * dele o toque pertence ao jogo e a sobreposição o encaminha.
-     */
-    private inner class MoveListener(
-        private val target: View,
-        private val commit: (Float, Float) -> Unit,
-    ) : View.OnTouchListener {
-        private var downX = 0f
-        private var downY = 0f
-        private var startX = 0f
-        private var startY = 0f
-        private var dragging = false
-
-        override fun onTouch(view: View, ev: MotionEvent): Boolean {
-            if (!hudEdit) {
-                return false
-            }
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = ev.rawX
-                    downY = ev.rawY
-                    startX = target.x
-                    startY = target.y
-                    dragging = false
-                }
-
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = ev.rawX - downX
-                    val dy = ev.rawY - downY
-                    if (!dragging && abs(dx) + abs(dy) > dp(6f)) {
-                        dragging = true
-                    }
-                    if (dragging) {
-                        target.x = (startX + dx)
-                            .coerceIn(0f, (width - target.width).toFloat().coerceAtLeast(0f))
-                        target.y = (startY + dy)
-                            .coerceIn(0f, (height - target.height).toFloat().coerceAtLeast(0f))
-                    }
-                }
-
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (dragging) {
-                        val centerX = ((target.x + target.width / 2f) / width).coerceIn(0f, 1f)
-                        val centerY = ((target.y + target.height / 2f) / height).coerceIn(0f, 1f)
-                        commit(centerX, centerY)
-                    }
-                }
-            }
-            return true
-        }
-    }
-
     // ---- HUD ---------------------------------------------------------------
 
     private fun refreshHud() {
@@ -934,7 +811,6 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         LenixTheme.applyTheme(new)
         Lenix.save(context, new)
         applyHudStyle()
-        applyKeysStyle()
         applyCrosshairStyle()
         button.setAccent(accent(), accent2(), panelColor())
         button.visibility = if (new.overlay) VISIBLE else GONE
@@ -1203,7 +1079,12 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             "ram" -> config.copy(hudRam = on)
             "temp" -> config.copy(hudTemp = on)
             "graph" -> config.copy(hudGraph = on)
-            "keys" -> config.copy(keys = on)
+            "keys" -> {
+                // O interruptor do módulo é o "Visível" do elemento no layout.
+                val list = LenixHudSpec.load(config)
+                list.firstOrNull { it.id == "keystrokes" }?.visible = on
+                config.copy(keys = on, hudLayout = LenixHudSpec.format(list))
+            }
             "crosshair" -> config.copy(crosshair = on)
             else -> null
         }
@@ -1943,7 +1824,10 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             scale = config.hudScale.coerceIn(0.9f, 1.5f)
             compact = config.hudCompact
             fontMode = config.hudFont
-            fontMode = config.hudFont
+            keysScale = config.keysScale
+            keysActive = config.keysActive
+            keysIdle = config.keysIdle
+            keysOpacity = config.keysOpacity
             setValues(
                 fps = 144,
                 frameMs = 6.9f,
@@ -2051,7 +1935,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             preview.elements.forEach { element ->
                 element.x = 0.02f
                 element.y = y
-                y += if (element.id == "graph") 0.13f else 0.075f
+                y += stepFor(element.id)
             }
             saveEditorLayout(preview.elements)
         }
@@ -2098,108 +1982,6 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         editorSaveHandler.postDelayed(editorSaveRunnable, 200L)
     }
 
-    /** O editor do teclado da tela, aberto pelo chip Keystroke do HUD editor. */
-    private fun buildKeystrokesSheet(panel: LinearLayout) {
-        fun refresh() {
-            applyHudStyle()
-        }
-        val head = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(4f))
-        }
-        head.addView(TextView(context).apply {
-            text = "KEYSTROKE"
-            setTextColor(accent())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-            letterSpacing = 0.12f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        head.addView(FrameLayout(context).apply {
-            isClickable = true
-            setOnClickListener {
-                editorSelected = null
-                rebuildEditorPanel()
-            }
-            addView(LenixGlyphView(context, "close").apply {
-                ink = LenixUi.withAlpha(LenixUi.textMain, 190)
-            }, FrameLayout.LayoutParams(dp(12f), dp(12f), Gravity.CENTER))
-        }, LinearLayout.LayoutParams(dp(24f), dp(24f)))
-        head.setOnTouchListener(object : View.OnTouchListener {
-            private var grabDx = 0f
-            private var grabDy = 0f
-
-            override fun onTouch(view: View, event: MotionEvent): Boolean {
-                val lp = editorSheetLp ?: return false
-                val hostW = resources.displayMetrics.widthPixels
-                val hostH = resources.displayMetrics.heightPixels
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        grabDx = event.rawX - lp.leftMargin
-                        grabDy = event.rawY - lp.topMargin
-                        return true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        lp.leftMargin = (event.rawX - grabDx).toInt().coerceIn(0, maxOf(0, hostW - lp.width))
-                        lp.topMargin = (event.rawY - grabDy).toInt().coerceIn(0, maxOf(0, hostH - lp.height))
-                        editorSheet?.layoutParams = lp
-                        return true
-                    }
-                    else -> return true
-                }
-            }
-        })
-        panel.addView(head)
-        fun toggleRow(label: String, initial: Boolean, onChange: (Boolean) -> Unit) {
-            var on = initial
-            panel.addView(TextView(context).apply {
-                text = label
-                setTextColor(if (on) LenixUi.textOnAccent else LenixUi.withAlpha(LenixUi.textMain, 210))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-                background = rounded(if (on) accent() else LenixUi.withAlpha(LenixUi.textMain, 12), 7f)
-                setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
-                isClickable = true
-                setOnClickListener {
-                    on = !on
-                    text = label
-                    setTextColor(if (on) LenixUi.textOnAccent else LenixUi.withAlpha(LenixUi.textMain, 210))
-                    background = rounded(if (on) accent() else LenixUi.withAlpha(LenixUi.textMain, 12), 7f)
-                    onChange(on)
-                }
-            }, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                topMargin = dp(6f)
-                bottomMargin = dp(4f)
-            })
-        }
-        toggleRow("Espaço", config.keysSpace) {
-            update(config.copy(keysSpace = it), rebuild = false)
-            refresh()
-        }
-        toggleRow("Sem rótulos", config.keysUnmarked) {
-            update(config.copy(keysUnmarked = it), rebuild = false)
-            refresh()
-        }
-        panel.addView(editorSlider("Tamanho", 40, 250, (config.keysScale * 100).roundToInt(), "%") { value ->
-            update(config.copy(keysScale = value / 100f), rebuild = false)
-            refresh()
-        })
-        panel.addView(editorSlider("Opacidade", 10, 100, (config.keysOpacity * 100).roundToInt(), "%") { value ->
-            update(config.copy(keysOpacity = value / 100f), rebuild = false)
-            refresh()
-        })
-        panel.addView(editorSlider("Vão", 0, 12, config.keysGap.roundToInt(), " px") { value ->
-            update(config.copy(keysGap = value.toFloat()), rebuild = false)
-            refresh()
-        })
-        panel.addView(editorSlider("Cantos", 0, 14, config.keysRadius.roundToInt(), " px") { value ->
-            update(config.copy(keysRadius = value.toFloat()), rebuild = false)
-            refresh()
-        })
-    }
-
     /** Encosta o widget no lado da tela oposto ao componente selecionado. */
     private fun placeEditorSheet() {
         val preview = editorPreview ?: return
@@ -2208,15 +1990,13 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         val hostW = resources.displayMetrics.widthPixels
         val hostH = resources.displayMetrics.heightPixels
         val margin = dp(10f)
-        val box = if (id == "keystrokes") {
-            RectF(keysView.x, keysView.y, keysView.x + keysView.width, keysView.y + keysView.height)
-        } else {
-            preview.elementBounds(id)
-        }
+        val box = preview.elementBounds(id)
         val placeRight = (box?.centerX() ?: 0f) < hostW / 2f
         lp.leftMargin = if (placeRight) hostW - lp.width - margin else margin
+        // Nunca por cima da barra do editor: "Concluir" precisa continuar acessível.
+        val barGuard = dp(58f)
         lp.topMargin = ((box?.centerY() ?: (hostH / 2f)) - lp.height / 2f).toInt()
-            .coerceIn(margin, maxOf(margin, hostH - lp.height - margin))
+            .coerceIn(margin, maxOf(margin, hostH - lp.height - barGuard))
         editorSheet?.layoutParams = lp
     }
 
@@ -2224,23 +2004,13 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     private fun rebuildEditorPanel() {
         val panel = editorPanel ?: return
         val preview = editorPreview ?: return
+        // Trocar uma opção do mesmo componente não pode jogar a folha para o topo.
+        val keepScroll = if (editorPanelFor == editorSelected) editorSheet?.scrollY ?: 0 else 0
         panel.removeAllViews()
         val selected = preview.elements.firstOrNull { it.id == editorSelected }
-        if (selected == null && editorSelected != "keystrokes") {
-            editorSheet?.visibility = GONE
-            return
-        }
         if (selected == null) {
-            buildKeystrokesSheet(panel)
-            editorSheet?.visibility = VISIBLE
-            if (editorPanelFor != "keystrokes") {
-                editorPanelFor = "keystrokes"
-                val sheet = editorSheet
-                sheet?.post {
-                    sheet.scrollTo(0, 0)
-                    placeEditorSheet()
-                }
-            }
+            editorPanelFor = null
+            editorSheet?.visibility = GONE
             return
         }
         editorSheet?.visibility = VISIBLE
@@ -2326,28 +2096,6 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             setPadding(0, 0, 0, dp(8f))
         }
         val chips = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        chips.addView(TextView(context).apply {
-            text = "Keystroke"
-            setTextColor(
-                if (editorSelected == "keystrokes") LenixUi.textOnAccent
-                else LenixUi.withAlpha(LenixUi.textMain, 215),
-            )
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
-            background = rounded(
-                if (editorSelected == "keystrokes") accent() else LenixUi.withAlpha(LenixUi.textMain, 10),
-                7f,
-            )
-            setPadding(dp(9f), dp(5f), dp(9f), dp(5f))
-            isClickable = true
-            setOnClickListener {
-                editorSelected = "keystrokes"
-                preview.selected = null
-                rebuildEditorPanel()
-            }
-        }, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { rightMargin = dp(5f) })
         preview.elements.forEach { element ->
             val on = element.id == editorSelected
             chips.addView(TextView(context).apply {
@@ -2404,6 +2152,114 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             saveEditorLayout(preview.elements)
             preview.invalidate()
         })
+
+        // Ajustes que só existem naquele componente -- o que o Glide dava a cada mod.
+        when (element.id) {
+            "fps" -> optionRow(
+                panel, "FORMATO", arrayOf("144 FPS", "FPS 144", "144", "FPS: 144"), element.variant,
+            ) { index ->
+                element.variant = index
+                saveEditorLayout(preview.elements)
+                preview.invalidate()
+                rebuildEditorPanel()
+            }
+
+            "frame" -> {
+                optionRow(panel, "FORMATO", arrayOf("6.9 MS", "6.9 ms", "6.9"), element.variant) { index ->
+                    element.variant = index
+                    saveEditorLayout(preview.elements)
+                    preview.invalidate()
+                    rebuildEditorPanel()
+                }
+                panel.addView(editorSlider("Casas decimais", 0, 2, element.detail.coerceIn(0, 2), "") { value ->
+                    element.detail = value
+                    saveEditorLayout(preview.elements)
+                    preview.invalidate()
+                })
+            }
+
+            "vida" -> optionRow(
+                panel, "FORMATO", arrayOf("HP 20", "20", "20 / 20"), element.variant,
+            ) { index ->
+                element.variant = index
+                saveEditorLayout(preview.elements)
+                preview.invalidate()
+                rebuildEditorPanel()
+            }
+
+            "armadura" -> optionRow(
+                panel, "FORMATO", arrayOf("ARM 8", "8", "8 / 20"), element.variant,
+            ) { index ->
+                element.variant = index
+                saveEditorLayout(preview.elements)
+                preview.invalidate()
+                rebuildEditorPanel()
+            }
+
+            "extras" -> optionRow(
+                panel, "MODO", arrayOf("Coluna", "Linha única"), element.variant,
+            ) { index ->
+                element.variant = index
+                saveEditorLayout(preview.elements)
+                preview.invalidate()
+                rebuildEditorPanel()
+            }
+
+            "graph" -> {
+                optionRow(panel, "DESENHO", arrayOf("Barras", "Linha"), element.variant) { index ->
+                    element.variant = index
+                    saveEditorLayout(preview.elements)
+                    preview.invalidate()
+                    rebuildEditorPanel()
+                }
+                panel.addView(editorSlider("Altura", 1, 4, element.detail.coerceIn(1, 4), "") { value ->
+                    element.detail = value
+                    saveEditorLayout(preview.elements)
+                    preview.invalidate()
+                })
+            }
+
+            "keystrokes" -> {
+                optionRow(
+                    panel, "RÓTULOS", arrayOf("Com rótulos", "Sem rótulos"), element.variant and 1,
+                ) { index ->
+                    element.variant = (element.variant and 2) or index
+                    saveEditorLayout(preview.elements)
+                    preview.invalidate()
+                    rebuildEditorPanel()
+                }
+                optionRow(
+                    panel, "ESPAÇO", arrayOf("Mostrar", "Ocultar"), (element.variant shr 1) and 1,
+                ) { index ->
+                    element.variant = (element.variant and 1) or (index shl 1)
+                    saveEditorLayout(preview.elements)
+                    preview.invalidate()
+                    rebuildEditorPanel()
+                }
+                panel.addView(editorSlider("Vão", 0, 12, element.gap.roundToInt(), " px") { value ->
+                    element.gap = value.toFloat()
+                    saveEditorLayout(preview.elements)
+                    preview.invalidate()
+                })
+                panel.addView(editorSlider("Cantos", 0, 14, element.radius.roundToInt(), " px") { value ->
+                    element.radius = value.toFloat()
+                    saveEditorLayout(preview.elements)
+                    preview.invalidate()
+                })
+                keyToneRow(panel, "TECLA APERTADA", element.activeColor) { tone ->
+                    element.activeColor = tone
+                    saveEditorLayout(preview.elements)
+                    preview.invalidate()
+                    rebuildEditorPanel()
+                }
+                keyToneRow(panel, "TECLA SOLTA", element.idleColor) { tone ->
+                    element.idleColor = tone
+                    saveEditorLayout(preview.elements)
+                    preview.invalidate()
+                    rebuildEditorPanel()
+                }
+            }
+        }
         panel.addView(TextView(context).apply {
             text = "COR"
             setTextColor(LenixUi.withAlpha(LenixUi.textMain, 170))
@@ -2506,6 +2362,16 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             preview.invalidate()
             rebuildEditorPanel()
         })
+        if (keepScroll > 0) {
+            editorSheet?.post { editorSheet?.scrollTo(0, keepScroll) }
+        }
+    }
+
+    /** O espaço que cada componente ocupa ao reempilhar. */
+    private fun stepFor(id: String): Float = when (id) {
+        "graph" -> 0.13f
+        "keystrokes" -> 0.24f
+        else -> 0.075f
     }
 
     /** Reempilha os componentes numa coluna legível, sem perder estilo nem visibilidade. */
@@ -2514,7 +2380,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         preview.elements.forEach { element ->
             element.x = 0.02f
             element.y = y
-            y += if (element.id == "graph") 0.13f else 0.075f
+            y += stepFor(element.id)
         }
         preview.invalidate()
         saveEditorLayout(preview.elements)
@@ -2529,6 +2395,70 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         preview.selected = editorSelected
         saveEditorLayout(preview.elements)
         rebuildEditorPanel()
+    }
+
+    /** Fileira de opções de um componente (formato do texto, modo do gráfico...). */
+    private fun optionRow(
+        panel: LinearLayout,
+        title: String,
+        options: Array<String>,
+        current: Int,
+        onPick: (Int) -> Unit,
+    ) {
+        panel.addView(TextView(context).apply {
+            text = title
+            setTextColor(LenixUi.withAlpha(LenixUi.textMain, 170))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
+            letterSpacing = 0.16f
+            setPadding(0, dp(10f), 0, dp(6f))
+        })
+        val scroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
+        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        options.forEachIndexed { index, label ->
+            val on = index == current
+            row.addView(TextView(context).apply {
+                text = label
+                setTextColor(if (on) LenixUi.textOnAccent else LenixUi.withAlpha(LenixUi.textMain, 200))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+                background = rounded(
+                    if (on) accent() else LenixUi.withAlpha(LenixUi.textMain, 10),
+                    7f,
+                )
+                setPadding(dp(9f), dp(5f), dp(9f), dp(5f))
+                isClickable = true
+                setOnClickListener { onPick(index) }
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { rightMargin = dp(5f) })
+        }
+        scroll.addView(row)
+        panel.addView(scroll)
+    }
+
+    /** Duas cores próprias do teclado (apertada e solta). */
+    private fun keyToneRow(panel: LinearLayout, title: String, current: Int, onPick: (Int) -> Unit) {
+        panel.addView(TextView(context).apply {
+            text = title
+            setTextColor(LenixUi.withAlpha(LenixUi.textMain, 170))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
+            letterSpacing = 0.16f
+            setPadding(0, dp(10f), 0, dp(6f))
+        })
+        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        intArrayOf(0, LenixUi.accentDefault, LenixUi.hudTextPrimary, LenixUi.okText, LenixUi.warnText).forEach { tone ->
+            row.addView(View(context).apply {
+                background = rounded(
+                    if (tone == 0) LenixUi.withAlpha(LenixUi.textMain, 30) else tone,
+                    14f,
+                    if (current == tone) 2.5f else 0f,
+                    LenixUi.textPrimary,
+                )
+                isClickable = true
+                setOnClickListener { onPick(tone) }
+            }, LinearLayout.LayoutParams(dp(24f), dp(24f)).apply { rightMargin = dp(8f) })
+        }
+        panel.addView(row)
     }
 
     /** Um slider do editor, com o valor à vista. */
@@ -3221,127 +3151,6 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
  * janela, com uma linha de referência em 16,7 ms (60 Hz). Não guarda mais que
  * a largura do próprio gráfico: o histórico é do olho, não do processo.
  */
-/**
- * As teclas que o teclado está segurando, como o readout de um cliente de jogo.
- *
- * Três fileiras: W; A S D; Shift e Espaço. Uma caixa arredondada por tecla,
- * desenhada a cada mudança de estado -- sem uma view por tecla, que mediria e
- * desenharia por conta própria um punhado de vezes por segundo à toa.
- */
-private class KeystrokeView(context: Context) : View(context) {
-
-    private val density = resources.displayMetrics.density
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val pressed = BooleanArray(LenixKeys.CODES.size)
-    private val boxes = Array(LenixKeys.CODES.size) { RectF() }
-    private var textColor = LenixUi.hudTextPrimary
-    private var boxAlpha = 0.55f
-    private var scale = 1f
-    private var tint = LenixUi.hudTextPrimary
-    private var showSpace = true
-    private var unmarked = false
-    private var gapPx = 4f
-    private var cornerPx = 5f
-    private var activeColor = 0
-    private var idleColor = 0
-
-    private val unit: Float get() = 25f * density * scale
-    private val gap: Float get() = gapPx * density * scale
-
-    fun setStyle(
-        color: Int,
-        opacity: Float,
-        scale: Float,
-        accent: Int,
-        space: Boolean = true,
-        noLabels: Boolean = false,
-        gap: Float = 4f,
-        corner: Float = 5f,
-        active: Int = 0,
-        idle: Int = 0,
-    ) {
-        textColor = color
-        boxAlpha = opacity.coerceIn(0.1f, 1f)
-        this.scale = scale.coerceIn(0.4f, 2.5f)
-        tint = accent
-        showSpace = space
-        unmarked = noLabels
-        gapPx = gap.coerceIn(0f, 12f)
-        cornerPx = corner.coerceIn(0f, 14f)
-        activeColor = active
-        idleColor = idle
-        requestLayout()
-        invalidate()
-    }
-
-    fun setKey(index: Int, down: Boolean) {
-        if (index !in pressed.indices || pressed[index] == down) {
-            return
-        }
-        pressed[index] = down
-        invalidate()
-    }
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val side = (unit * 3f + gap * 2f).roundToInt()
-        setMeasuredDimension(side, side)
-        layoutBoxes(side.toFloat(), side.toFloat())
-    }
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        layoutBoxes(w.toFloat(), h.toFloat())
-    }
-
-    /** W sozinho; A S D na fileira do meio; Shift e Espaço repartem a de baixo. */
-    private fun layoutBoxes(width: Float, height: Float) {
-        val center = width / 2f
-        boxes[0].set(center - unit / 2f, 0f, center + unit / 2f, unit)
-        var x = 0f
-        for (index in 1..3) {
-            boxes[index].set(x, unit + gap, x + unit, unit * 2f + gap)
-            x += unit + gap
-        }
-        val top = (unit + gap) * 2f
-        val shift = unit * 1.2f
-        boxes[4].set(0f, top, shift, top + unit)
-        boxes[5].set(shift + gap, top, width, top + unit)
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val radius = cornerPx * density * scale
-        for (index in boxes.indices) {
-            if (!showSpace && index == 5) {
-                continue
-            }
-            val box = boxes[index]
-            val down = pressed[index]
-            paint.style = Paint.Style.FILL
-            paint.color = if (down) {
-                LenixUi.withAlpha(activeColor.takeIf { it != 0 } ?: tint, (boxAlpha * 255).toInt())
-            } else {
-                LenixUi.withAlpha(idleColor.takeIf { it != 0 } ?: LenixUi.keyIdle, (boxAlpha * 170).toInt())
-            }
-            canvas.drawRoundRect(box, radius, radius, paint)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = density
-            paint.color = if (down) {
-                LenixUi.textOnAccent
-            } else {
-                LenixUi.withAlpha(tint, 120)
-            }
-            canvas.drawRoundRect(box, radius, radius, paint)
-            paint.style = Paint.Style.FILL
-            paint.color = if (down) LenixUi.shadowSolid else textColor
-            paint.textSize = (if (index == 4) 6.5f else 9f) * density * scale
-            paint.textAlign = Paint.Align.CENTER
-            if (!unmarked) {
-                val baseline = box.centerY() - (paint.descent() + paint.ascent()) / 2f
-                canvas.drawText(LenixKeys.LABELS[index], box.centerX(), baseline, paint)
-            }
-        }
-    }
-}
-
 /**
  * A mira, porta do mod "crosshair" do makoclient.
  *

@@ -2,7 +2,6 @@ package dev.armbat
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
@@ -43,6 +42,16 @@ data class HudElement(
     var background: Boolean = true,
     /** Estilo do fundo, na lista de [HudStyle] (o mesmo repertório do Glide). */
     var style: Int = 0,
+    /** Ajuste específico do componente (formato do texto, modo do gráfico, teclas). */
+    var variant: Int = 0,
+    /** Segundo ajuste: altura do gráfico, densidade, etc. */
+    var detail: Int = 1,
+    /** Vão e canto próprios (teclado); o resto usa o padrão global. */
+    var gap: Float = 4f,
+    var radius: Float = 5f,
+    /** Cor da tecla apertada e da tecla solta (0 = accent/padrão). */
+    var activeColor: Int = 0,
+    var idleColor: Int = 0,
 )
 
 /**
@@ -75,7 +84,7 @@ enum class HudStyle(val label: String) {
 object LenixHudSpec {
 
     /** Os componentes do HUD, na ordem em que o editor lista. */
-    val IDS = arrayOf("fps", "frame", "graph", "vida", "armadura", "extras")
+    val IDS = arrayOf("fps", "frame", "graph", "vida", "armadura", "extras", "keystrokes")
 
     fun label(id: String): String = when (id) {
         "fps" -> "FPS"
@@ -83,13 +92,36 @@ object LenixHudSpec {
         "graph" -> "Gráfico"
         "vida" -> "Vida"
         "armadura" -> "Armadura"
+        "keystrokes" -> "Keystroke"
         else -> "Extras"
     }
 
     /** Lê o layout salvo ou monta um a partir da configuração antiga. */
     fun load(config: Lenix.Config): List<HudElement> {
         val saved = parse(config.hudLayout)
-        return if (saved.isEmpty()) defaults(config) else saved
+        val base = if (saved.isEmpty()) defaults(config) else saved
+        // Layouts antigos não tinham o teclado: ele entra como componente normal.
+        if (base.none { it.id == "keystrokes" }) {
+            return base + keystroke(config)
+        }
+        return base
+    }
+
+    /** O teclado como elemento de HUD, na posição antiga (centro) ou no canto. */
+    fun keystroke(config: Lenix.Config): HudElement {
+        val placed = config.keysX >= 0f && config.keysY >= 0f
+        return HudElement(
+            id = "keystrokes",
+            x = if (placed) (config.keysX - 0.09f).coerceIn(0f, 0.9f) else 0.02f,
+            y = if (placed) (config.keysY - 0.16f).coerceIn(0f, 0.85f) else 0.66f,
+            visible = config.keys,
+            background = false,
+            variant = (if (config.keysUnmarked) 1 else 0) or (if (!config.keysSpace) 2 else 0),
+            gap = config.keysGap,
+            radius = config.keysRadius,
+            activeColor = config.keysActive,
+            idleColor = config.keysIdle,
+        )
     }
 
     fun format(elements: List<HudElement>): String =
@@ -107,6 +139,12 @@ object LenixHudSpec {
                 element.brightness,
                 if (element.background) 1 else 0,
                 element.style,
+                element.variant,
+                element.detail,
+                element.gap,
+                element.radius,
+                element.activeColor,
+                element.idleColor,
             ).joinToString(":")
         }
 
@@ -116,7 +154,7 @@ object LenixHudSpec {
         }
         val parsed = raw.split(";").mapNotNull { line ->
             val part = line.split(":")
-            if (part.size < 5 || part.size > 12) {
+            if (part.size < 5 || part.size > 18) {
                 return@mapNotNull null
             }
             val x = part[1].toFloatOrNull() ?: return@mapNotNull null
@@ -134,6 +172,12 @@ object LenixHudSpec {
                 brightness = part.getOrNull(9)?.toFloatOrNull() ?: 1f,
                 background = part.getOrNull(10)?.let { it == "1" } ?: true,
                 style = part.getOrNull(11)?.toIntOrNull() ?: 0,
+                variant = part.getOrNull(12)?.toIntOrNull() ?: 0,
+                detail = part.getOrNull(13)?.toIntOrNull() ?: 1,
+                gap = part.getOrNull(14)?.toFloatOrNull() ?: 4f,
+                radius = part.getOrNull(15)?.toFloatOrNull() ?: 5f,
+                activeColor = part.getOrNull(16)?.toIntOrNull() ?: 0,
+                idleColor = part.getOrNull(17)?.toIntOrNull() ?: 0,
             )
         }
         // Um id que não existe mais (ou um elemento novo) não pode quebrar o
@@ -161,6 +205,7 @@ object LenixHudSpec {
             HudElement("vida", baseX, next(0.075f)),
             HudElement("armadura", baseX, next(0.075f)),
             HudElement("extras", baseX, next(0.075f), visible = extrasOn),
+            keystroke(config),
         )
     }
 }
@@ -224,6 +269,31 @@ class LenixHudView(context: Context) : View(context) {
             invalidate()
         }
 
+    /** Ajustes do teclado (aba Mods e widgets): vão para o desenho do elemento. */
+    var keysScale: Float = 1f
+        set(value) {
+            field = value.coerceIn(0.4f, 2.5f)
+            invalidate()
+        }
+
+    var keysOpacity: Float = 0.55f
+        set(value) {
+            field = value.coerceIn(0.1f, 1f)
+            invalidate()
+        }
+
+    var keysActive: Int = 0
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    var keysIdle: Int = 0
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     /** Escala global, multiplicada pela escala de cada elemento. */
     var scale: Float = 1f
         set(value) {
@@ -264,6 +334,17 @@ class LenixHudView(context: Context) : View(context) {
             invalidate()
         }
 
+    /** Teclas pressionadas, alimentadas pelo jogo (mesmo estado do antigo teclado). */
+    private val keyPressed = BooleanArray(LenixKeys.CODES.size)
+
+    fun setKeyPressed(index: Int, down: Boolean) {
+        if (index !in keyPressed.indices || keyPressed[index] == down) {
+            return
+        }
+        keyPressed[index] = down
+        invalidate()
+    }
+
     private var fps: Int? = null
     private var frameMs: Float? = null
     private var health = Float.NaN
@@ -293,12 +374,60 @@ class LenixHudView(context: Context) : View(context) {
         invalidate()
     }
 
-    private fun linesFor(id: String): List<String> = when (id) {
-        "fps" -> listOfNotNull(fps?.let { "$it FPS" })
-        "frame" -> listOfNotNull(frameMs?.let { String.format("%.1f MS", it) })
-        "vida" -> if (health.isNaN()) emptyList() else listOf("HP ${String.format("%.0f", health)}")
-        "armadura" -> if (armor < 0) emptyList() else listOf("ARM $armor")
-        "extras" -> extras
+    /** O texto de cada leitor, no formato escolhido para aquele componente. */
+    private fun linesFor(element: HudElement): List<String> = when (element.id) {
+        "fps" -> listOfNotNull(
+            fps?.let {
+                when (element.variant) {
+                    1 -> "FPS $it"
+                    2 -> "$it"
+                    3 -> "FPS: $it"
+                    else -> "$it FPS"
+                }
+            },
+        )
+
+        "frame" -> listOfNotNull(
+            frameMs?.let {
+                val decimals = element.detail.coerceIn(0, 2)
+                when (element.variant) {
+                    1 -> String.format("%.${decimals}f ms", it)
+                    2 -> String.format("%.${decimals}f", it)
+                    else -> String.format("%.${decimals}f MS", it)
+                }
+            },
+        )
+
+        "vida" -> if (health.isNaN()) {
+            emptyList()
+        } else {
+            listOf(
+                when (element.variant) {
+                    1 -> String.format("%.0f", health)
+                    2 -> String.format("%.0f / 20", health)
+                    else -> String.format("HP %.0f", health)
+                },
+            )
+        }
+
+        "armadura" -> if (armor < 0) {
+            emptyList()
+        } else {
+            listOf(
+                when (element.variant) {
+                    1 -> "$armor"
+                    2 -> "$armor / 20"
+                    else -> "ARM $armor"
+                },
+            )
+        }
+
+        "extras" -> if (element.variant == 1) {
+            listOf(extras.joinToString("   "))
+        } else {
+            extras
+        }
+
         else -> emptyList()
     }
 
@@ -446,10 +575,10 @@ class LenixHudView(context: Context) : View(context) {
             if (!element.visible) {
                 return@forEach
             }
-            if (element.id == "graph") {
-                drawGraph(canvas, element)
-            } else {
-                drawReadout(canvas, element)
+            when (element.id) {
+                "graph" -> drawGraph(canvas, element)
+                "keystrokes" -> drawKeypad(canvas, element)
+                else -> drawReadout(canvas, element)
             }
         }
         if (editMode) {
@@ -459,7 +588,7 @@ class LenixHudView(context: Context) : View(context) {
 
     /** Um leitor: caixa (opcional) e as linhas de texto. */
     private fun drawReadout(canvas: Canvas, element: HudElement) {
-        val lines = linesFor(element.id)
+        val lines = linesFor(element)
         if (lines.isEmpty()) {
             return
         }
@@ -497,13 +626,89 @@ class LenixHudView(context: Context) : View(context) {
         }
     }
 
+    /**
+     * O teclado do HUD: as mesmas caixas de W A S D, Shift e Espaço, agora
+     * dentro do desenho do HUD (posição, escala, estilo e cor do elemento).
+     */
+    private fun drawKeypad(canvas: Canvas, element: HudElement) {
+        val factor = scale * element.scale.coerceIn(0.4f, 4f) * keysScale
+        val unit = 25f * density * factor
+        val gap = element.gap.coerceIn(0f, 12f) * density * factor
+        val span = unit * 3f + gap * 2f
+        val left = element.x * width
+        val top = element.y * height
+        val pad = RectF(left, top, left + span, top + span)
+        bounds[element.id] = pad
+        if (showBackground && element.background) {
+            drawHudStyle(canvas, element, pad)
+        }
+
+        val boxes = Array(LenixKeys.CODES.size) { RectF() }
+        boxes[0].set(left + (span - unit) / 2f, top, left + (span + unit) / 2f, top + unit)
+        boxes[1].set(left, top + unit + gap, left + unit, top + unit * 2f + gap)
+        boxes[2].set(left + unit + gap, top + unit + gap, left + unit * 2f + gap, top + unit * 2f + gap)
+        boxes[3].set(left + (unit + gap) * 2f, top + unit + gap, left + (unit + gap) * 2f + unit, top + unit * 2f + gap)
+        val bottom = top + (unit + gap) * 2f
+        val shift = unit * 1.2f
+        boxes[4].set(left, bottom, left + shift, bottom + unit)
+        boxes[5].set(left + shift + gap, bottom, left + span, bottom + unit)
+
+        // A opacidade do componente manda; o slider global só modula o piso.
+        val alpha = (element.opacity.coerceIn(0.2f, 1f) * (0.55f + 0.45f * keysOpacity) * 255).toInt()
+        val radius = element.radius.coerceIn(0f, 14f) * density * factor
+        val tint = tintOf(element)
+        val active = element.activeColor.takeIf { it != 0 }
+            ?: keysActive.takeIf { it != 0 }
+            ?: accent
+        val idle = element.idleColor.takeIf { it != 0 }
+            ?: keysIdle.takeIf { it != 0 }
+            ?: LenixUi.keyIdle
+        val showSpace = element.variant and 2 == 0
+        val labels = element.variant and 1 == 0
+        text.textAlign = Paint.Align.CENTER
+
+        boxes.forEachIndexed { index, box ->
+            if (index == 5 && !showSpace) {
+                return@forEachIndexed
+            }
+            val down = keyPressed[index]
+            paint.style = Paint.Style.FILL
+            paint.shader = null
+            paint.color = if (down) {
+                LenixUi.withAlpha(active, alpha)
+            } else {
+                LenixUi.withAlpha(idle, (alpha * 0.72f).toInt())
+            }
+            canvas.drawRoundRect(box, radius, radius, paint)
+
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = (if (element.outline) 2f else 1f) * density
+            paint.color = if (down) LenixUi.textOnAccent else LenixUi.withAlpha(tint, 120)
+            if (element.outline) {
+                paint.color = LenixUi.shadowSolid
+            }
+            canvas.drawRoundRect(box, radius, radius, paint)
+            paint.style = Paint.Style.FILL
+
+            if (labels) {
+                text.textSize = (if (index == 4) 6.5f else 9f) * density * factor
+                text.color = if (down) LenixUi.shadowSolid else tint
+                text.setShadowLayer(2f, 0f, 1f, LenixUi.shadowSolid)
+                val baseline = box.centerY() - (text.descent() + text.ascent()) / 2f
+                canvas.drawText(LenixKeys.LABELS[index], box.centerX(), baseline, text)
+            }
+        }
+        text.textAlign = Paint.Align.LEFT
+    }
+
     /** O gráfico de tempo de quadro, amostras de 0 a 120 ms. */
     private fun drawGraph(canvas: Canvas, element: HudElement) {
+        val boxHeight = (20f + element.detail.coerceIn(1, 4) * 10f) * density * scale * element.scale
         val box = RectF(
             element.x * width,
             element.y * height,
             element.x * width + 150f * density * scale * element.scale,
-            element.y * height + 26f * density * scale * element.scale,
+            element.y * height + boxHeight,
         )
         bounds[element.id] = box
         if (showBackground && element.background) {
@@ -523,15 +728,30 @@ class LenixHudView(context: Context) : View(context) {
         canvas.drawLine(box.left, reference, box.right, reference, paint)
         val bar = box.width() / MAX_SAMPLES
         paint.color = tintOf(element)
-        samples.forEachIndexed { index, value ->
-            val top = box.bottom - (value / peak) * box.height()
-            canvas.drawRect(
-                box.left + index * bar,
-                top,
-                box.left + index * bar + bar * 0.7f,
-                box.bottom,
-                paint,
-            )
+        if (element.variant == 1) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1.4f * density
+            var lastX = box.left
+            var lastY = box.bottom - (samples.first() / peak) * box.height()
+            samples.forEachIndexed { index, value ->
+                val x = box.left + index * bar
+                val y = box.bottom - (value / peak) * box.height()
+                canvas.drawLine(lastX, lastY, x, y, paint)
+                lastX = x
+                lastY = y
+            }
+            paint.style = Paint.Style.FILL
+        } else {
+            samples.forEachIndexed { index, value ->
+                val top = box.bottom - (value / peak) * box.height()
+                canvas.drawRect(
+                    box.left + index * bar,
+                    top,
+                    box.left + index * bar + bar * 0.7f,
+                    box.bottom,
+                    paint,
+                )
+            }
         }
     }
 
