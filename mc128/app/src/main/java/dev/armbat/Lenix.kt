@@ -33,6 +33,15 @@ object Lenix {
         // Overlay
         val overlay: Boolean = true,
         val accent: Int = 0,
+        // Matiz do destaque (0..360), como o slider de cor do client.
+        val hue: Int = 268,
+        // Janela: posição e tamanho em fração da tela; -1/0 = padrão.
+        val panelX: Float = -1f,
+        val panelY: Float = -1f,
+        val panelW: Float = 0f,
+        val panelH: Float = 0f,
+        // 0 retos, 1 médios, 2 suaves.
+        val panelRadius: Int = 1,
         // 0 Obsidiana, 1 Grafite, 2 Papel, 3 Neon.
         val theme: Int = 0,
         val buttonX: Float = 0.94f,
@@ -142,6 +151,12 @@ object Lenix {
         return Config(
             overlay = prefs.getBoolean("overlay", defaults.overlay),
             accent = prefs.getInt("accent", defaults.accent),
+            hue = prefs.getInt("hue", defaults.hue),
+            panelX = prefs.getFloat("panel_x", defaults.panelX),
+            panelY = prefs.getFloat("panel_y", defaults.panelY),
+            panelW = prefs.getFloat("panel_w", defaults.panelW),
+            panelH = prefs.getFloat("panel_h", defaults.panelH),
+            panelRadius = prefs.getInt("panel_radius", defaults.panelRadius),
             theme = prefs.getInt("theme", defaults.theme),
             buttonX = prefs.getFloat("button_x", defaults.buttonX),
             buttonY = prefs.getFloat("button_y", defaults.buttonY),
@@ -201,6 +216,12 @@ object Lenix {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().apply {
             putBoolean("overlay", config.overlay)
             putInt("accent", config.accent)
+            putInt("hue", config.hue)
+            putFloat("panel_x", config.panelX)
+            putFloat("panel_y", config.panelY)
+            putFloat("panel_w", config.panelW)
+            putFloat("panel_h", config.panelH)
+            putInt("panel_radius", config.panelRadius)
             putInt("theme", config.theme)
             putFloat("button_x", config.buttonX)
             putFloat("button_y", config.buttonY)

@@ -32,22 +32,63 @@ object LenixUi {
     val ACCENT_NAMES = arrayOf("Mako", "Azul", "Verde-água", "Verde", "Âmbar", "Vermelho", "Lavanda", "Cinza")
 
     /** Destaque padrão; é o valor que a mira e o HUD comparam. */
-    val accentDefault: Int = ACCENTS[0]
+    val accentDefault: Int = 0xFF8B5CF6.toInt()
+
+    /**
+     * Cor do destaque a partir do matiz, como o slider da simulação:
+     * HSL(h, 90%, 64%) no escuro e HSL(h, 80%, 50%) no tema claro.
+     */
+    fun hsl(hue: Int, light: Boolean = this.light): Int {
+        val s = if (light) 0.80f else 0.90f
+        val l = if (light) 0.50f else 0.64f
+        val h = ((hue % 360) + 360) % 360
+        val c = (1f - kotlin.math.abs(2f * l - 1f)) * s
+        val x = c * (1f - kotlin.math.abs((h / 60f) % 2f - 1f))
+        val (r, g, b) = when ((h / 60).toInt()) {
+            0 -> Triple(c, x, 0f)
+            1 -> Triple(x, c, 0f)
+            2 -> Triple(0f, c, x)
+            3 -> Triple(0f, x, c)
+            4 -> Triple(x, 0f, c)
+            else -> Triple(c, 0f, x)
+        }
+        val m = l - c / 2f
+        return Color.rgb(
+            ((r + m) * 255).toInt().coerceIn(0, 255),
+            ((g + m) * 255).toInt().coerceIn(0, 255),
+            ((b + m) * 255).toInt().coerceIn(0, 255),
+        )
+    }
 
     // ---- tema -------------------------------------------------------------
 
-    val THEME_NAMES = arrayOf("Mako", "Grafite", "Papel", "Neon")
+    val THEME_NAMES = arrayOf("Violeta", "Ametista", "Neon", "Void", "Lavanda")
+
+    /** Se o tema é claro (Lavanda): inverte texto e véus. */
+    var light: Boolean = false
+        private set
 
     /** Paletas disponíveis, na ordem de [THEME_NAMES]. */
-    private val PALETTES = arrayOf(Obsidiana, Grafite, Papel, Neon)
+    private val PALETTES = arrayOf(Violeta, Ametista, Neon, Void, Lavanda)
 
     /** Paleta ativa; trocada por `LenixTheme.applyTheme`. */
-    var palette: LenixPalette = Obsidiana
+    var palette: LenixPalette = Violeta
         private set
 
     /** Aplica a paleta pelo índice salvo na configuração. */
     fun useTheme(index: Int) {
-        palette = PALETTES[index.coerceIn(0, PALETTES.size - 1)]
+        val safe = index.coerceIn(0, PALETTES.size - 1)
+        palette = PALETTES[safe]
+        light = safe == 4
+    }
+
+    /** Cor da bolinha do seletor de tema, por índice. */
+    fun themeSwatch(index: Int): Int = when (index) {
+        1 -> 0xFF3D1D5E.toInt()
+        2 -> 0xFF2A1255.toInt()
+        3 -> 0xFF23233A.toInt()
+        4 -> 0xFFD9CCF5.toInt()
+        else -> 0xFF2B1A4F.toInt()
     }
 
     fun themeName(index: Int): String = THEME_NAMES[index.coerceIn(0, THEME_NAMES.size - 1)]
@@ -237,97 +278,78 @@ data class LenixPalette(
 )
 
 /** Obsidiana: o escuro com veio roxo que o client já usava. É o padrão. */
-private val Obsidiana = LenixPalette(
-    panel = 0xFF111317.toInt(),
-    panelDeep = 0xFF111317.toInt(),
-    card = Color.argb(14, 255, 255, 255),
-    cardLine = Color.argb(31, 255, 255, 255),
-    cardFill = Color.argb(14, 255, 255, 255),
-    fillGhost = Color.argb(25, 255, 255, 255),
-    fillLive = Color.argb(56, 255, 255, 255),
-    fillFaint = Color.argb(31, 255, 255, 255),
-    swatchLine = Color.argb(48, 255, 255, 255),
-    swatchLineOn = Color.argb(72, 255, 255, 255),
-    textMain = 0xFFFFFFFF.toInt(),
-    textMuted = Color.argb(199, 255, 255, 255),
-    textSoft = Color.argb(230, 255, 255, 255),
-    textPrimary = Color.WHITE,
-    textOnAccent = Color.WHITE,
-    heroTitle = 0xFFFFFFFF.toInt(),
-    heroText = Color.argb(225, 255, 255, 255),
-    heroTextDim = Color.argb(199, 255, 255, 255),
-    heroHint = Color.argb(180, 255, 255, 255),
-    okLine = Color.argb(90, 39, 169, 225),
+private val Violeta = LenixPalette(
+    panel = 0xFF150D24.toInt(),
+    panelDeep = 0xFF0C0714.toInt(),
+    card = 0xFF1B1130.toInt(),
+    cardLine = 0xFF2E1F4D.toInt(),
+    cardFill = 0xFF1B1130.toInt(),
+    fillGhost = 0x14F3ECFF,
+    fillLive = 0x3D8B5CF6,
+    fillFaint = 0x0FF3ECFF,
+    swatchLine = 0x33A695C9,
+    swatchLineOn = 0x66FFFFFF,
+    textMain = 0xFFF3ECFF.toInt(),
+    textMuted = 0xFFA695C9.toInt(),
+    textSoft = 0xFFF3ECFF.toInt(),
+    textPrimary = 0xFFFFFFFF.toInt(),
+    textOnAccent = 0xFFFFFFFF.toInt(),
+    heroTitle = 0xFFF3ECFF.toInt(),
+    heroText = 0xFFF3ECFF.toInt(),
+    heroTextDim = 0xFFA695C9.toInt(),
+    heroHint = 0xFFA695C9.toInt(),
+    okLine = 0x3D8B5CF6,
 )
 
-/** Grafite: neutro frio, sem veio de cor. Para quem acha o roxo demais. */
-private val Grafite = LenixPalette(
-    panel = 0xFF101013.toInt(),
-    panelDeep = 0xFF17171B.toInt(),
-    card = 0xFF1C1C21.toInt(),
-    cardLine = Color.argb(26, 255, 255, 255),
-    cardFill = Color.argb(14, 255, 255, 255),
-    fillGhost = Color.argb(12, 255, 255, 255),
-    fillLive = Color.argb(24, 255, 255, 255),
-    fillFaint = Color.argb(16, 255, 255, 255),
-    swatchLine = Color.argb(56, 255, 255, 255),
-    swatchLineOn = Color.argb(66, 255, 255, 255),
-    textMain = 0xFFF2F2F5.toInt(),
-    textMuted = Color.argb(150, 196, 196, 204),
-    textSoft = Color.argb(170, 222, 222, 230),
-    textPrimary = Color.WHITE,
-    textOnAccent = Color.WHITE,
-    heroTitle = 0xFFFAFAFC.toInt(),
-    heroText = Color.argb(215, 214, 214, 226),
-    heroTextDim = Color.argb(155, 190, 190, 202),
-    heroHint = Color.argb(145, 186, 186, 198),
-    okLine = Color.argb(70, 134, 239, 172),
+private val Ametista = Violeta.copy(
+    panel = 0xFF1C0B2C.toInt(),
+    panelDeep = 0xFF12061C.toInt(),
+    card = 0xFF26113C.toInt(),
+    cardLine = 0xFF3D1D5E.toInt(),
+    cardFill = 0xFF26113C.toInt(),
 )
 
-/** Papel: claro, para jogar de dia com o painel aberto. O HUD continua escuro. */
-private val Papel = LenixPalette(
-    panel = 0xFFF5F3F8.toInt(),
-    panelDeep = 0xFFFDFCFF.toInt(),
-    card = 0xFFFFFFFF.toInt(),
-    cardLine = Color.argb(26, 20, 16, 32),
-    cardFill = Color.argb(14, 20, 16, 32),
-    fillGhost = Color.argb(10, 20, 16, 32),
-    fillLive = Color.argb(24, 20, 16, 32),
-    fillFaint = Color.argb(16, 20, 16, 32),
-    swatchLine = Color.argb(60, 20, 16, 32),
-    swatchLineOn = Color.argb(80, 20, 16, 32),
-    textMain = 0xFF1B1622.toInt(),
-    textMuted = Color.argb(170, 84, 78, 102),
-    textSoft = Color.argb(200, 64, 58, 82),
-    textPrimary = 0xFF120F18.toInt(),
-    textOnAccent = Color.WHITE,
-    heroTitle = 0xFF1B1622.toInt(),
-    heroText = Color.argb(220, 70, 62, 92),
-    heroTextDim = Color.argb(190, 96, 88, 120),
-    heroHint = Color.argb(170, 110, 102, 132),
-    okLine = Color.argb(90, 34, 160, 90),
+private val Neon = Violeta.copy(
+    panel = 0xFF0D0518.toInt(),
+    panelDeep = 0xFF06020C.toInt(),
+    card = 0xFF130826.toInt(),
+    cardLine = 0xFF2A1255.toInt(),
+    cardFill = 0xFF130826.toInt(),
 )
 
-/** Neon: preto quase puro e bordas mais fortes, para ler rápido no escuro. */
-private val Neon = LenixPalette(
-    panel = 0xFF050508.toInt(),
-    panelDeep = 0xFF0A0A12.toInt(),
-    card = 0xFF0E0E16.toInt(),
-    cardLine = Color.argb(34, 255, 255, 255),
-    cardFill = Color.argb(20, 255, 255, 255),
-    fillGhost = Color.argb(16, 255, 255, 255),
-    fillLive = Color.argb(30, 255, 255, 255),
-    fillFaint = Color.argb(22, 255, 255, 255),
-    swatchLine = Color.argb(70, 255, 255, 255),
-    swatchLineOn = Color.argb(90, 255, 255, 255),
-    textMain = 0xFFFFFFFF.toInt(),
-    textMuted = Color.argb(165, 206, 206, 220),
-    textSoft = Color.argb(190, 236, 236, 246),
-    textPrimary = Color.WHITE,
-    textOnAccent = Color.WHITE,
-    heroTitle = 0xFFFFFFFF.toInt(),
-    heroText = Color.argb(230, 230, 230, 250),
-    heroTextDim = Color.argb(180, 200, 200, 222),
-    heroHint = Color.argb(170, 196, 196, 218),
-    okLine = Color.argb(80, 134, 239, 172),
+private val Void = Violeta.copy(
+    panel = 0xFF0B0B12.toInt(),
+    panelDeep = 0xFF050508.toInt(),
+    card = 0xFF111119.toInt(),
+    cardLine = 0xFF23233A.toInt(),
+    cardFill = 0xFF111119.toInt(),
 )
+
+private val Lavanda = LenixPalette(
+    panel = 0xFFEBE3FF.toInt(),
+    panelDeep = 0xFFF4EFFF.toInt(),
+    card = 0xFFFBF8FF.toInt(),
+    cardLine = 0xFFD9CCF5.toInt(),
+    cardFill = 0xFFFBF8FF.toInt(),
+    fillGhost = 0x14241640,
+    fillLive = 0x3D8B5CF6,
+    fillFaint = 0x0F241640,
+    swatchLine = 0x33241640,
+    swatchLineOn = 0x66241640,
+    textMain = 0xFF241640.toInt(),
+    textMuted = 0xFF6C5A96.toInt(),
+    textSoft = 0xFF241640.toInt(),
+    textPrimary = 0xFF241640.toInt(),
+    textOnAccent = 0xFFFFFFFF.toInt(),
+    heroTitle = 0xFF241640.toInt(),
+    heroText = 0xFF241640.toInt(),
+    heroTextDim = 0xFF6C5A96.toInt(),
+    heroHint = 0xFF6C5A96.toInt(),
+    okLine = 0x3D8B5CF6,
+)
+
+
+
+
+
+

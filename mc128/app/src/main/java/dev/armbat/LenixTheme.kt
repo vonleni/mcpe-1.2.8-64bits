@@ -27,8 +27,18 @@ object LenixTheme {
     fun heroFill(accent: Int): Int = LenixUi.withAlpha(accent, 40)
 
     /** O destaque escolhido em Aparência. */
-    fun accent(config: Lenix.Config): Int =
-        LenixUi.ACCENTS[config.accent.coerceIn(0, LenixUi.ACCENTS.size - 1)]
+    fun accent(config: Lenix.Config): Int = LenixUi.hsl(config.hue.coerceIn(0, 360))
+
+    /** O segundo tom do gradiente (matiz + 35), como o `--ac2` da simulação. */
+    fun accent2(config: Lenix.Config): Int =
+        LenixUi.hsl((config.hue.coerceIn(0, 360) + 35) % 360)
+
+    /** Raio da janela: 0 retos, 1 médios, 2 suaves. */
+    fun radius(config: Lenix.Config): Float = when (config.panelRadius) {
+        0 -> 7f
+        2 -> 24f
+        else -> 16f
+    }
 
     /** O destaque escurecido, para o estado pressionado. */
     fun press(accent: Int): Int = darken(accent, 0.90f)
@@ -57,7 +67,7 @@ object LenixTheme {
     fun panelColor(config: Lenix.Config): Int =
         LenixUi.withAlpha(
             LenixUi.panelDeep,
-            (config.panelOpacity.coerceIn(0.6f, 1f) * 255).toInt(),
+            (config.panelOpacity.coerceIn(0.55f, 1f) * 255).toInt(),
         )
 
     /** Escurece um tom por um fator, mantendo o alfa. */
