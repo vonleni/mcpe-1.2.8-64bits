@@ -79,7 +79,16 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     private val hudText = TextView(context)
     private val hudGraph = FrameGraphView(context)
     private val button = TextView(context)
-    private val panel = ScrollView(context)
+    private val panel = LinearLayout(context)
+
+    /** O topo fixo da folha: marca, estado e abas. */
+    private val chrome = LinearLayout(context)
+
+    /** A parte que rola: os cartões da aba atual. */
+    private val panelScroll = ScrollView(context)
+
+    /** Confirmação em dois toques do "Restaurar", sem diálogo. */
+    private var resetArmed = false
     private val content = LinearLayout(context)
     private val keysView = KeystrokeView(context)
     private val crossView = CrosshairView(context)
@@ -177,6 +186,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         isPanelOpen = open
         ArmbatLog.i("Armbat", "lenix: panel ${if (open) "open" else "closed"}")
         if (open) {
+            refreshChrome()
             buildContent()
             panel.visibility = VISIBLE
             panel.alpha = 0f
@@ -459,21 +469,104 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         }
     }
 
+    /**
+     * Monta a folha: puxador, topo fixo, cartões que rolam e rodapé fixo.
+     *
+     * O topo não rola porque a marca e as abas são a bússola do painel; o
+     * rodapé não rola porque "editor" e "restaurar" são ações, não conteúdo.
+     */
     private fun buildPanel() {
-        content.orientation = LinearLayout.VERTICAL
-        content.setPadding(dp(16f), dp(14f), dp(16f), dp(16f))
-        panel.addView(content)
-        panel.visibility = GONE
-        // A Switch inside the scroll view would take the focus and drag the
-        // panel to itself, opening half way down; the panel is scrolled by the
-        // player only.
-        panel.isFocusable = false
-        panel.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        panel.background = rounded(panelColor(), 20f, 1.5f, accent())
+        panel.orientation = LinearLayout.VERTICAL
+        panel.background = sheetSkin()
         panel.elevation = dp(12f).toFloat()
-        panel.isFillViewport = true
+        panel.visibility = GONE
+
+        chrome.orientation = LinearLayout.VERTICAL
+        chrome.setPadding(dp(14f), 0, dp(14f), 0)
+
+        panelScroll.isFillViewport = false
+        panelScroll.isHorizontalScrollBarEnabled = false
+        panelScroll.isVerticalScrollBarEnabled = false
+        // Um controle dentro do scroll roubaria o foco e abriria a folha pela
+        // metade; quem rola é o dedo do jogador.
+        panelScroll.isFocusable = false
+        panelScroll.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        content.orientation = LinearLayout.VERTICAL
+        content.setPadding(dp(14f), dp(4f), dp(14f), dp(10f))
+        panelScroll.addView(
+            content,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+
+        panel.addView(handle())
+        panel.addView(chrome)
+        panel.addView(
+            panelScroll,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
+        )
+        panel.addView(footer())
         addView(panel)
         applyPanelSize()
+    }
+
+    /** O puxador da folha: o sinal de que isto é uma folha, não uma janela. */
+    private fun handle(): View = View(context).apply {
+        background = rounded(LenixUi.withAlpha(LenixUi.textMuted, 120), LenixUi.Radius.pill)
+        layoutParams = LinearLayout.LayoutParams(dp(36f), dp(4f)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = dp(8f)
+        }
+    }
+
+    /** A pele da folha, num lugar só. */
+    private fun sheetSkin(): android.graphics.drawable.GradientDrawable =
+        rounded(panelColor(), LenixUi.Radius.sheet, 1f, LenixUi.cardLine)
+
+    /** O rodapé fixo: abrir o editor do HUD e restaurar o padrão. */
+    private fun footer(): View {
+        val bar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14f), dp(6f), dp(14f), dp(10f))
+        }
+        fun action(label: String): TextView = TextView(context).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(textMuted)
+            letterSpacing = 0.10f
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
+            background = rounded(LenixUi.fillGhost, 9f, 1f, cardLine)
+            isClickable = true
+        }
+        val edit = action("EDITOR DE HUD")
+        edit.setOnClickListener {
+            setPanel(false)
+            hudEdit = true
+            applyHudEdit()
+        }
+        val reset = action("RESTAURAR")
+        reset.setOnClickListener {
+            if (resetArmed) {
+                resetArmed = false
+                reset.text = "RESTAURAR"
+                update(Lenix.Config())
+            } else {
+                resetArmed = true
+                reset.text = "TOCAR DE NOVO"
+                reset.postDelayed({
+                    resetArmed = false
+                    reset.text = "RESTAURAR"
+                }, 3000)
+            }
+        }
+        bar.addView(edit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(6f) })
+        bar.addView(reset, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        return bar
     }
 
     private fun applyPanelSize() {
@@ -482,12 +575,12 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         }
         val params = LayoutParams(
             dp(400f).coerceAtMost(width - dp(24f)),
-            ViewGroup.LayoutParams.MATCH_PARENT,
+            (height * 0.88f).toInt(),
             (if (config.panelSide == 1) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL,
         )
         params.setMargins(dp(10f), dp(10f), dp(10f), dp(10f))
         panel.layoutParams = params
-        panel.background = rounded(panelColor(), 20f, 1.5f, accent())
+        panel.background = sheetSkin()
     }
 
     /** A cor do painel, com a opacidade que a aba Aparência escolhe. */
@@ -733,7 +826,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         applyCrosshairStyle()
         button.background = rounded(accent(), 18f, 1.5f, LenixUi.onAccentBorder)
         button.visibility = if (new.overlay) VISIBLE else GONE
-        panel.background = rounded(panelColor(), 20f, 1.5f, accent())
+        panel.background = sheetSkin()
         applyPanelSize()
         applyButtonPosition()
         refreshHud()
@@ -762,11 +855,8 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     private val textMuted = LenixUi.textMuted
 
     private fun buildContent() {
-        val scroll = panel.scrollY
+        val scroll = panelScroll.scrollY
         content.removeAllViews()
-        content.addView(headerView())
-        content.addView(statusStrip())
-        content.addView(tabBar())
 
         when (tab) {
             0 -> hudTab()
@@ -778,7 +868,15 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             else -> aboutTab()
         }
 
-        panel.post { panel.scrollTo(0, scroll) }
+        panelScroll.post { panelScroll.scrollTo(0, scroll) }
+    }
+
+    /** Remonta o topo fixo: marca, estado real do client e abas. */
+    private fun refreshChrome() {
+        chrome.removeAllViews()
+        chrome.addView(headerView())
+        chrome.addView(statusStrip())
+        chrome.addView(tabBar())
     }
 
     /** A marca, o estado real do client e o fechar. */
@@ -879,48 +977,19 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
      * ativa é óbvia e não gasta metade do painel com uma grade.
      */
     private fun tabBar(): View {
-        val scroll = HorizontalScrollView(context).apply {
-            isHorizontalScrollBarEnabled = false
+        val scroll = LenixSegBar(context).apply {
+            accent = this@LenixOverlay.accent()
+            setItems(TABS.toList())
+            setSelected(tab)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(10f) }
+            ).apply { topMargin = dp(2f); bottomMargin = dp(10f) }
+            onSelect = { index ->
+                tab = index
+                buildContent()
+            }
         }
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(2f), 0, dp(2f))
-        }
-        TABS.forEachIndexed { index, name ->
-            val selected = index == tab
-            row.addView(TextView(context).apply {
-                text = name
-                gravity = Gravity.CENTER
-                setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                typeface = Typeface.create(
-                    Typeface.DEFAULT,
-                    if (selected) Typeface.BOLD else Typeface.NORMAL,
-                )
-                setTextColor(if (selected) LenixUi.textOnAccent else textMuted)
-                background = rounded(
-                    if (selected) accent() else LenixUi.fillGhost,
-                    9f,
-                    1f,
-                    if (selected) accent() else cardLine,
-                )
-                isClickable = true
-                setOnClickListener {
-                    if (tab != index) {
-                        tab = index
-                        buildContent()
-                    }
-                }
-            }, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { rightMargin = dp(6f) })
-        }
-        scroll.addView(row)
         return scroll
     }
 
@@ -937,9 +1006,9 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             orientation = LinearLayout.VERTICAL
             background = rounded(
                 LenixUi.cardFill,
-                14f,
+                LenixUi.Radius.card,
                 1f,
-                LenixUi.accentEdge,
+                LenixUi.cardLine,
             )
             setPadding(dp(12f), dp(1f), dp(12f), dp(1f))
         }
@@ -1339,20 +1408,14 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         if (description.isNotEmpty()) {
             labels.addView(rowDescription(description))
         }
-        val toggle = Switch(context).apply {
-            isChecked = checked
-            setPadding(0, 0, 0, 0)
-            text = ""
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                thumbTintList = ColorStateList.valueOf(accent())
-                trackTintList = ColorStateList.valueOf(
-                    LenixUi.withAlpha(accent(), 80),
-                )
-            }
-            setOnCheckedChangeListener { _, value -> onChange(value) }
+        val toggle = LenixSwitch(context).apply {
+            accent = this@LenixOverlay.accent()
+            isOn = checked
+            this.onChange = { value -> onChange(value) }
         }
+        row.minimumHeight = dp(48f)
         row.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(toggle)
+        row.addView(toggle, LinearLayout.LayoutParams(dp(40f), dp(22f)).apply { leftMargin = dp(12f) })
         return row
     }
 
@@ -1530,25 +1593,16 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             typeface = Typeface.MONOSPACE
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         })
-        val bar = SeekBar(context).apply {
-            this.max = max - min
-            progress = (value - min).coerceIn(0, max - min)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                progressTintList = ColorStateList.valueOf(accent())
-                thumbTintList = ColorStateList.valueOf(accent())
+        val span = (max - min).coerceAtLeast(1)
+        val bar = LenixSlider(context).apply {
+            accent = this@LenixOverlay.accent()
+            fraction = ((value - min).toFloat() / span).coerceIn(0f, 1f)
+            this.onChange = { f ->
+                readout(header, (min + f * span).roundToInt(), suffix)
             }
-            setPadding(0, dp(2f), 0, dp(2f))
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
-                    readout(header, progress + min, suffix)
-                    if (fromUser) {
-                        onChange(progress + min)
-                    }
-                }
-
-                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
-                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
-            })
+            this.onCommit = { f ->
+                onChange((min + f * span).roundToInt())
+            }
         }
         column.addView(header)
         column.addView(bar, LinearLayout.LayoutParams(
