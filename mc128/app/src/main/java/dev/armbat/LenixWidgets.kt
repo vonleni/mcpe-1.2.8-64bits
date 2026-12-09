@@ -1,5 +1,6 @@
 package dev.armbat
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -42,9 +43,35 @@ class LenixSwitch(context: Context) : View(context) {
         set(value) {
             if (field != value) {
                 field = value
-                invalidate()
+                moveTo(if (value) 1f else 0f)
             }
         }
+
+    /** Posição da bolinha: 0 à esquerda, 1 à direita. */
+    private var position = 0f
+    private var animator: ValueAnimator? = null
+
+    /**
+     * Move a bolinha. Sem layout ainda (a linha acabou de ser montada) ou com
+     * movimento reduzido, ela já nasce no lugar certo.
+     */
+    private fun moveTo(target: Float) {
+        animator?.cancel()
+        if (!isLaidOut || !LenixMotion.enabled()) {
+            position = target
+            invalidate()
+            return
+        }
+        animator = ValueAnimator.ofFloat(position, target).apply {
+            duration = LenixMotion.base
+            interpolator = LenixMotion.standard
+            addUpdateListener {
+                position = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+    }
 
     /** Chamado quando o jogador toca no interruptor. */
     var onChange: ((Boolean) -> Unit)? = null
@@ -100,7 +127,7 @@ class LenixSwitch(context: Context) : View(context) {
         canvas.drawRoundRect(0f, 0f, width.toFloat(), height, radius, radius, paint)
 
         val thumb = (18f * density).coerceAtMost(height - 2f * density)
-        val centerX = if (isOn) width - radius else radius
+        val centerX = radius + position * (width - 2f * radius)
         paint.color = if (isOn) LenixUi.textOnAccent else LenixUi.textSoft
         canvas.drawCircle(centerX, radius, thumb / 2f, paint)
     }
@@ -134,6 +161,25 @@ class LenixSlider(context: Context) : View(context) {
     /** Chamado quando o dedo solta. */
     var onCommit: ((Float) -> Unit)? = null
 
+    /** 0 solto, 1 pressionado: a bolinha respira sob o dedo. */
+    private var press = 0f
+
+    private fun animatePress(target: Float) {
+        if (!LenixMotion.enabled()) {
+            press = target
+            invalidate()
+            return
+        }
+        ValueAnimator.ofFloat(press, target).apply {
+            duration = LenixMotion.tap
+            addUpdateListener {
+                press = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+    }
+
     init {
         isClickable = true
         contentDescription = "controle deslizante"
@@ -158,6 +204,7 @@ class LenixSlider(context: Context) : View(context) {
                 // O slider anda na horizontal, a folha rola na vertical: o dedo
                 // no trilho manda, e o ScrollView não rouba o gesto.
                 parent?.requestDisallowInterceptTouchEvent(true)
+                animatePress(1f)
                 fraction = fractionAt(event.x)
                 onChange?.invoke(fraction)
                 return true
@@ -171,6 +218,7 @@ class LenixSlider(context: Context) : View(context) {
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 parent?.requestDisallowInterceptTouchEvent(false)
+                animatePress(0f)
                 onCommit?.invoke(fraction)
                 return true
             }
@@ -185,7 +233,7 @@ class LenixSlider(context: Context) : View(context) {
         paint.color = LenixUi.withAlpha(LenixUi.textMuted, 60)
         canvas.drawRoundRect(0f, centerY - radius, width.toFloat(), centerY + radius, radius, radius, paint)
 
-        val thumbRadius = 7f * density
+        val thumbRadius = 7f * density * (1f + 0.10f * press)
         val centerX = thumbRadius + fraction * (width - 2f * thumbRadius)
         paint.color = accent
         canvas.drawRoundRect(0f, centerY - radius, centerX, centerY + radius, radius, radius, paint)

@@ -316,7 +316,7 @@ para 0 ms, exceto o fade do véu.
 | **UI-1** HUD por elemento | `HudModel`, `HudRenderer`, elementos fps/frame/graph/keys/watermark/stack; posição por elemento salva | screenshot de mundo com 4 elementos em cantos diferentes |
 | **UI-2** Editor | gestos, snap, guias, ficha do elemento, undo/reset, haptics | screenshot do editor com guias; vídeo/log de undo |
 | **UI-3** Painel 🟡 | `PanelSheet`, `SegBar`, cards, todos os widgets; paridade 1:1 com as ~50 opções da v1 | **código pronto 09/12**: folha com topo e rodapé fixos, puxador, `LenixSegBar`/`LenixSwitch`/`LenixSlider` próprios e paridade conferida por contagem (32 switches, 11 sliders, 7 escolhas, 3 linhas de cor, 4 links). **Falta screenshot** de cada aba |
-| **UI-4** Movimento | `HudAnimator` + transições da tabela §7 | gravação de 10 s; `reduced motion` respeitado |
+| **UI-4** Movimento 🟡 | `LenixMotion` + transições da tabela §7 | **código pronto 09/12**: folha entra/sai com deslocamento (240/180 ms), cascata de 160 ms + 30 ms por cartão (para no sexto), bolinha do interruptor animada em 180 ms, slider respira em 90 ms; tudo vira 0 com movimento reduzido do sistema. Faltam toast, interpolação de valores e a barra de vida (depende da F6) |
 | **UI-5** Temas e marca | 4 temas (Obsidiana, Grafite, Papel, Neon), accent derivado, ícones vetoriais, splash coerente | screenshots dos 4 temas, mesmo layout |
 | **UI-6** Mods visuais | vida/armadura como barra e escudo, CPS, timer, modlist | depende de F6; screenshot com vida real |
 | **UI-7** Aceitação | revisão visual completa, medidas de FPS antes/depois, contraste | relatório com números e screenshots |

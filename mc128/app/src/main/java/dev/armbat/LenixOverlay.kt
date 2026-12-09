@@ -189,10 +189,9 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             refreshChrome()
             buildContent()
             panel.visibility = VISIBLE
-            panel.alpha = 0f
-            panel.animate().alpha(1f).setDuration(140).start()
+            LenixMotion.sheetIn(panel, sideShift())
         } else {
-            panel.animate().alpha(0f).setDuration(110).withEndAction { panel.visibility = GONE }.start()
+            LenixMotion.sheetOut(panel, sideShift()) { panel.visibility = GONE }
         }
         onPanelVisibility?.invoke(open)
     }
@@ -569,6 +568,9 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         return bar
     }
 
+    /** O lado de onde a folha entra, conforme a aba Aparência. */
+    private fun sideShift(): Float = (if (config.panelSide == 1) -1f else 1f) * dp(28f)
+
     private fun applyPanelSize() {
         if (width == 0 || height == 0) {
             return
@@ -869,6 +871,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         }
 
         panelScroll.post { panelScroll.scrollTo(0, scroll) }
+        LenixMotion.reveal(content, dp(8f).toFloat())
     }
 
     /** Remonta o topo fixo: marca, estado real do client e abas. */
