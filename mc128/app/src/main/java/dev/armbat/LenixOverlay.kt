@@ -229,6 +229,14 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
                 popup.update()
             }
             LenixMotion.sheetIn(panel, sideShift())
+            panel.postDelayed({
+                ArmbatLog.i(
+                    "Armbat",
+                    "lenix: panel ${panel.width}x${panel.height} at ${panel.left},${panel.top} " +
+                        "vis=${panel.visibility} alpha=${panel.alpha} ty=${panel.translationY} " +
+                        "popup=${popup.width}x${popup.height}",
+                )
+            }, 400)
         } else {
             scrim.visibility = GONE
             runCatching {
@@ -475,7 +483,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         railView.setBackgroundColor(LenixUi.withAlpha(LenixUi.panelDeep, 80))
 
         val body = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        body.addView(railView, LinearLayout.LayoutParams(dp(74f), ViewGroup.LayoutParams.MATCH_PARENT))
+        body.addView(railView, LinearLayout.LayoutParams(dp(82f), ViewGroup.LayoutParams.MATCH_PARENT))
         body.addView(panelScroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
 
         panel.addView(topStrip())
@@ -981,17 +989,15 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
                     buildContent()
                 }
             }
-            item.setPadding(dp(8f), dp(5f), dp(8f), dp(5f))
+            item.setPadding(dp(10f), dp(5f), dp(10f), dp(5f))
             item.background = rounded(
-                if (on) LenixUi.withAlpha(accent(), 60) else LenixUi.card,
-                14f,
-                1f,
-                if (on) accent() else LenixUi.cardLine,
+                if (on) accent() else LenixUi.withAlpha(LenixUi.textMain, 10),
+                8f,
             )
             item.addView(TextView(context).apply {
                 text = name
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-                setTextColor(if (on) textMain else textMuted)
+                setTextColor(if (on) LenixUi.textOnAccent else LenixUi.withAlpha(LenixUi.textMain, 170))
                 typeface = Typeface.create(Typeface.DEFAULT, if (on) Typeface.BOLD else Typeface.NORMAL)
                 maxLines = 1
             })
@@ -1044,43 +1050,53 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
     /** Um cartão de função: switch à direita, toque no corpo abre a configuração. */
     private fun modCard(mod: LenixMods.Mod): View {
+        val on = modEnabled(mod.id)
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(LenixUi.card, 10f, 1f, LenixUi.cardLine)
-            setPadding(dp(7f), dp(6f), dp(7f), dp(6f))
+            background = rounded(
+                if (on) LenixUi.withAlpha(accent(), 26) else LenixUi.withAlpha(LenixUi.textMain, 12),
+                8f,
+            )
+            setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
             isClickable = true
             setOnClickListener {
                 openMod = mod.id
                 buildContent()
             }
         }
-        card.addView(TextView(context).apply {
-            text = mod.name.take(1).uppercase()
-            gravity = Gravity.CENTER
-            setTextColor(LenixUi.textOnAccent)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            background = android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
-                intArrayOf(accent(), LenixUi.withAlpha(accent(), 120)),
-            ).apply { cornerRadius = dp(7f).toFloat() }
-        }, LinearLayout.LayoutParams(dp(28f), dp(28f)))
-        card.addView(TextView(context).apply {
+        card.addView(LenixGlyphView(context, "mod:${mod.id}").apply {
+            ink = if (on) LenixUi.textPrimary else LenixUi.withAlpha(LenixUi.textMain, 160)
+            ink2 = accent()
+        }, LinearLayout.LayoutParams(dp(22f), dp(22f)))
+        val texts = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10f), 0, dp(4f), 0)
+        }
+        texts.addView(TextView(context).apply {
             text = mod.name
             setTextColor(if (mod.ready) textMain else textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            maxLines = 2
-            setPadding(dp(7f), 0, dp(2f), 0)
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val toggle = LenixSwitch(context).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        texts.addView(TextView(context).apply {
+            text = mod.description
+            setTextColor(LenixUi.withAlpha(LenixUi.textMain, 130))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(1f), 0, 0)
+        })
+        card.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        card.addView(LenixSwitch(context).apply {
             accent = this@LenixOverlay.accent()
-            isOn = modEnabled(mod.id)
+            isOn = on
             isEnabled = mod.ready
-            this.onChange = { on -> setMod(mod.id, on) }
-        }
-        card.addView(toggle, LinearLayout.LayoutParams(dp(32f), dp(18f)))
+            this.onChange = { value -> setMod(mod.id, value) }
+        }, LinearLayout.LayoutParams(dp(30f), dp(17f)))
+        card.layoutParams = LinearLayout.LayoutParams(0, dp(58f), 1f)
         return card
     }
 
@@ -1123,81 +1139,190 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     }
 
     /** Tela de configuração de uma função, com o interruptor no topo. */
+    /** Linha de voltar das subpáginas: chevron e o nome do lugar de onde veio. */
+    private fun backRow(label: String, tap: () -> Unit): View =
+        LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            setOnClickListener { tap() }
+            setPadding(dp(2f), dp(2f), dp(2f), dp(8f))
+            addView(LenixGlyphView(context, "chevron").apply {
+                ink = LenixUi.textMuted
+            }, LinearLayout.LayoutParams(dp(13f), dp(13f)))
+            addView(TextView(context).apply {
+                text = label
+                setTextColor(LenixUi.textMuted)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                setPadding(dp(4f), 0, 0, 0)
+            })
+        }
+
+    /**
+     * Ajustes que valem para qualquer widget do HUD.
+     *
+     * Todos escrevem nos mesmos campos que o desenho do HUD lê, então mexer
+     * aqui muda o widget na hora -- é a mesma configuração da aba HUD.
+     */
+    private fun hudLookRows(): List<View> = listOf(
+        colorRow("Cor dos números", HUD_COLORS, config.hudColor) {
+            update(config.copy(hudColor = it))
+        },
+        switchRow("Fundo", "Uma caixa atrás dos números", config.hudBackground) {
+            update(config.copy(hudBackground = it))
+        },
+        switchRow("Linha única", "Tudo numa linha só", config.hudCompact) {
+            update(config.copy(hudCompact = it))
+        },
+        sliderRow("Tamanho", 70, 180, (config.hudScale * 100).roundToInt(), "%") {
+            update(config.copy(hudScale = it / 100f), rebuild = false)
+        },
+        sliderRow("Opacidade", 10, 100, (config.hudOpacity * 100).roundToInt(), "%") {
+            update(config.copy(hudOpacity = it / 100f), rebuild = false)
+        },
+        choiceRow("Canto", arrayOf("↖", "↗", "↙", "↘"), config.hudCorner) {
+            update(config.copy(hudCorner = it))
+        },
+    )
+
+    /** As linhas reais de cada função. Função sem ajuste próprio devolve vazio. */
+    private fun modSettings(id: String): List<Pair<String, List<View>>> = when (id) {
+        "hud" -> listOf(
+            "Widgets" to listOf(
+                switchRow("FPS", "Quadros por segundo", config.hudFps) {
+                    update(config.copy(hudFps = it))
+                },
+                switchRow("Tempo de quadro", "Milissegundos por quadro", config.hudFrame) {
+                    update(config.copy(hudFrame = it))
+                },
+                switchRow("CPU do processo", "Tempo de CPU do jogo", config.hudCpu) {
+                    update(config.copy(hudCpu = it))
+                },
+                switchRow("Memória", "Memória residente", config.hudRam) {
+                    update(config.copy(hudRam = it))
+                },
+                switchRow("Bateria", "Carga restante", config.hudBattery) {
+                    update(config.copy(hudBattery = it))
+                },
+                switchRow("Temperatura", "Temperatura da bateria", config.hudTemp) {
+                    update(config.copy(hudTemp = it))
+                },
+                switchRow("Resolução e taxa", "Painel e Hz", config.hudInfo) {
+                    update(config.copy(hudInfo = it))
+                },
+                switchRow("Gráfico de frame time", "Histórico dos últimos quadros", config.hudGraph) {
+                    update(config.copy(hudGraph = it))
+                },
+            ),
+            "Leitura" to hudLookRows(),
+        )
+
+        "fps", "frame", "cpu", "ram", "temp", "graph" -> listOf("Widget" to hudLookRows())
+
+        "keys" -> listOf(
+            "Teclas na tela" to listOf(
+                sliderRow("Tamanho", 60, 200, (config.keysScale * 100).roundToInt(), "%") {
+                    update(config.copy(keysScale = it / 100f), rebuild = false)
+                },
+                sliderRow("Opacidade", 10, 100, (config.keysOpacity * 100).roundToInt(), "%") {
+                    update(config.copy(keysOpacity = it / 100f), rebuild = false)
+                },
+            ),
+        )
+
+        "crosshair" -> listOf(
+            "Mira" to listOf(
+                sliderRow("Vão", 0, 12, config.crossGap, " px") {
+                    update(config.copy(crossGap = it), rebuild = false)
+                },
+                sliderRow("Comprimento", 2, 18, config.crossLength, " px") {
+                    update(config.copy(crossLength = it), rebuild = false)
+                },
+                sliderRow("Espessura", 1, 6, config.crossThickness, " px") {
+                    update(config.copy(crossThickness = it), rebuild = false)
+                },
+                switchRow("Ponto central", "Um pixel no meio da mira", config.crossDot) {
+                    update(config.copy(crossDot = it))
+                },
+                switchRow("Contorno preto", "Mantém a mira legível em fundo claro", config.crossOutline) {
+                    update(config.copy(crossOutline = it))
+                },
+                colorRow("Cor", CROSS_COLORS, config.crossColor) {
+                    update(config.copy(crossColor = it))
+                },
+            ),
+        )
+
+        "theme" -> listOf(
+            "Tema" to listOf(themeRow(), accentRow()),
+        )
+
+        else -> emptyList()
+    }
+
+    /** A subtela de uma função: cabeçalho com ícone e switch, depois os ajustes. */
     private fun buildModPage(id: String) {
         val mod = LenixMods.ALL.firstOrNull { it.id == id } ?: return
         content.removeAllViews()
-        content.addView(TextView(context).apply {
-            text = "<  ${mod.name}"
-            setTextColor(textMain)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setPadding(dp(4f), dp(4f), 0, dp(8f))
-            isClickable = true
-            setOnClickListener {
-                openMod = null
-                buildContent()
-            }
+        content.addView(backRow("Mods") {
+            openMod = null
+            buildContent()
         })
-        val box = LinearLayout(context).apply {
+
+        val head = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(0f), dp(2f), dp(0f), dp(10f))
+        }
+        head.addView(LenixGlyphView(context, "mod:$id").apply {
+            ink = accent()
+            ink2 = accent()
+        }, LinearLayout.LayoutParams(dp(26f), dp(26f)))
+        val texts = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(LenixUi.card, 10f, 1f, LenixUi.cardLine)
-            setPadding(dp(10f), 0, dp(10f), dp(4f))
+            setPadding(dp(9f), 0, dp(6f), 0)
         }
-        box.addView(switchRow(mod.name, mod.description, modEnabled(id)) { setMod(id, it) })
-        when (id) {
-            "hud" -> {
-                box.addView(sliderRow("Opacidade", 0, 100, (config.hudOpacity * 100).roundToInt(), "%") {
-                    update(config.copy(hudOpacity = it / 100f))
-                })
-                box.addView(sliderRow("Escala", 60, 160, (config.hudScale * 100).roundToInt(), "%") {
-                    update(config.copy(hudScale = it / 100f))
-                })
-                box.addView(switchRow("Fundo dos widgets", "Uma caixa atrás de cada leitor", config.hudBackground) {
-                    update(config.copy(hudBackground = it))
-                })
-                box.addView(switchRow("Compacto", "Uma linha só de leitura", config.hudCompact) {
-                    update(config.copy(hudCompact = it))
-                })
-                box.addView(choiceRow("Posição", arrayOf("Livre", "Canto"), 0) { })
-            }
-            "keys" -> {
-                box.addView(sliderRow("Escala", 50, 150, (config.keysScale * 100).roundToInt(), "%") {
-                    update(config.copy(keysScale = it / 100f))
-                })
-                box.addView(sliderRow("Opacidade", 20, 100, (config.keysOpacity * 100).roundToInt(), "%") {
-                    update(config.copy(keysOpacity = it / 100f))
-                })
-            }
-            "crosshair" -> {
-                box.addView(sliderRow("Vão", 0, 12, config.crossGap, " px") {
-                    update(config.copy(crossGap = it), rebuild = false)
-                })
-                box.addView(sliderRow("Comprimento", 2, 18, config.crossLength, " px") {
-                    update(config.copy(crossLength = it), rebuild = false)
-                })
-                box.addView(sliderRow("Espessura", 1, 6, config.crossThickness, " px") {
-                    update(config.copy(crossThickness = it), rebuild = false)
-                })
-                box.addView(switchRow("Ponto central", "Um pixel no meio da mira", config.crossDot) {
-                    update(config.copy(crossDot = it))
-                })
-            }
-            "theme" -> {
-                box.addView(themeRow())
-                box.addView(accentRow())
-            }
-            else -> box.addView(TextView(context).apply {
-                text = if (mod.ready) {
-                    "Função sem ajustes próprios: liga e desliga por aqui."
+        texts.addView(TextView(context).apply {
+            text = mod.name
+            setTextColor(textMain)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+        texts.addView(TextView(context).apply {
+            text = mod.description
+            setTextColor(textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            maxLines = 2
+            setPadding(0, dp(1f), 0, 0)
+        })
+        head.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(LenixSwitch(context).apply {
+            accent = this@LenixOverlay.accent()
+            isOn = modEnabled(id)
+            isEnabled = mod.ready
+            this.onChange = { value -> setMod(id, value) }
+        }, LinearLayout.LayoutParams(dp(34f), dp(19f)))
+        content.addView(head, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(2f) })
+        content.addView(View(context).apply {
+            setBackgroundColor(LenixUi.withAlpha(LenixUi.textMain, 20))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)).apply {
+            bottomMargin = dp(12f)
+        })
+
+        val settings = modSettings(id)
+        settings.forEach { (title, rows) -> content.addView(group(title, rows)) }
+        if (settings.isEmpty()) {
+            content.addView(group("Sobre", listOf(subtitle(
+                if (mod.ready) {
+                    "Esta função liga e desliga pelo interruptor acima. Sem ajustes próprios por enquanto."
                 } else {
-                    "Aguarda o mapa de símbolos da 1.2.8: o interruptor fica travado."
-                }
-                setTextColor(textMuted)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-                setPadding(0, dp(6f), 0, dp(10f))
-            })
+                    "Esta função espera um endereço no mapa de símbolos da 1.2.8: o interruptor fica travado."
+                },
+            ))))
         }
-        content.addView(box)
     }
 
     /**
@@ -1340,14 +1465,14 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             dp(16f),
         ))
         drag.setOnTouchListener(WindowDrag())
-        strip.addView(searchBar(), FrameLayout.LayoutParams(
-            dp(118f),
-            dp(24f),
+        strip.addView(searchBox(), FrameLayout.LayoutParams(
+            dp(112f),
+            dp(26f),
             Gravity.END or Gravity.TOP,
-        ).apply { rightMargin = dp(28f) })
+        ).apply { rightMargin = dp(30f) })
         strip.addView(glyphButton("close") { setPanel(false) }, FrameLayout.LayoutParams(
-            dp(24f),
-            dp(24f),
+            dp(26f),
+            dp(26f),
             Gravity.END or Gravity.TOP,
         ))
         strip.layoutParams = LinearLayout.LayoutParams(
@@ -1400,11 +1525,10 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     /** Botão do cabeçalho com ícone desenhado (sem depender de fonte). */
     private fun glyphButton(kind: String, tap: () -> Unit): FrameLayout =
         FrameLayout(context).apply {
-            background = rounded(LenixUi.fillGhost, 8f, 1f, LenixUi.cardLine)
             isClickable = true
             setOnClickListener { tap() }
             addView(LenixGlyphView(context, kind).apply {
-                ink = textMuted
+                ink = LenixUi.withAlpha(LenixUi.textMain, 190)
                 ink2 = accent2()
             }, FrameLayout.LayoutParams(dp(15f), dp(15f), Gravity.CENTER))
         }
@@ -1432,7 +1556,29 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         }
 
     /** Busca permanente, como o campo da simulação. */
-    private fun searchBar(): View {
+    /** Lupa e campo num bloco só: ocupa o canto direito da faixa fina. */
+    private fun searchBox(): View {
+        val box = FrameLayout(context).apply {
+            background = rounded(LenixUi.withAlpha(LenixUi.textMain, 12), 8f)
+        }
+        box.addView(LenixGlyphView(context, "search").apply {
+            ink = LenixUi.withAlpha(LenixUi.textMain, 150)
+        }, FrameLayout.LayoutParams(dp(13f), dp(13f), Gravity.START or Gravity.CENTER_VERTICAL).apply {
+            leftMargin = dp(8f)
+        })
+        val field = searchBar()
+        field.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        field.setPadding(dp(26f), 0, dp(6f), 0)
+        field.gravity = Gravity.CENTER_VERTICAL
+        field.includeFontPadding = false
+        box.addView(field, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
+        return box
+    }
+
+    private fun searchBar(): EditText {
         val field = EditText(context).apply {
             hint = "Buscar"
             setSingleLine(true)
@@ -1440,9 +1586,8 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             setSelection(text.length)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             setTextColor(textMain)
-            setHintTextColor(textMuted)
-            setPadding(dp(9f), 0, dp(9f), 0)
-            background = rounded(LenixUi.card, 8f, 1f, LenixUi.cardLine)
+            setHintTextColor(LenixUi.withAlpha(textMain, 130))
+            setPadding(0, 0, 0, 0)
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
@@ -1462,23 +1607,23 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     /** Uma aba do topo: ícone fino e rótulo, com o aro de accent quando ativa. */
     private fun railItem(kind: String, label: String, active: Boolean, tap: () -> Unit): View {
         val icon = LenixGlyphView(context, kind).apply {
-            ink = if (active) LenixUi.textPrimary else textMuted
+            ink = if (active) LenixUi.textPrimary else LenixUi.withAlpha(LenixUi.textMain, 150)
             ink2 = accent2()
         }
         val holder = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             if (active) {
-                background = rounded(LenixUi.withAlpha(accent(), 42), 8f, 1f, LenixUi.withAlpha(accent(), 90))
+                background = rounded(LenixUi.withAlpha(accent(), 24), 7f)
             }
             isClickable = true
             setOnClickListener { tap() }
-            addView(icon, LinearLayout.LayoutParams(dp(18f), dp(18f)))
+            addView(icon, LinearLayout.LayoutParams(dp(21f), dp(21f)))
             addView(TextView(context).apply {
                 text = label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 7.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
                 letterSpacing = 0.04f
-                setTextColor(if (active) LenixUi.textPrimary else textMuted)
+                setTextColor(if (active) LenixUi.textPrimary else LenixUi.withAlpha(LenixUi.textMain, 150))
                 maxLines = 1
                 setPadding(0, dp(1f), 0, 0)
             })
@@ -1487,7 +1632,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             android.content.res.Configuration.ORIENTATION_LANDSCAPE
         holder.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(48f),
+            dp(42f),
         )
         return holder
     }
@@ -1512,32 +1657,21 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         collectingSections?.add(title to rows)
         val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         column.addView(sectionLabel(title))
-        val box = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(
-                LenixUi.cardFill,
-                LenixUi.Radius.card,
-                1f,
-                LenixUi.cardLine,
-            )
-            setPadding(dp(12f), dp(1f), dp(12f), dp(1f))
-        }
         rows.forEachIndexed { index, row ->
             if (index > 0) {
-                box.addView(View(context).apply {
-                    setBackgroundColor(LenixTheme.divider(accent()))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        dp(1f),
-                    )
-                })
+                column.addView(View(context).apply {
+                    setBackgroundColor(LenixUi.withAlpha(LenixUi.textMain, 18))
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)))
             }
-            box.addView(row)
+            column.addView(row, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
         }
-        column.addView(box, LinearLayout.LayoutParams(
+        column.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { bottomMargin = dp(10f) })
+        ).apply { bottomMargin = dp(14f) }
         return column
     }
 
@@ -1761,10 +1895,8 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(6f), 0, dp(6f))
                 background = rounded(
-                    if (on) LenixUi.withAlpha(accent(), 46) else LenixUi.card,
-                    10f,
-                    1f,
-                    if (on) accent() else LenixUi.cardLine,
+                    if (on) LenixUi.withAlpha(accent(), 30) else LenixUi.withAlpha(LenixUi.textMain, 10),
+                    8f,
                 )
                 isClickable = true
                 setOnClickListener {
@@ -2005,10 +2137,8 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
                 )
                 setTextColor(if (on) LenixUi.textOnAccent else LenixUi.textSoft)
                 background = rounded(
-                    if (on) accent() else LenixUi.fillLive,
-                    10f,
-                    if (on) 1f else 0f,
-                    accent(),
+                    if (on) accent() else LenixUi.withAlpha(LenixUi.textMain, 12),
+                    8f,
                 )
                 isClickable = true
                 setOnClickListener { onPick(index) }
@@ -2059,7 +2189,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         colors.forEachIndexed { index, color ->
             val on = index == selected
             swatches.addView(View(context).apply {
-                background = rounded(color, 16f, if (on) 3f else 1f, if (on) accent() else LenixUi.swatchLineOn)
+                background = rounded(color, 16f, if (on) 2.5f else 0f, LenixUi.textPrimary)
                 layoutParams = LinearLayout.LayoutParams(dp(30f), dp(30f)).apply { rightMargin = dp(8f) }
                 isClickable = true
                 setOnClickListener { onPick(index) }
@@ -2456,6 +2586,226 @@ class LenixGlyphView(context: Context, private val kind: String) : View(context)
     var ink: Int = LenixUi.textMuted
     var ink2: Int = LenixUi.accentDefault
 
+    private fun poly(canvas: Canvas, points: List<Pair<Float, Float>>) {
+        for (i in points.indices) {
+            val a = points[i]
+            val b = points[(i + 1) % points.size]
+            line(canvas, a.first, a.second, b.first, b.second)
+        }
+    }
+
+    /**
+     * Os ícones de módulo do makoclient, com a mesma geometria.
+     *
+     * Cada desenho é o traço do `mod_icon` em `mod_menu.rs`, em coordenadas
+     * -1..1 com raio 8,6 no centro 12 -- só os ids do Lenix são remapeados para
+     * os nomes de lá. Mantém a leitura do makoclient sem trazer o Rust junto.
+     */
+    private fun drawMod(canvas: Canvas, id: String) {
+        when (id) {
+            "keys" -> {
+                for ((x, y) in listOf(Pair(0f, -0.36f), Pair(-0.62f, 0.3f), Pair(0f, 0.3f), Pair(0.62f, 0.3f))) {
+                    box(canvas, x - 0.28f, y - 0.28f, x + 0.28f, y + 0.28f, 0.12f)
+                }
+            }
+
+            "cps" -> {
+                box(canvas, -0.5f, -0.85f, 0.5f, 0.85f, 0.5f)
+                line(canvas, 0f, -0.85f, 0f, -0.25f)
+                line(canvas, -0.5f, -0.25f, 0.5f, -0.25f)
+            }
+
+            "fps" -> {
+                ring(canvas, 0f, 0.25f, 0.88f, 180f, 360f)
+                for (a in listOf(216f, 270f, 324f)) {
+                    val rad = Math.toRadians(a.toDouble())
+                    val c = Math.cos(rad).toFloat()
+                    val sn = Math.sin(rad).toFloat()
+                    line(canvas, 0.62f * c, 0.25f + 0.62f * sn, 0.78f * c, 0.25f + 0.78f * sn)
+                }
+                line(canvas, 0f, 0.25f, 0.42f, -0.3f)
+                dot(canvas, 0f, 0.25f, 0.13f)
+            }
+
+            "armour" -> {
+                poly(canvas, listOf(
+                    Pair(0f, -0.88f), Pair(0.72f, -0.6f), Pair(0.6f, 0.25f),
+                    Pair(0f, 0.9f), Pair(-0.6f, 0.25f), Pair(-0.72f, -0.6f),
+                ))
+            }
+
+            "crosshair" -> {
+                ring(canvas, 0f, 0f, 0.55f)
+                line(canvas, 0f, -0.3f, 0f, -0.95f)
+                line(canvas, 0.3f, 0f, 0.95f, 0f)
+                line(canvas, 0f, 0.3f, 0f, 0.95f)
+                line(canvas, -0.3f, 0f, -0.95f, 0f)
+            }
+
+            "zoom" -> {
+                ring(canvas, -0.15f, -0.15f, 0.58f)
+                line(canvas, 0.28f, 0.28f, 0.86f, 0.86f)
+                line(canvas, -0.42f, -0.15f, 0.12f, -0.15f)
+                line(canvas, -0.15f, -0.42f, -0.15f, 0.12f)
+            }
+
+            "stopwatch", "stopwatch_world" -> {
+                ring(canvas, 0f, 0.1f, 0.74f)
+                line(canvas, 0f, 0.1f, 0f, -0.36f)
+                line(canvas, 0f, -0.64f, 0f, -0.9f)
+                line(canvas, -0.24f, -0.9f, 0.24f, -0.9f)
+            }
+
+            "combo" -> {
+                line(canvas, -0.8f, 0.5f, 0f, -0.1f)
+                line(canvas, 0f, -0.1f, 0.8f, 0.5f)
+                line(canvas, -0.8f, -0.2f, 0f, -0.8f)
+                line(canvas, 0f, -0.8f, 0.8f, -0.2f)
+            }
+
+            "hitbox" -> {
+                box(canvas, -0.42f, -0.86f, 0.42f, 0.86f, 0.08f)
+                line(canvas, -0.42f, -0.2f, 0.42f, -0.2f)
+            }
+
+            "cooldown" -> {
+                line(canvas, -0.6f, -0.8f, 0.6f, -0.8f)
+                line(canvas, -0.6f, 0.8f, 0.6f, 0.8f)
+                line(canvas, -0.5f, -0.8f, 0f, 0f)
+                line(canvas, 0.5f, -0.8f, 0f, 0f)
+                line(canvas, -0.5f, 0.8f, 0f, 0f)
+                line(canvas, 0.5f, 0.8f, 0f, 0f)
+            }
+
+            "graph" -> {
+                line(canvas, -0.9f, 0.8f, 0.9f, 0.8f)
+                line(canvas, -0.55f, 0.5f, -0.55f, -0.1f)
+                line(canvas, -0.1f, 0.5f, -0.1f, -0.55f)
+                line(canvas, 0.35f, 0.5f, 0.35f, -0.85f)
+                line(canvas, 0.8f, 0.5f, 0.8f, -0.3f)
+            }
+
+            "cpu" -> {
+                box(canvas, -0.6f, -0.6f, 0.6f, 0.6f, 0.12f)
+                box(canvas, -0.28f, -0.28f, 0.28f, 0.28f, 0.06f)
+                for (t in listOf(-0.3f, 0f, 0.3f)) {
+                    line(canvas, t, -0.6f, t, -0.9f)
+                    line(canvas, t, 0.6f, t, 0.9f)
+                    line(canvas, -0.6f, t, -0.9f, t)
+                    line(canvas, 0.6f, t, 0.9f, t)
+                }
+            }
+
+            "ram" -> {
+                box(canvas, -0.7f, -0.55f, 0.7f, 0.55f, 0.1f)
+                for (t in listOf(-0.42f, -0.14f, 0.14f, 0.42f)) {
+                    line(canvas, t, -0.55f, t, -0.85f)
+                    line(canvas, t, 0.55f, t, 0.85f)
+                }
+                line(canvas, -0.7f, 0f, 0.7f, 0f)
+            }
+
+            "temp" -> {
+                box(canvas, -0.2f, -0.85f, 0.2f, 0.28f, 0.2f)
+                ring(canvas, 0f, 0.55f, 0.34f)
+                dot(canvas, 0f, 0.55f, 0.16f)
+                line(canvas, -0.02f, 0.15f, -0.02f, 0.35f)
+            }
+
+            "sprint" -> {
+                ring(canvas, 0f, 0.2f, 0.8f, 190f, 350f)
+                line(canvas, 0f, 0.2f, 0.42f, -0.3f)
+                dot(canvas, 0f, 0.2f, 0.1f)
+            }
+
+            "sneak" -> {
+                ring(canvas, 0f, -0.58f, 0.26f)
+                line(canvas, 0f, -0.3f, 0f, 0.26f)
+                line(canvas, -0.46f, -0.1f, 0.46f, -0.1f)
+                line(canvas, 0f, 0.26f, -0.3f, 0.84f)
+                line(canvas, 0f, 0.26f, 0.3f, 0.84f)
+            }
+
+            "waypoints", "freelook" -> {
+                if (id == "freelook") {
+                    ring(canvas, 0f, 0.72f, 1.2f, 180f, 360f)
+                    ring(canvas, 0f, -0.72f, 1.2f, 0f, 180f)
+                    dot(canvas, 0f, 0f, 0.26f)
+                } else {
+                    ring(canvas, 0f, 0f, 0.86f)
+                    poly(canvas, listOf(
+                        Pair(0.4f, -0.4f), Pair(0.12f, 0.12f), Pair(-0.4f, 0.4f), Pair(-0.12f, -0.12f),
+                    ))
+                    line(canvas, -0.12f, -0.12f, 0.4f, -0.4f)
+                }
+            }
+
+            "nick" -> {
+                line(canvas, -0.6f, -0.66f, 0.6f, -0.66f)
+                line(canvas, 0f, -0.66f, 0f, 0.34f)
+                line(canvas, -0.5f, 0.74f, 0.5f, 0.74f)
+            }
+
+            "hit_particles" -> {
+                line(canvas, -0.55f, 0f, 0.55f, 0f)
+                line(canvas, 0f, -0.55f, 0f, 0.55f)
+                line(canvas, -0.4f, -0.4f, -0.12f, -0.12f)
+                line(canvas, 0.4f, 0.4f, 0.12f, 0.12f)
+                line(canvas, 0.4f, -0.4f, 0.12f, -0.12f)
+                line(canvas, -0.4f, 0.4f, -0.12f, 0.12f)
+                dot(canvas, 0.62f, -0.62f, 0.1f)
+                dot(canvas, -0.62f, 0.62f, 0.1f)
+            }
+
+            "kill_sounds" -> {
+                poly(canvas, listOf(Pair(-0.85f, -0.3f), Pair(-0.4f, -0.3f), Pair(0.1f, -0.8f),
+                    Pair(0.1f, 0.8f), Pair(-0.4f, 0.3f), Pair(-0.85f, 0.3f)))
+                ring(canvas, 0.1f, 0f, 0.62f, 300f, 60f)
+                ring(canvas, 0.1f, 0f, 0.85f, 315f, 45f)
+            }
+
+            "motion_blur" -> {
+                ring(canvas, 0f, 0f, 0.55f)
+                ring(canvas, 0f, 0f, 0.82f, 130f, 230f)
+                line(canvas, 0.32f, -0.95f, 0.62f, -0.62f)
+                line(canvas, 0.95f, -0.3f, 0.62f, -0.05f)
+            }
+
+            "menu_blur" -> {
+                box(canvas, -0.85f, -0.8f, 0.45f, 0.2f, 0.2f)
+                box(canvas, -0.45f, -0.2f, 0.85f, 0.8f, 0.2f)
+            }
+
+            "hud" -> {
+                box(canvas, -0.95f, -0.72f, 0.95f, 0.44f, 0.24f)
+                line(canvas, -0.72f, -0.3f, -0.16f, -0.3f)
+                line(canvas, 0.2f, 0.16f, 0.66f, 0.16f)
+            }
+
+            "theme" -> {
+                ring(canvas, 0f, 0f, 0.9f, 63f, 369f)
+                ring(canvas, 0.72f, 0.55f, 0.4f, 135f, 300f)
+                dot(canvas, -0.45f, -0.35f, 0.15f)
+                dot(canvas, 0.05f, -0.55f, 0.15f)
+                dot(canvas, -0.5f, 0.25f, 0.15f)
+            }
+
+            "frame" -> {
+                ring(canvas, 0f, 0f, 0.86f)
+                line(canvas, 0f, 0f, 0f, -0.56f)
+                line(canvas, 0f, 0f, 0.4f, 0.2f)
+            }
+
+            "cps_extra" -> Unit
+
+            else -> {
+                for ((x, y) in listOf(Pair(-0.42f, -0.42f), Pair(0.42f, -0.42f), Pair(-0.42f, 0.42f), Pair(0.42f, 0.42f))) {
+                    box(canvas, x - 0.26f, y - 0.26f, x + 0.26f, y + 0.26f, 0.1f)
+                }
+            }
+        }
+    }
+
     private fun unit(canvas: Canvas, x: Float, y: Float) = Pair(
         12f + x * 8.6f,
         12f + y * 8.6f,
@@ -2492,6 +2842,11 @@ class LenixGlyphView(context: Context, private val kind: String) : View(context)
         paint.color = ink
         paint.strokeWidth = 1.25f
         solid.color = ink
+        if (kind.startsWith("mod:")) {
+            drawMod(canvas, kind.removePrefix("mod:"))
+            canvas.restore()
+            return
+        }
         when (kind) {
             // grade: três tiles e um anel, como o ícone de mods do makoclient
             "grid" -> {
