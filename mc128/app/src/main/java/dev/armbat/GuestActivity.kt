@@ -533,10 +533,8 @@ class GuestActivity : ComponentActivity() {
         /**
          * Opens the archive in an activity of its own.
          *
-         * A separate task is the whole point: the guest has to survive leaving
-         * the library and has to be reachable from recents and from the home
-         * screen. The task does not keep the library in it, so the back key
-         * leaves the game rather than returning to a library that is not there.
+         * A mesma tarefa do container: uma janela só no Android. O host ainda
+         * roda no processo :guest, que é o que mantém o mundo isolado.
          */
         fun start(context: Context, apkPath: String, label: String?, iconPath: String?) {
             // O componente do alias, não a classe: é o nome que a tarefa mostra.
@@ -545,7 +543,7 @@ class GuestActivity : ComponentActivity() {
                 .putExtra(EXTRA_ARCHIVE, apkPath)
                 .putExtra(EXTRA_LABEL, label)
                 .putExtra(EXTRA_ICON, iconPath)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // Sem NEW_TASK: o jogo entra na mesma tarefa/janela do container.
             context.startActivity(intent)
         }
     }

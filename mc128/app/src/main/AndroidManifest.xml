@@ -144,7 +144,6 @@
             android:name=".GuestActivity"
             android:exported="false"
             android:launchMode="singleTask"
-            android:taskAffinity="${applicationId}.guest"
             android:process=":guest"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.Armbat.Guest" />

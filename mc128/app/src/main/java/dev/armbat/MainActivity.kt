@@ -28,7 +28,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(bootScreen())
+        // Sem tela de boot: o jogo abre direto, sem "Iniciando Minecraft…".
         // The guest's task is restarted on its own after a process death; this
         // activity only exists to unpack and hand over once per process.
         if (savedInstanceState != null) {
@@ -45,27 +45,6 @@ class MainActivity : Activity() {
             }
             runOnUiThread { handOver(archive) }
         }, "mc128-unpack").start()
-    }
-
-    /** A black window with one line, which the game's own window replaces. */
-    private fun bootScreen(): FrameLayout {
-        val screen = FrameLayout(this)
-        screen.setBackgroundColor(LenixUi.backdrop)
-        val text = TextView(this).apply {
-            setTextColor(LenixUi.textPrimary)
-            textSize = 16f
-            gravity = Gravity.CENTER
-            text = "Iniciando Minecraft…"
-        }
-        screen.addView(
-            text,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER,
-            ),
-        )
-        return screen
     }
 
     /**
