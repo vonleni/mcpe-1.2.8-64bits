@@ -594,6 +594,12 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        // O editor é um filho do overlay e precisa receber o toque: sem isto o
+        // evento ia para o jogo e a tela do editor ficava morta.
+        if (editorRoot != null) {
+            super.dispatchTouchEvent(ev)
+            return true
+        }
         if (isPanelOpen) {
             // Tapping outside the panel closes it -- and the tap goes no further,
             // so closing the menu never presses a button in the game.
@@ -949,6 +955,12 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             buildModGrid()
             return
         }
+        if (tab == 1) {
+            content.removeAllViews()
+            content.addView(editorEntry())
+            hudTab()
+            return
+        }
         val query = searchQuery.trim().lowercase()
         val found = sectionsFor(tab).filter {
             query.isEmpty() || it.first.lowercase().contains(query)
@@ -962,6 +974,9 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
                 setPadding(dp(4f), dp(16f), 0, 0)
             })
             return
+        }
+        if (tab == 1 && query.isEmpty()) {
+            content.addView(editorEntry())
         }
         found.forEach { pair -> content.addView(sectionCard(pair.first, pair.second)) }
     }
@@ -1087,8 +1102,10 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
             isClickable = true
             setOnClickListener {
-                openMod = mod.id
-                buildContent()
+                if (mod.ready) setMod(mod.id, !on) else {
+                    openMod = mod.id
+                    buildContent()
+                }
             }
         }
         card.addView(LenixGlyphView(context, "mod:${mod.id}").apply {
@@ -1116,7 +1133,16 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             setPadding(0, dp(1f), 0, 0)
         })
         card.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        card.addView(modStatePill(mod.id, on, !mod.ready))
+        card.addView(FrameLayout(context).apply {
+            isClickable = true
+            setOnClickListener {
+                openMod = mod.id
+                buildContent()
+            }
+            addView(LenixGlyphView(context, "gear").apply {
+                ink = LenixUi.withAlpha(LenixUi.textMain, 150)
+            }, FrameLayout.LayoutParams(dp(15f), dp(15f), Gravity.CENTER))
+        }, LinearLayout.LayoutParams(dp(26f), dp(26f)).apply { leftMargin = dp(2f) })
         card.layoutParams = LinearLayout.LayoutParams(0, dp(58f), 1f)
         return card
     }
@@ -1317,7 +1343,18 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             setPadding(0, dp(1f), 0, 0)
         })
         head.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        head.addView(modStatePill(id, modEnabled(id), !mod.ready))
+        head.addView(TextView(context).apply {
+            val on = modEnabled(id)
+            text = if (on) "Ativo" else "Inativo"
+            setTextColor(if (on) LenixUi.textOnAccent else LenixUi.withAlpha(LenixUi.textMain, 190))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            background = rounded(if (on) accent() else LenixUi.withAlpha(LenixUi.textMain, 18), 6f)
+            setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+            isClickable = true
+            isEnabled = mod.ready
+            setOnClickListener { setMod(id, !on) }
+        })
         content.addView(head, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1620,40 +1657,37 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         return field
     }
 
-    /** Uma aba do topo: ícone fino e rótulo, com o aro de accent quando ativa. */
+    /** Uma aba da lateral: ícone e rótulo na mesma linha, estado ativo em accent. */
     private fun railItem(kind: String, label: String, active: Boolean, tap: () -> Unit): View {
         val icon = LenixGlyphView(context, kind).apply {
             ink = if (active) LenixUi.textPrimary else LenixUi.withAlpha(LenixUi.textMain, 150)
             ink2 = accent2()
         }
         val holder = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            if (active) {
-                background = rounded(LenixUi.withAlpha(accent(), 24), 7f)
-            }
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(9f), 0, dp(6f), 0)
+            if (active) background = rounded(LenixUi.withAlpha(accent(), 30), 7f)
             isClickable = true
             setOnClickListener { tap() }
-            addView(icon, LinearLayout.LayoutParams(dp(21f), dp(21f)))
+            addView(icon, LinearLayout.LayoutParams(dp(15f), dp(15f)))
             addView(TextView(context).apply {
                 text = label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
-                letterSpacing = 0.04f
-                setTextColor(if (active) LenixUi.textPrimary else LenixUi.withAlpha(LenixUi.textMain, 150))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+                letterSpacing = 0.02f
+                setTextColor(if (active) LenixUi.textPrimary else LenixUi.withAlpha(LenixUi.textMain, 165))
                 maxLines = 1
-                setPadding(0, dp(1f), 0, 0)
+                setPadding(dp(7f), 0, 0, 0)
             })
         }
-        val landscape = resources.configuration.orientation ==
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE
         holder.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(42f),
+            dp(36f),
         )
         return holder
     }
 
-    /** Gradiente da categoria ativa (`.rt.on`), com aro de accent. */
+/** Gradiente da categoria ativa (`.rt.on`), com aro de accent. */
     private fun railSkin(): android.graphics.drawable.GradientDrawable =
         android.graphics.drawable.GradientDrawable(
             android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
@@ -1670,7 +1704,10 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
      * leitura vira "onde está o assunto" e não "quantas linhas até achar".
      */
     private fun group(title: String, rows: List<View>): View {
-        collectingSections?.add(title to rows)
+        collectingSections?.let { collector ->
+            collector.add(title to rows)
+            return View(context)
+        }
         val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         column.addView(sectionLabel(title))
         rows.forEachIndexed { index, row ->
@@ -1780,6 +1817,408 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
                 update(config.copy(keysOpacity = it / 100f), rebuild = false)
             },
         )))
+    }
+
+    /** A porta do editor: uma linha grande no topo da aba HUD. */
+    private fun editorEntry(): View = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = rounded(LenixUi.withAlpha(accent(), 34), 10f)
+        setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+        isClickable = true
+        setOnClickListener { openHudEditor() }
+        addView(LenixGlyphView(context, "sliders").apply { ink = LenixUi.textPrimary }, LinearLayout.LayoutParams(dp(20f), dp(20f)))
+        val texts = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10f), 0, 0, 0) }
+        texts.addView(TextView(context).apply {
+            text = "Editor do HUD"
+            setTextColor(textMain)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+        texts.addView(TextView(context).apply {
+            text = "Mover, redimensionar e estilizar cada componente"
+            setTextColor(LenixUi.withAlpha(LenixUi.textMain, 170))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+            setPadding(0, dp(1f), 0, 0)
+        })
+        addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(LenixGlyphView(context, "chevron").apply { ink = LenixUi.withAlpha(LenixUi.textMain, 160) },
+            LinearLayout.LayoutParams(dp(14f), dp(14f)))
+    }.also { it.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14f) } }
+
+    private var editorRoot: FrameLayout? = null
+    private var editorPreview: LenixHudView? = null
+    private var editorPanel: LinearLayout? = null
+    private var editorSelected: String? = null
+
+    /** Abre o editor em tela cheia, com o HUD ao vivo sobre o jogo. */
+    private fun openHudEditor() {
+        if (editorRoot != null) {
+            return
+        }
+        if (isPanelOpen) {
+            setPanel(false)
+        }
+        // Sem foco o popup não recebe toque: o editor abria e a tela ficava morta.
+        runCatching {
+            popup.isFocusable = true
+            popup.update()
+        }
+        val root = FrameLayout(context).apply {
+            setBackgroundColor(LenixUi.panelDeep)
+        }
+        val preview = LenixHudView(context).apply {
+            elements = LenixHudSpec.load(config)
+            editMode = true
+            color = hudColor()
+            accent = this@LenixOverlay.accent()
+            showBackground = true
+            opacity = 1f
+            scale = config.hudScale.coerceIn(0.9f, 1.5f)
+            compact = config.hudCompact
+            setValues(
+                fps = 144,
+                frameMs = 6.9f,
+                extras = listOf("CPU 3.2 MS", "RAM 412 MB", "BAT 87%", "TEMP 38 C"),
+                health = 20f,
+                armor = 8,
+            )
+            repeat(40) { index -> pushFrame(6f + (index % 7)) }
+            onMoved = { list ->
+                saveEditorLayout(list)
+                rebuildEditorPanel()
+            }
+            onPick = { id ->
+                editorSelected = id
+                selected = id
+                rebuildEditorPanel()
+            }
+        }
+        root.addView(preview, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
+
+        val bar = FrameLayout(context).apply {
+            background = rounded(LenixUi.withAlpha(LenixUi.textMain, 16), 10f)
+            setPadding(dp(12f), 0, dp(6f), 0)
+        }
+        bar.addView(LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            setOnClickListener { closeHudEditor() }
+            addView(LenixGlyphView(context, "chevron").apply { ink = LenixUi.textPrimary },
+                LinearLayout.LayoutParams(dp(14f), dp(14f)))
+            addView(TextView(context).apply {
+                text = "Editor do HUD"
+                setTextColor(textMain)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                setPadding(dp(6f), 0, 0, 0)
+            })
+        }, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            Gravity.START or Gravity.CENTER_VERTICAL,
+        ))
+        bar.addView(TextView(context).apply {
+            text = "Concluir"
+            setTextColor(LenixUi.textOnAccent)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            background = rounded(accent(), 8f)
+            setPadding(dp(14f), dp(7f), dp(14f), dp(7f))
+            isClickable = true
+            setOnClickListener { closeHudEditor() }
+        }, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.END or Gravity.CENTER_VERTICAL,
+        ))
+        root.addView(bar, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(42f),
+            Gravity.BOTTOM,
+        ).apply {
+            leftMargin = dp(10f)
+            rightMargin = dp(10f)
+            bottomMargin = dp(10f)
+        })
+
+        val panel = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12f), dp(12f), dp(12f), dp(16f))
+            background = rounded(LenixUi.withAlpha(LenixUi.panelDeep, 250), 12f)
+        }
+        val scroll = ScrollView(context).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            addView(panel, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+        }
+        root.addView(scroll, FrameLayout.LayoutParams(dp(238f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END).apply {
+            topMargin = dp(10f)
+            bottomMargin = dp(62f)
+            rightMargin = dp(8f)
+        })
+
+        // Layout herdado do espaçamento antigo vem sobreposto: reempilha na abertura.
+        val stacked = preview.elements.filter { it.visible }.sortedBy { it.y }
+            .zipWithNext().any { (a, b) -> b.y - a.y < 0.045f }
+        if (stacked) {
+            var y = 0.03f
+            preview.elements.forEach { element ->
+                element.x = 0.02f
+                element.y = y
+                y += if (element.id == "graph") 0.13f else 0.075f
+            }
+            saveEditorLayout(preview.elements)
+        }
+        editorRoot = root
+        editorPreview = preview
+        editorPanel = panel
+        editorSelected = preview.elements.firstOrNull()?.id
+        preview.selected = editorSelected
+        addView(root, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.bringToFront()
+        rebuildEditorPanel()
+    }
+
+    private fun closeHudEditor() {
+        val root = editorRoot ?: return
+        (root.parent as? ViewGroup)?.removeView(root)
+        editorRoot = null
+        editorPreview = null
+        editorPanel = null
+        editorSelected = null
+        runCatching {
+            popup.isFocusable = false
+            popup.update()
+        }
+        applyHudStyle()
+        hud.selected = null
+        invalidate()
+    }
+
+    private fun saveEditorLayout(elements: List<HudElement>) {
+        update(config.copy(hudLayout = LenixHudSpec.format(elements)), rebuild = false)
+        hud.elements = elements
+        hud.invalidate()
+    }
+
+    /** A coluna da direita: lista dos componentes e os ajustes do selecionado. */
+    private fun rebuildEditorPanel() {
+        val panel = editorPanel ?: return
+        val preview = editorPreview ?: return
+        panel.removeAllViews()
+        panel.addView(TextView(context).apply {
+            text = "Toque num componente na tela ou na lista."
+            setTextColor(LenixUi.withAlpha(LenixUi.textMain, 140))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+            setPadding(0, 0, 0, dp(8f))
+        })
+        val actions = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(8f))
+        }
+        listOf("Organizar" to 1, "Padrão" to 2).forEach { (label, action) ->
+            actions.addView(TextView(context).apply {
+                text = label
+                setTextColor(LenixUi.withAlpha(LenixUi.textMain, 210))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                background = rounded(LenixUi.withAlpha(LenixUi.textMain, 14), 6f)
+                setPadding(dp(9f), dp(5f), dp(9f), dp(5f))
+                isClickable = true
+                setOnClickListener {
+                    if (action == 1) organizeElements(preview) else resetElements(preview)
+                }
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { rightMargin = dp(6f) })
+        }
+        panel.addView(actions)
+        panel.addView(TextView(context).apply {
+            text = "COMPONENTES"
+            setTextColor(LenixUi.withAlpha(LenixUi.textMain, 170))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
+            letterSpacing = 0.16f
+            setPadding(0, 0, 0, dp(6f))
+        })
+        val chipScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(0, 0, 0, dp(8f))
+        }
+        val chips = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        preview.elements.forEach { element ->
+            val on = element.id == editorSelected
+            chips.addView(TextView(context).apply {
+                text = LenixHudSpec.label(element.id)
+                setTextColor(
+                    if (on) LenixUi.textOnAccent
+                    else LenixUi.withAlpha(LenixUi.textMain, if (element.visible) 215 else 110),
+                )
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+                background = rounded(
+                    if (on) accent() else LenixUi.withAlpha(LenixUi.textMain, 10),
+                    7f,
+                )
+                setPadding(dp(9f), dp(5f), dp(9f), dp(5f))
+                isClickable = true
+                setOnClickListener {
+                    editorSelected = element.id
+                    preview.selected = element.id
+                    rebuildEditorPanel()
+                }
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { rightMargin = dp(5f) })
+        }
+        chipScroll.addView(chips)
+        panel.addView(chipScroll)
+        val element = preview.elements.firstOrNull { it.id == editorSelected } ?: return
+
+        panel.addView(View(context).apply {
+            setBackgroundColor(LenixUi.withAlpha(LenixUi.textMain, 18))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)).apply {
+            topMargin = dp(8f)
+            bottomMargin = dp(10f)
+        })
+        panel.addView(TextView(context).apply {
+            text = LenixHudSpec.label(element.id).uppercase()
+            setTextColor(accent())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+            letterSpacing = 0.12f
+            setPadding(0, 0, 0, dp(8f))
+        })
+        panel.addView(editorSlider("Escala", 60, 200, (element.scale * 100).roundToInt(), "%") { value ->
+            element.scale = value / 100f
+            saveEditorLayout(preview.elements)
+            preview.invalidate()
+        })
+        panel.addView(editorSlider("Opacidade", 20, 100, (element.opacity * 100).roundToInt(), "%") { value ->
+            element.opacity = value / 100f
+            saveEditorLayout(preview.elements)
+            preview.invalidate()
+        })
+        panel.addView(editorSlider("Brilho", 30, 100, (element.brightness * 100).roundToInt(), "%") { value ->
+            element.brightness = value / 100f
+            saveEditorLayout(preview.elements)
+            preview.invalidate()
+        })
+        panel.addView(TextView(context).apply {
+            text = "COR"
+            setTextColor(LenixUi.withAlpha(LenixUi.textMain, 170))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
+            letterSpacing = 0.16f
+            setPadding(0, dp(10f), 0, dp(6f))
+        })
+        val swatches = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        (intArrayOf(0, LenixUi.hudTextPrimary, LenixUi.okText, LenixUi.warnText, LenixUi.accentDefault)).forEach { tone ->
+            swatches.addView(View(context).apply {
+                background = rounded(
+                    if (tone == 0) LenixUi.withAlpha(LenixUi.textMain, 30) else tone,
+                    14f,
+                    if (element.color == tone) 2.5f else 0f,
+                    LenixUi.textPrimary,
+                )
+                isClickable = true
+                setOnClickListener {
+                    element.color = tone
+                    saveEditorLayout(preview.elements)
+                    preview.invalidate()
+                    rebuildEditorPanel()
+                }
+            }, LinearLayout.LayoutParams(dp(24f), dp(24f)).apply { rightMargin = dp(8f) })
+        }
+        panel.addView(swatches)
+        panel.addView(switchRow("Contorno", "Um traço escuro em volta do texto", element.outline) { on ->
+            element.outline = on
+            saveEditorLayout(preview.elements)
+            preview.invalidate()
+        })
+        panel.addView(switchRow("Rainbow", "A cor percorre o arco-íris", element.rainbow) { on ->
+            element.rainbow = on
+            saveEditorLayout(preview.elements)
+            preview.invalidate()
+        })
+        panel.addView(switchRow("Fundo", "Caixa atrás do componente", element.background) { on ->
+            element.background = on
+            saveEditorLayout(preview.elements)
+            preview.invalidate()
+        })
+        panel.addView(switchRow("Visível", "Aparece no HUD do jogo", element.visible) { on ->
+            element.visible = on
+            saveEditorLayout(preview.elements)
+            preview.invalidate()
+            rebuildEditorPanel()
+        })
+    }
+
+    /** Reempilha os componentes numa coluna legível, sem perder estilo nem visibilidade. */
+    private fun organizeElements(preview: LenixHudView) {
+        var y = 0.03f
+        preview.elements.forEach { element ->
+            element.x = 0.02f
+            element.y = y
+            y += if (element.id == "graph") 0.13f else 0.075f
+        }
+        preview.invalidate()
+        saveEditorLayout(preview.elements)
+        rebuildEditorPanel()
+    }
+
+    /** Volta o layout para o padrão de fábrica (as posições e os estilos). */
+    private fun resetElements(preview: LenixHudView) {
+        update(config.copy(hudLayout = ""), rebuild = false)
+        preview.elements = LenixHudSpec.load(config)
+        editorSelected = preview.elements.firstOrNull()?.id
+        preview.selected = editorSelected
+        saveEditorLayout(preview.elements)
+        rebuildEditorPanel()
+    }
+
+    /** Um slider do editor, com o valor à vista. */
+    private fun editorSlider(
+        label: String,
+        min: Int,
+        max: Int,
+        value: Int,
+        suffix: String,
+        onChange: (Int) -> Unit,
+    ): View {
+        val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(6f), 0, dp(2f))
+        }
+        header.addView(TextView(context).apply {
+            text = label
+            setTextColor(textMain)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val readoutView = TextView(context).apply {
+            text = "$value$suffix"
+            setTextColor(LenixUi.withAlpha(LenixUi.textMain, 170))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+        }
+        header.addView(readoutView)
+        column.addView(header)
+        val span = (max - min).coerceAtLeast(1)
+        column.addView(LenixSlider(context).apply {
+            accent = this@LenixOverlay.accent()
+            fraction = ((value - min).toFloat() / span).coerceIn(0f, 1f)
+            this.onChange = { f ->
+                readoutView.text = "${(min + f * span).roundToInt()}$suffix"
+            }
+            this.onCommit = { f -> onChange((min + f * span).roundToInt()) }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(24f)))
+        return column
     }
 
     private fun performanceTab() {

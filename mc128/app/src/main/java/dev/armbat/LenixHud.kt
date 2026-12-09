@@ -28,16 +28,25 @@ data class HudElement(
     var y: Float,
     var scale: Float = 1f,
     var visible: Boolean = true,
+    /** Cor própria; 0 usa a cor global do HUD. */
+    var color: Int = 0,
+    var outline: Boolean = false,
+    /** 1 = opacidade cheia; multiplica a opacidade global. */
+    var opacity: Float = 1f,
+    var rainbow: Boolean = false,
+    /** 1 = cor cheia; abaixo disso escurece o tom. */
+    var brightness: Float = 1f,
+    /** Caixa atrás do componente (quando o HUD tem fundo ligado). */
+    var background: Boolean = true,
 )
 
 /** Os leitores que existem, o rótulo de cada um e o formato salvo. */
 object LenixHudSpec {
 
-    /** Da esquerda para a direita do editor: marca, números e o gráfico. */
-    val IDS = arrayOf("watermark", "fps", "frame", "graph", "vida", "armadura", "extras")
+    /** Os componentes do HUD, na ordem em que o editor lista. */
+    val IDS = arrayOf("fps", "frame", "graph", "vida", "armadura", "extras")
 
     fun label(id: String): String = when (id) {
-        "watermark" -> "Marca"
         "fps" -> "FPS"
         "frame" -> "Tempo de quadro"
         "graph" -> "Gráfico"
@@ -54,7 +63,19 @@ object LenixHudSpec {
 
     fun format(elements: List<HudElement>): String =
         elements.joinToString(";") { element ->
-            "${element.id}:${element.x}:${element.y}:${element.scale}:${if (element.visible) 1 else 0}"
+            listOf(
+                element.id,
+                element.x,
+                element.y,
+                element.scale,
+                if (element.visible) 1 else 0,
+                element.color,
+                if (element.outline) 1 else 0,
+                element.opacity,
+                if (element.rainbow) 1 else 0,
+                element.brightness,
+                if (element.background) 1 else 0,
+            ).joinToString(":")
         }
 
     private fun parse(raw: String): List<HudElement> {
@@ -63,7 +84,7 @@ object LenixHudSpec {
         }
         val parsed = raw.split(";").mapNotNull { line ->
             val part = line.split(":")
-            if (part.size != 5) {
+            if (part.size < 5 || part.size > 11) {
                 return@mapNotNull null
             }
             val x = part[1].toFloatOrNull() ?: return@mapNotNull null
@@ -74,6 +95,12 @@ object LenixHudSpec {
                 y = y,
                 scale = part[3].toFloatOrNull() ?: 1f,
                 visible = part[4] == "1",
+                color = part.getOrNull(5)?.toIntOrNull() ?: 0,
+                outline = part.getOrNull(6) == "1",
+                opacity = part.getOrNull(7)?.toFloatOrNull() ?: 1f,
+                rainbow = part.getOrNull(8) == "1",
+                brightness = part.getOrNull(9)?.toFloatOrNull() ?: 1f,
+                background = part.getOrNull(10)?.let { it == "1" } ?: true,
             )
         }
         // Um id que não existe mais (ou um elemento novo) não pode quebrar o
@@ -95,13 +122,12 @@ object LenixHudSpec {
             return value
         }
         return listOf(
-            HudElement("watermark", baseX, next(0.042f)),
-            HudElement("fps", baseX, next(0.034f), visible = config.hudFps),
-            HudElement("frame", baseX, next(0.034f), visible = config.hudFrame),
-            HudElement("graph", baseX, next(0.062f), visible = config.hudGraph),
-            HudElement("vida", baseX, next(0.034f)),
-            HudElement("armadura", baseX, next(0.034f)),
-            HudElement("extras", baseX, next(0.034f), visible = extrasOn),
+            HudElement("fps", baseX, next(0.075f), visible = config.hudFps),
+            HudElement("frame", baseX, next(0.075f), visible = config.hudFrame),
+            HudElement("graph", baseX, next(0.13f), visible = config.hudGraph),
+            HudElement("vida", baseX, next(0.075f)),
+            HudElement("armadura", baseX, next(0.075f)),
+            HudElement("extras", baseX, next(0.075f), visible = extrasOn),
         )
     }
 }
@@ -120,6 +146,7 @@ class LenixHudView(context: Context) : View(context) {
     private var dragged: String? = null
     private var grabX = 0f
     private var grabY = 0f
+    private var moved = false
 
     var elements: List<HudElement> = emptyList()
         set(value) {
@@ -173,6 +200,16 @@ class LenixHudView(context: Context) : View(context) {
     /** Chamado ao soltar um elemento arrastado. */
     var onMoved: ((List<HudElement>) -> Unit)? = null
 
+    /** Chamado ao tocar num elemento sem arrastar (abre a configuração dele). */
+    var onPick: ((String) -> Unit)? = null
+
+    /** Qual elemento está selecionado no editor. */
+    var selected: String? = null
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     private var fps: Int? = null
     private var frameMs: Float? = null
     private var health = Float.NaN
@@ -203,7 +240,6 @@ class LenixHudView(context: Context) : View(context) {
     }
 
     private fun linesFor(id: String): List<String> = when (id) {
-        "watermark" -> listOf("LENIX ${Lenix.VERSION}")
         "fps" -> listOfNotNull(fps?.let { "$it FPS" })
         "frame" -> listOfNotNull(frameMs?.let { String.format("%.1f MS", it) })
         "vida" -> if (health.isNaN()) emptyList() else listOf("HP ${String.format("%.0f", health)}")
@@ -212,11 +248,34 @@ class LenixHudView(context: Context) : View(context) {
         else -> emptyList()
     }
 
+    /** A cor do texto: própria, arco-íris animado ou a global. */
+    private fun tintOf(element: HudElement): Int {
+        if (element.rainbow) {
+            val degrees = (System.currentTimeMillis() / 12L % 360L).toFloat()
+            return android.graphics.Color.HSVToColor(floatArrayOf(degrees, 0.72f, 1f))
+        }
+        val base = if (element.color != 0) element.color else color
+        val v = element.brightness.coerceIn(0.3f, 1f)
+        return android.graphics.Color.rgb(
+            (android.graphics.Color.red(base) * v).toInt().coerceIn(0, 255),
+            (android.graphics.Color.green(base) * v).toInt().coerceIn(0, 255),
+            (android.graphics.Color.blue(base) * v).toInt().coerceIn(0, 255),
+        )
+    }
+
+    /** Repinta sozinho enquanto houver arco-íris na tela. */
+    private fun tickRainbow() {
+        if (elements.any { it.rainbow && it.visible }) {
+            postInvalidateDelayed(40L)
+        }
+    }
+
     private fun sizeFor(element: HudElement): Float =
         11.5f * density * scale * element.scale.coerceIn(0.75f, 1.5f)
 
     override fun onDraw(canvas: Canvas) {
         bounds.clear()
+        tickRainbow()
         elements.forEach { element ->
             if (!element.visible) {
                 return@forEach
@@ -239,7 +298,9 @@ class LenixHudView(context: Context) : View(context) {
             return
         }
         text.textSize = sizeFor(element)
-        text.color = color
+        val tint = tintOf(element)
+        val alpha = (opacity.coerceIn(0.1f, 1f) * element.opacity.coerceIn(0.2f, 1f) * 255).toInt()
+        text.color = LenixUi.withAlpha(tint, alpha)
         text.setShadowLayer(2f, 0f, 1f, LenixUi.shadowSolid)
         val lineHeight = text.textSize * 1.25f
         val padding = 5f * density * scale
@@ -249,10 +310,10 @@ class LenixHudView(context: Context) : View(context) {
         val top = element.y * height
         val box = RectF(left, top, left + widest + padding * 2f, top + lines.size * lineHeight + padding)
         bounds[element.id] = box
-        if (showBackground) {
+        if (showBackground && element.background) {
             paint.color = LenixUi.withAlpha(
                 LenixUi.hudBackdrop,
-                (opacity.coerceIn(0.1f, 1f) * 255).toInt(),
+                (opacity.coerceIn(0.1f, 1f) * element.opacity.coerceIn(0.2f, 1f) * 255).toInt(),
             )
             canvas.drawRoundRect(box, 6f * density, 6f * density, paint)
             paint.style = Paint.Style.STROKE
@@ -262,6 +323,17 @@ class LenixHudView(context: Context) : View(context) {
             paint.style = Paint.Style.FILL
         }
         val baseline = top + padding + text.textSize
+        if (element.outline) {
+            val strokePaint = Paint(text).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.2f * density
+                color = LenixUi.shadowSolid
+                clearShadowLayer()
+            }
+            lines.forEachIndexed { index, line ->
+                canvas.drawText(line, left + padding, baseline + index * lineHeight, strokePaint)
+            }
+        }
         lines.forEachIndexed { index, line ->
             canvas.drawText(line, left + padding, baseline + index * lineHeight, text)
         }
@@ -276,10 +348,10 @@ class LenixHudView(context: Context) : View(context) {
             element.y * height + 26f * density * scale * element.scale,
         )
         bounds[element.id] = box
-        if (showBackground) {
+        if (showBackground && element.background) {
             paint.color = LenixUi.withAlpha(
                 LenixUi.hudBackdrop,
-                (opacity.coerceIn(0.1f, 1f) * 255).toInt(),
+                (opacity.coerceIn(0.1f, 1f) * element.opacity.coerceIn(0.2f, 1f) * 255).toInt(),
             )
             canvas.drawRoundRect(box, 6f * density, 6f * density, paint)
         }
@@ -292,7 +364,7 @@ class LenixHudView(context: Context) : View(context) {
         paint.strokeWidth = 1f
         canvas.drawLine(box.left, reference, box.right, reference, paint)
         val bar = box.width() / MAX_SAMPLES
-        paint.color = color
+        paint.color = tintOf(element)
         samples.forEachIndexed { index, value ->
             val top = box.bottom - (value / peak) * box.height()
             canvas.drawRect(
@@ -310,8 +382,9 @@ class LenixHudView(context: Context) : View(context) {
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 1f * density
         paint.pathEffect = DashPathEffect(floatArrayOf(6f * density, 4f * density), 0f)
-        paint.color = LenixUi.withAlpha(accent, 200)
-        bounds.values.forEach { box ->
+        bounds.forEach { (id, box) ->
+            paint.color = if (id == selected) accent else LenixUi.withAlpha(accent, 200)
+            paint.strokeWidth = if (id == selected) 2.5f * density else 1f * density
             canvas.drawRoundRect(box, 6f * density, 6f * density, paint)
         }
         paint.pathEffect = null
@@ -329,6 +402,8 @@ class LenixHudView(context: Context) : View(context) {
                 dragged = hit.key
                 grabX = event.x - hit.value.left
                 grabY = event.y - hit.value.top
+                moved = false
+                selected = hit.key
                 return true
             }
 
@@ -337,14 +412,16 @@ class LenixHudView(context: Context) : View(context) {
                 val element = elements.firstOrNull { it.id == id } ?: return false
                 element.x = ((event.x - grabX) / width.coerceAtLeast(1)).coerceIn(0f, 0.98f)
                 element.y = ((event.y - grabY) / height.coerceAtLeast(1)).coerceIn(0f, 0.98f)
+                moved = true
                 invalidate()
                 return true
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (dragged != null) {
+                    val id = dragged
                     dragged = null
-                    onMoved?.invoke(elements)
+                    if (moved) onMoved?.invoke(elements) else id?.let { onPick?.invoke(it) }
                     invalidate()
                 }
                 return true
