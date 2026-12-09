@@ -35,6 +35,8 @@ object Lenix {
         val accent: Int = 0,
         // Matiz do destaque (0..360), como o slider de cor do client.
         val hue: Int = 268,
+        /** Índice num gradiente do Glide; -1 usa o matiz livre. */
+        val accentPreset: Int = -1,
         // Janela: posição e tamanho em fração da tela; -1/0 = padrão.
         val panelX: Float = -1f,
         val panelY: Float = -1f,
@@ -152,6 +154,7 @@ object Lenix {
             overlay = prefs.getBoolean("overlay", defaults.overlay),
             accent = prefs.getInt("accent", defaults.accent),
             hue = prefs.getInt("hue", defaults.hue),
+            accentPreset = prefs.getInt("accent_preset", defaults.accentPreset),
             panelX = prefs.getFloat("panel_x", defaults.panelX),
             panelY = prefs.getFloat("panel_y", defaults.panelY),
             panelW = prefs.getFloat("panel_w", defaults.panelW),
@@ -217,6 +220,7 @@ object Lenix {
             putBoolean("overlay", config.overlay)
             putInt("accent", config.accent)
             putInt("hue", config.hue)
+            putInt("accent_preset", config.accentPreset)
             putFloat("panel_x", config.panelX)
             putFloat("panel_y", config.panelY)
             putFloat("panel_w", config.panelW)

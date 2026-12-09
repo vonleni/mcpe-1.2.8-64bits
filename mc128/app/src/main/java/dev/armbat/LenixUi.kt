@@ -15,6 +15,54 @@ import android.graphics.Color
  */
 object LenixUi {
 
+    /**
+     * Os gradientes de accent do Glide (`ColorManager`), cada um com dois tons.
+     *
+     * São trinta e oito paletas com nome, como "Amin", "Reef" ou "Sublime
+     * Vivid": o primeiro tom pinta o accent, o segundo o `accent2` e as
+     * sombras/glows do HUD.
+     */
+    val GRADIENTS: List<Pair<String, IntArray>> = listOf(
+        "Default" to intArrayOf(0xFFAAFFA9.toInt(), 0xFF11FFBD.toInt()),
+        "Evening Sunshine" to intArrayOf(0xFFB92B27.toInt(), 0xFF1565C0.toInt()),
+        "Light Orange" to intArrayOf(0xFFFFB75E.toInt(), 0xFFED8F03.toInt()),
+        "Reef" to intArrayOf(0xFF00D2FF.toInt(), 0xFF3A7BD5.toInt()),
+        "Amin" to intArrayOf(0xFF8E2DE2.toInt(), 0xFF4A00E0.toInt()),
+        "Magic" to intArrayOf(0xFF59C173.toInt(), 0xFF5D26C1.toInt()),
+        "Mango Pulp" to intArrayOf(0xFFF09819.toInt(), 0xFFEDDE5D.toInt()),
+        "Moon Purple" to intArrayOf(0xFF4E54C8.toInt(), 0xFF8F94FB.toInt()),
+        "Aqualicious" to intArrayOf(0xFF50C9C3.toInt(), 0xFF96DEDA.toInt()),
+        "Stripe" to intArrayOf(0xFF1FA2FF.toInt(), 0xFFA6FFCB.toInt()),
+        "Shifter" to intArrayOf(0xFFBC4E9C.toInt(), 0xFFF80759.toInt()),
+        "Quepal" to intArrayOf(0xFF11998E.toInt(), 0xFF38EF7D.toInt()),
+        "Orca" to intArrayOf(0xFF44A08D.toInt(), 0xFF093637.toInt()),
+        "Sublime Vivid" to intArrayOf(0xFFFC466B.toInt(), 0xFF3F5EFB.toInt()),
+        "Moon Asteroid" to intArrayOf(0xFF0F2027.toInt(), 0xFF2C5364.toInt()),
+        "Summer Dog" to intArrayOf(0xFFA8FF78.toInt(), 0xFF78FFD6.toInt()),
+        "Pink Flavour" to intArrayOf(0xFF800080.toInt(), 0xFFFFC0CB.toInt()),
+        "Sin City Red" to intArrayOf(0xFFED213A.toInt(), 0xFF93291E.toInt()),
+        "Timber" to intArrayOf(0xFFFC00FF.toInt(), 0xFF00DBDE.toInt()),
+        "Pinot Noir" to intArrayOf(0xFF4B6CB7.toInt(), 0xFF182848.toInt()),
+        "Dirty Fog" to intArrayOf(0xFFB993D6.toInt(), 0xFF8CA6DB.toInt()),
+        "Piglet" to intArrayOf(0xFFEE9CA7.toInt(), 0xFFFFDDE1.toInt()),
+        "Little Leaf" to intArrayOf(0xFF76B852.toInt(), 0xFF8DC26F.toInt()),
+        "Nelson" to intArrayOf(0xFFF2709C.toInt(), 0xFFFF9472.toInt()),
+        "Turquoise Flow" to intArrayOf(0xFF136A8A.toInt(), 0xFF267871.toInt()),
+        "Purplin" to intArrayOf(0xFF6A3093.toInt(), 0xFFA044FF.toInt()),
+        "Martini" to intArrayOf(0xFFFDFC47.toInt(), 0xFF24FE41.toInt()),
+        "SoundCloud" to intArrayOf(0xFFFE8C00.toInt(), 0xFFF83600.toInt()),
+        "Inbox" to intArrayOf(0xFF457FCA.toInt(), 0xFF5691C8.toInt()),
+        "Amethyst" to intArrayOf(0xFF9D50BB.toInt(), 0xFF6E48AA.toInt()),
+        "Blush" to intArrayOf(0xFFB24592.toInt(), 0xFFF15F79.toInt()),
+        "Mocha Rose" to intArrayOf(0xFFF5C2E7.toInt(), 0xFFF38BA8.toInt()),
+        "Muted Ocean" to intArrayOf(0xFF83A598.toInt(), 0xFF458588.toInt()),
+        "Algae" to intArrayOf(0xFF8EC07C.toInt(), 0xFF689D6A.toInt()),
+        "Greys" to intArrayOf(0xFF8C8C8C.toInt(), 0xFFBDBDBD.toInt()),
+        "Pandas" to intArrayOf(0xFFB6B6B6.toInt(), 0xFF363636.toInt()),
+        "Flame" to intArrayOf(0xFFE00707.toInt(), 0xFFE0AF0F.toInt()),
+    )
+
+
     // ---- destaque ---------------------------------------------------------
 
     /** Cores de destaque oferecidas em Aparência. */

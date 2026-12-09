@@ -280,6 +280,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     private fun applyHudStyle() {
         hud.color = hudColor()
         hud.accent = accent()
+        hud.accent2 = accent2()
         hud.showBackground = config.hudBackground
         hud.opacity = config.hudOpacity
         hud.scale = config.hudScale.coerceIn(0.75f, 1.5f)
@@ -1865,13 +1866,20 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             popup.update()
         }
         val root = FrameLayout(context).apply {
-            setBackgroundColor(LenixUi.panelDeep)
+            setBackgroundColor(LenixUi.withAlpha(LenixUi.hudBackdrop, 80))
+            isClickable = true
+            setOnClickListener {
+                editorSelected = null
+                editorPreview?.selected = null
+                rebuildEditorPanel()
+            }
         }
         val preview = LenixHudView(context).apply {
             elements = LenixHudSpec.load(config)
             editMode = true
             color = hudColor()
             accent = this@LenixOverlay.accent()
+            accent2 = this@LenixOverlay.accent2()
             showBackground = true
             opacity = 1f
             scale = config.hudScale.coerceIn(0.9f, 1.5f)
@@ -1937,32 +1945,35 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             Gravity.END or Gravity.CENTER_VERTICAL,
         ))
         root.addView(bar, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(42f),
-            Gravity.BOTTOM,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            dp(38f),
+            Gravity.BOTTOM or Gravity.END,
         ).apply {
-            leftMargin = dp(10f)
             rightMargin = dp(10f)
             bottomMargin = dp(10f)
         })
 
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12f), dp(12f), dp(12f), dp(16f))
-            background = rounded(LenixUi.withAlpha(LenixUi.panelDeep, 250), 12f)
+            setPadding(dp(14f), dp(12f), dp(14f), dp(14f))
         }
         val scroll = ScrollView(context).apply {
-            isFillViewport = true
             isVerticalScrollBarEnabled = false
+            background = rounded(LenixUi.panelDeep, 14f)
             addView(panel, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ))
+            visibility = GONE
         }
-        root.addView(scroll, FrameLayout.LayoutParams(dp(238f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END).apply {
-            topMargin = dp(10f)
-            bottomMargin = dp(62f)
+        root.addView(scroll, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(318f),
+            Gravity.BOTTOM,
+        ).apply {
+            leftMargin = dp(8f)
             rightMargin = dp(8f)
+            bottomMargin = dp(8f)
         })
 
         // Layout herdado do espaçamento antigo vem sobreposto: reempilha na abertura.
@@ -1980,8 +1991,8 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         editorRoot = root
         editorPreview = preview
         editorPanel = panel
-        editorSelected = preview.elements.firstOrNull()?.id
-        preview.selected = editorSelected
+        editorSelected = null
+        preview.selected = null
         addView(root, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.bringToFront()
         rebuildEditorPanel()
@@ -2014,24 +2025,32 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         val panel = editorPanel ?: return
         val preview = editorPreview ?: return
         panel.removeAllViews()
-        panel.addView(TextView(context).apply {
-            text = "Toque num componente na tela ou na lista."
-            setTextColor(LenixUi.withAlpha(LenixUi.textMain, 140))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
-            setPadding(0, 0, 0, dp(8f))
-        })
-        val actions = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, dp(8f))
+        val selected = preview.elements.firstOrNull { it.id == editorSelected }
+        if (selected == null) {
+            panel.visibility = GONE
+            return
         }
+        panel.visibility = VISIBLE
+        val head = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(4f))
+        }
+        head.addView(TextView(context).apply {
+            text = LenixHudSpec.label(selected.id).uppercase()
+            setTextColor(accent())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            letterSpacing = 0.12f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         listOf("Organizar" to 1, "Padrão" to 2).forEach { (label, action) ->
-            actions.addView(TextView(context).apply {
+            head.addView(TextView(context).apply {
                 text = label
                 setTextColor(LenixUi.withAlpha(LenixUi.textMain, 210))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 background = rounded(LenixUi.withAlpha(LenixUi.textMain, 14), 6f)
-                setPadding(dp(9f), dp(5f), dp(9f), dp(5f))
+                setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
                 isClickable = true
                 setOnClickListener {
                     if (action == 1) organizeElements(preview) else resetElements(preview)
@@ -2039,16 +2058,20 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             }, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { rightMargin = dp(6f) })
+            ).apply { rightMargin = dp(5f) })
         }
-        panel.addView(actions)
-        panel.addView(TextView(context).apply {
-            text = "COMPONENTES"
-            setTextColor(LenixUi.withAlpha(LenixUi.textMain, 170))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
-            letterSpacing = 0.16f
-            setPadding(0, 0, 0, dp(6f))
-        })
+        head.addView(FrameLayout(context).apply {
+            isClickable = true
+            setOnClickListener {
+                editorSelected = null
+                preview.selected = null
+                rebuildEditorPanel()
+            }
+            addView(LenixGlyphView(context, "close").apply {
+                ink = LenixUi.withAlpha(LenixUi.textMain, 190)
+            }, FrameLayout.LayoutParams(dp(12f), dp(12f), Gravity.CENTER))
+        }, LinearLayout.LayoutParams(dp(24f), dp(24f)))
+        panel.addView(head)
         val chipScroll = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             setPadding(0, 0, 0, dp(8f))
@@ -2089,12 +2112,11 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             topMargin = dp(8f)
             bottomMargin = dp(10f)
         })
-        panel.addView(TextView(context).apply {
-            text = LenixHudSpec.label(element.id).uppercase()
-            setTextColor(accent())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
-            letterSpacing = 0.12f
-            setPadding(0, 0, 0, dp(8f))
+        panel.addView(View(context).apply {
+            setBackgroundColor(LenixUi.withAlpha(LenixUi.textMain, 16))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)).apply {
+            topMargin = dp(8f)
+            bottomMargin = dp(10f)
         })
         panel.addView(editorSlider("Escala", 60, 200, (element.scale * 100).roundToInt(), "%") { value ->
             element.scale = value / 100f
@@ -2137,6 +2159,48 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             }, LinearLayout.LayoutParams(dp(24f), dp(24f)).apply { rightMargin = dp(8f) })
         }
         panel.addView(swatches)
+        panel.addView(editorSlider("Matiz", 0, 360, 0, "°") { value ->
+            element.color = android.graphics.Color.HSVToColor(floatArrayOf(value.toFloat(), 0.8f, 1f))
+            saveEditorLayout(preview.elements)
+            preview.invalidate()
+        })
+        panel.addView(TextView(context).apply {
+            text = "ESTILO"
+            setTextColor(LenixUi.withAlpha(LenixUi.textMain, 170))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
+            letterSpacing = 0.16f
+            setPadding(0, dp(8f), 0, dp(6f))
+        })
+        val styleScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(0, 0, 0, dp(4f))
+        }
+        val styleChips = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        HudStyle.entries.forEach { hudStyle ->
+            val on = element.style == hudStyle.ordinal
+            styleChips.addView(TextView(context).apply {
+                text = hudStyle.label
+                setTextColor(if (on) LenixUi.textOnAccent else LenixUi.withAlpha(LenixUi.textMain, 200))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+                background = rounded(
+                    if (on) accent() else LenixUi.withAlpha(LenixUi.textMain, 10),
+                    7f,
+                )
+                setPadding(dp(9f), dp(5f), dp(9f), dp(5f))
+                isClickable = true
+                setOnClickListener {
+                    element.style = hudStyle.ordinal
+                    saveEditorLayout(preview.elements)
+                    preview.invalidate()
+                    rebuildEditorPanel()
+                }
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { rightMargin = dp(5f) })
+        }
+        styleScroll.addView(styleChips)
+        panel.addView(styleScroll)
         panel.addView(switchRow("Contorno", "Um traço escuro em volta do texto", element.outline) { on ->
             element.outline = on
             saveEditorLayout(preview.elements)
@@ -2337,6 +2401,58 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         content.addView(subtitle("O readout de teclas da aba HUD mostra o que o jogo está recebendo."))
     }
 
+    /**
+     * O seletor de gradientes do Glide: uma tira de amostras de dois tons.
+     *
+     * Tocar escolhe o par de cores do accent; "Matiz livre" volta para o
+     * controle de matiz da aba Aparência.
+     */
+    private fun accentPresetRow(): View {
+        val scroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8f) }
+        }
+        val track = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        val free = config.accentPreset < 0
+        track.addView(TextView(context).apply {
+            text = "Livre"
+            setTextColor(if (free) LenixUi.textOnAccent else LenixUi.withAlpha(LenixUi.textMain, 200))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+            gravity = Gravity.CENTER
+            background = rounded(if (free) accent() else LenixUi.withAlpha(LenixUi.textMain, 12), 8f)
+            setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
+            isClickable = true
+            setOnClickListener { update(config.copy(accentPreset = -1)) }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { rightMargin = dp(6f) })
+        LenixUi.GRADIENTS.forEachIndexed { index, gradient ->
+            val on = config.accentPreset == index
+            track.addView(FrameLayout(context).apply {
+                background = rounded(
+                    LenixUi.withAlpha(LenixUi.textMain, 14),
+                    15f,
+                    if (on) 2.5f else 0f,
+                    LenixUi.textPrimary,
+                )
+                addView(View(context).apply {
+                    background = android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(gradient.second[0], gradient.second[1]),
+                    ).apply { cornerRadius = dp(13f).toFloat() }
+                }, FrameLayout.LayoutParams(dp(26f), dp(26f), Gravity.CENTER))
+                isClickable = true
+                setOnClickListener { update(config.copy(accentPreset = index)) }
+            }, LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { rightMargin = dp(5f) })
+        }
+        scroll.addView(track)
+        return scroll
+    }
+
     /** As quatro paletas, em duas linhas de dois. */
     private fun themeRow(): View {
         val grid = LinearLayout(context).apply {
@@ -2381,6 +2497,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         content.addView(group("Tema", listOf(themeRow())))
 
         content.addView(group("Marca", listOf(
+            accentPresetRow(),
             accentRow(),
             choiceRow("Lado do painel", arrayOf("Direita", "Esquerda"), config.panelSide) {
                 update(config.copy(panelSide = it))

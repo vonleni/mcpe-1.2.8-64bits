@@ -3,8 +3,11 @@ package dev.armbat
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
@@ -38,7 +41,35 @@ data class HudElement(
     var brightness: Float = 1f,
     /** Caixa atrás do componente (quando o HUD tem fundo ligado). */
     var background: Boolean = true,
+    /** Estilo do fundo, na lista de [HudStyle] (o mesmo repertório do Glide). */
+    var style: Int = 0,
 )
+
+/**
+ * Os estilos de fundo do HUD, portados do `HUDMod.drawBackground` do Glide.
+ *
+ * Lá são treze combinações de preenchimento, gradiente, contorno e sombra;
+ * aqui cada componente escolhe o seu, então dá para ter um widget "Outline" e
+ * outro "Glow" na mesma tela -- o Glide só tinha o estilo global.
+ */
+enum class HudStyle(val label: String) {
+    Normal("Normal"),
+    Glow("Glow"),
+    Vanilla("Vanilla"),
+    Outline("Outline"),
+    Shadow("Sombra"),
+    Dark("Escuro"),
+    Light("Claro"),
+    Rect("Reto"),
+    Modern("Moderno"),
+    Gradient("Gradiente"),
+    Text("Texto"),
+    ;
+
+    companion object {
+        fun of(index: Int): HudStyle = entries.getOrElse(index) { Normal }
+    }
+}
 
 /** Os leitores que existem, o rótulo de cada um e o formato salvo. */
 object LenixHudSpec {
@@ -75,6 +106,7 @@ object LenixHudSpec {
                 if (element.rainbow) 1 else 0,
                 element.brightness,
                 if (element.background) 1 else 0,
+                element.style,
             ).joinToString(":")
         }
 
@@ -84,7 +116,7 @@ object LenixHudSpec {
         }
         val parsed = raw.split(";").mapNotNull { line ->
             val part = line.split(":")
-            if (part.size < 5 || part.size > 11) {
+            if (part.size < 5 || part.size > 12) {
                 return@mapNotNull null
             }
             val x = part[1].toFloatOrNull() ?: return@mapNotNull null
@@ -101,6 +133,7 @@ object LenixHudSpec {
                 rainbow = part.getOrNull(8) == "1",
                 brightness = part.getOrNull(9)?.toFloatOrNull() ?: 1f,
                 background = part.getOrNull(10)?.let { it == "1" } ?: true,
+                style = part.getOrNull(11)?.toIntOrNull() ?: 0,
             )
         }
         // Um id que não existe mais (ou um elemento novo) não pode quebrar o
@@ -161,6 +194,13 @@ class LenixHudView(context: Context) : View(context) {
         }
 
     var accent: Int = LenixUi.accentDefault
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    /** Segundo tom do gradiente do accent (o `--ac2` do painel). */
+    var accent2: Int = LenixUi.accentDefault
         set(value) {
             field = value
             invalidate()
@@ -254,13 +294,126 @@ class LenixHudView(context: Context) : View(context) {
             val degrees = (System.currentTimeMillis() / 12L % 360L).toFloat()
             return android.graphics.Color.HSVToColor(floatArrayOf(degrees, 0.72f, 1f))
         }
-        val base = if (element.color != 0) element.color else color
+        val base = when {
+            element.color != 0 -> element.color
+            HudStyle.of(element.style) == HudStyle.Light -> LenixUi.shadowSolid
+            else -> color
+        }
         val v = element.brightness.coerceIn(0.3f, 1f)
         return android.graphics.Color.rgb(
             (android.graphics.Color.red(base) * v).toInt().coerceIn(0, 255),
             (android.graphics.Color.green(base) * v).toInt().coerceIn(0, 255),
             (android.graphics.Color.blue(base) * v).toInt().coerceIn(0, 255),
         )
+    }
+
+    /**
+     * O fundo do componente em qualquer dos estilos do Glide.
+     *
+     * Gradiente, glow, contorno, sombra, escuro, claro, reto e moderno saem
+     * todos do mesmo Canvas: nada de view por widget.
+     */
+    private fun drawHudStyle(canvas: Canvas, element: HudElement, box: RectF) {
+        val alpha = (opacity.coerceIn(0.1f, 1f) * element.opacity.coerceIn(0.2f, 1f) * 255).toInt()
+        val radius = 6f * density
+        val tone = tintOf(element)
+        paint.style = Paint.Style.FILL
+        paint.strokeWidth = 0f
+        paint.shader = null
+        when (HudStyle.of(element.style)) {
+            HudStyle.Normal -> {
+                paint.shader = LinearGradient(
+                    box.left, box.top, box.right, box.top,
+                    LenixUi.withAlpha(tone, alpha), LenixUi.withAlpha(accent2, alpha),
+                    Shader.TileMode.CLAMP,
+                )
+                canvas.drawRoundRect(box, radius, radius, paint)
+                paint.shader = null
+            }
+
+            HudStyle.Glow -> {
+                val halo = RectF(
+                    box.left - 6f * density, box.top - 6f * density,
+                    box.right + 6f * density, box.bottom + 6f * density,
+                )
+                paint.shader = RadialGradient(
+                    box.centerX(), box.centerY(), halo.width() * 0.72f,
+                    LenixUi.withAlpha(tone, (alpha * 0.6f).toInt()),
+                    LenixUi.withAlpha(tone, 0),
+                    Shader.TileMode.CLAMP,
+                )
+                canvas.drawRoundRect(halo, radius * 1.8f, radius * 1.8f, paint)
+                paint.shader = null
+                paint.color = LenixUi.withAlpha(LenixUi.shadowSolid, (alpha * 0.72f).toInt())
+                canvas.drawRoundRect(box, radius, radius, paint)
+            }
+
+            HudStyle.Vanilla -> {
+                paint.color = LenixUi.withAlpha(LenixUi.shadowSolid, (alpha * 0.62f).toInt())
+                canvas.drawRoundRect(box, radius, radius, paint)
+            }
+
+            HudStyle.Outline -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1.5f * density
+                paint.shader = LinearGradient(
+                    box.left, box.top, box.right, box.bottom,
+                    LenixUi.withAlpha(tone, alpha), LenixUi.withAlpha(accent2, alpha),
+                    Shader.TileMode.CLAMP,
+                )
+                canvas.drawRoundRect(box, radius, radius, paint)
+                paint.shader = null
+                paint.style = Paint.Style.FILL
+            }
+
+            HudStyle.Shadow -> {
+                val drop = RectF(
+                    box.left + 2f * density, box.top + 3f * density,
+                    box.right + 2f * density, box.bottom + 3f * density,
+                )
+                paint.color = LenixUi.withAlpha(LenixUi.shadowSolid, (alpha * 0.55f).toInt())
+                canvas.drawRoundRect(drop, radius, radius, paint)
+                paint.color = LenixUi.withAlpha(LenixUi.hudBackdrop, alpha)
+                canvas.drawRoundRect(box, radius, radius, paint)
+            }
+
+            HudStyle.Dark -> {
+                paint.color = LenixUi.withAlpha(LenixUi.shadowSolid, alpha)
+                canvas.drawRoundRect(box, radius, radius, paint)
+            }
+
+            HudStyle.Light -> {
+                paint.color = LenixUi.withAlpha(LenixUi.hudTextPrimary, alpha)
+                canvas.drawRoundRect(box, radius, radius, paint)
+            }
+
+            HudStyle.Rect -> {
+                paint.color = LenixUi.withAlpha(LenixUi.shadowSolid, (alpha * 0.78f).toInt())
+                canvas.drawRect(box, paint)
+            }
+
+            HudStyle.Modern -> {
+                paint.color = LenixUi.withAlpha(LenixUi.shadowSolid, (alpha * 0.5f).toInt())
+                canvas.drawRoundRect(box, radius, radius, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 0.8f * density
+                paint.color = LenixUi.withAlpha(LenixUi.hudTextPrimary, (alpha * 0.5f).toInt())
+                canvas.drawRoundRect(box, radius, radius, paint)
+                paint.style = Paint.Style.FILL
+            }
+
+            HudStyle.Gradient -> {
+                paint.shader = LinearGradient(
+                    box.left, box.top, box.left, box.bottom,
+                    LenixUi.withAlpha(tone, alpha), LenixUi.withAlpha(accent2, (alpha * 0.6f).toInt()),
+                    Shader.TileMode.CLAMP,
+                )
+                canvas.drawRoundRect(box, radius, radius, paint)
+                paint.shader = null
+            }
+
+            HudStyle.Text -> Unit
+        }
     }
 
     /** Repinta sozinho enquanto houver arco-íris na tela. */
@@ -311,16 +464,7 @@ class LenixHudView(context: Context) : View(context) {
         val box = RectF(left, top, left + widest + padding * 2f, top + lines.size * lineHeight + padding)
         bounds[element.id] = box
         if (showBackground && element.background) {
-            paint.color = LenixUi.withAlpha(
-                LenixUi.hudBackdrop,
-                (opacity.coerceIn(0.1f, 1f) * element.opacity.coerceIn(0.2f, 1f) * 255).toInt(),
-            )
-            canvas.drawRoundRect(box, 6f * density, 6f * density, paint)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 1f * density
-            paint.color = LenixUi.withAlpha(accent, 90)
-            canvas.drawRoundRect(box, 6f * density, 6f * density, paint)
-            paint.style = Paint.Style.FILL
+            drawHudStyle(canvas, element, box)
         }
         val baseline = top + padding + text.textSize
         if (element.outline) {

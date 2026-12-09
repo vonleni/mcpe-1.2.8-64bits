@@ -26,12 +26,17 @@ object LenixTheme {
     /** Fundo do cartão de apresentação, tingido pelo destaque. */
     fun heroFill(accent: Int): Int = LenixUi.withAlpha(accent, 40)
 
-    /** O destaque escolhido em Aparência. */
-    fun accent(config: Lenix.Config): Int = LenixUi.hsl(config.hue.coerceIn(0, 360))
+    /** O gradiente escolhido; -1 significa "matiz livre". */
+    private fun gradient(config: Lenix.Config): IntArray? =
+        LenixUi.GRADIENTS.getOrNull(config.accentPreset)?.second
 
-    /** O segundo tom do gradiente (matiz + 35), como o `--ac2` da simulação. */
+    /** O destaque escolhido em Aparência (gradiente do Glide ou matiz livre). */
+    fun accent(config: Lenix.Config): Int =
+        gradient(config)?.get(0) ?: LenixUi.hsl(config.hue.coerceIn(0, 360))
+
+    /** O segundo tom do gradiente; matiz + 35 quando é matiz livre. */
     fun accent2(config: Lenix.Config): Int =
-        LenixUi.hsl((config.hue.coerceIn(0, 360) + 35) % 360)
+        gradient(config)?.get(1) ?: LenixUi.hsl((config.hue.coerceIn(0, 360) + 35) % 360)
 
     /** Raio da janela: 0 retos, 1 médios, 2 suaves. */
     fun radius(config: Lenix.Config): Float = when (config.panelRadius) {
