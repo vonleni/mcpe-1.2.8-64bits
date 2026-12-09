@@ -9,8 +9,9 @@ import android.graphics.Color
  * `ColorTokensTest`, que falha a build quando um `0xFF…`, `Color.rgb`,
  * `Color.argb` ou `Color.WHITE` aparece fora daqui (arte do launcher à parte).
  *
- * Os valores abaixo são exatamente os que a interface já usava: esta etapa troca
- * a origem, não o desenho. O redesenho em si é `docs/PLAN-LENIX-UI.md`.
+ * As cores neutras vêm de uma [LenixPalette]; o que não muda de tema -- o HUD
+ * que fica **sobre o jogo** -- é global e mora no fim do arquivo. O destaque é
+ * escolhido pelo jogador e tinge bordas e cartões por `LenixTheme`.
  */
 object LenixUi {
 
@@ -31,22 +32,106 @@ object LenixUi {
     /** Destaque padrão; é o valor que a mira e o HUD comparam. */
     val accentDefault: Int = ACCENTS[0]
 
-    // ---- neutros ----------------------------------------------------------
+    // ---- tema -------------------------------------------------------------
+
+    val THEME_NAMES = arrayOf("Obsidiana", "Grafite", "Papel", "Neon")
+
+    /** Paletas disponíveis, na ordem de [THEME_NAMES]. */
+    private val PALETTES = arrayOf(Obsidiana, Grafite, Papel, Neon)
+
+    /** Paleta ativa; trocada por `LenixTheme.applyTheme`. */
+    var palette: LenixPalette = Obsidiana
+        private set
+
+    /** Aplica a paleta pelo índice salvo na configuração. */
+    fun useTheme(index: Int) {
+        palette = PALETTES[index.coerceIn(0, PALETTES.size - 1)]
+    }
+
+    fun themeName(index: Int): String = THEME_NAMES[index.coerceIn(0, THEME_NAMES.size - 1)]
+
+    // ---- neutros da paleta ------------------------------------------------
 
     /** Fundo da folha do painel. */
-    val panel: Int = 0xFF0B0910.toInt()
+    val panel: Int get() = palette.panel
 
     /** Fundo profundo, base do painel com a opacidade escolhida. */
-    val panelDeep: Int = 0xFF120A26.toInt()
+    val panelDeep: Int get() = palette.panelDeep
 
     /** Fundo de cartão e campo. */
-    val card: Int = 0xFF16121E.toInt()
+    val card: Int get() = palette.card
+
+    /** Borda de cartão sobre o painel. */
+    val cardLine: Int get() = palette.cardLine
+
+    /** Preenchimento do cartão de grupo. */
+    val cardFill: Int get() = palette.cardFill
+
+    /** Preenchimento de chip e de aba inativa. */
+    val fillGhost: Int get() = palette.fillGhost
+
+    /** Preenchimento de chip ligado. */
+    val fillLive: Int get() = palette.fillLive
+
+    /** Preenchimento de botão neutro (fechar, seção). */
+    val fillFaint: Int get() = palette.fillFaint
+
+    /** Borda de amostra de cor em repouso. */
+    val swatchLine: Int get() = palette.swatchLine
+
+    /** Borda de amostra de cor selecionável. */
+    val swatchLineOn: Int get() = palette.swatchLineOn
+
+    /** Texto principal do painel. */
+    val textMain: Int get() = palette.textMain
+
+    /** Texto de apoio, descrição de linha. */
+    val textMuted: Int get() = palette.textMuted
+
+    /** Texto de apoio mais claro (rodapés, amostras). */
+    val textSoft: Int get() = palette.textSoft
+
+    /** Texto de maior contraste dentro do painel. */
+    val textPrimary: Int get() = palette.textPrimary
+
+    /** Texto sobre o destaque. */
+    val textOnAccent: Int get() = palette.textOnAccent
+
+    /** Título dentro do cartão de apresentação. */
+    val heroTitle: Int get() = palette.heroTitle
+
+    /** Texto de destaque dentro do cartão de apresentação. */
+    val heroText: Int get() = palette.heroText
+
+    /** Texto de apoio dentro do cartão de apresentação. */
+    val heroTextDim: Int get() = palette.heroTextDim
+
+    /** Dica do rodapé do cartão de apresentação. */
+    val heroHint: Int get() = palette.heroHint
+
+    /** Borda de chip ao vivo. */
+    val okLine: Int get() = palette.okLine
+
+    // ---- globais (não mudam de tema) --------------------------------------
+
+    /**
+     * O HUD fica **sobre o jogo**, não sobre o painel: o texto e o fundo dele
+     * são os mesmos em qualquer tema, senão o Papel deixaria o HUD ilegível
+     * num mundo escuro.
+     */
+    val hudTextPrimary: Int = Color.WHITE
 
     /** Fundo do HUD e das teclas sobre o jogo. */
     val hudBackdrop: Int = 0xFF06040E.toInt()
 
     /** Fundo de tecla solta (um tom acima do HUD). */
     val keyIdle: Int = 0xFF0C0A16.toInt()
+
+    /** Linha de referência do gráfico e borda de tecla. */
+    val hudLine: Int = Color.argb(70, 255, 255, 255)
+
+    /** Borda clara sobre o destaque. */
+    val onAccentBorder: Int = Color.argb(200, 255, 255, 255)
 
     /** Sombra suave do contorno da mira. */
     val shadow: Int = Color.argb(200, 0, 0, 0)
@@ -57,88 +142,14 @@ object LenixUi {
     /** Véu preto atrás do jogo (barra de sistema, tela de erro). */
     val backdrop: Int = Color.BLACK
 
-    // ---- texto ------------------------------------------------------------
-
-    /** Texto principal do painel. */
-    val textMain: Int = 0xFFF0ECFA.toInt()
-
-    /** Texto de apoio, descrição de linha. */
-    val textMuted: Int = Color.argb(150, 205, 195, 225)
-
-    /** Texto de apoio mais claro (rodapés, amostras). */
-    val textSoft: Int = Color.argb(170, 232, 221, 255)
-
-    /** Texto sobre o destaque. */
-    val textOnAccent: Int = Color.WHITE
-
-    /** Texto branco puro, onde o HUD precisa do maior contraste. */
-    val textPrimary: Int = Color.WHITE
-
     /** Dourado do carregamento do container. */
     val gold: Int = 0xFFD8A657.toInt()
-
-    // ---- traços e preenchimentos -----------------------------------------
-
-    /** Borda de cartão sobre o painel. */
-    val cardLine: Int = Color.argb(28, 255, 255, 255)
-
-    /** Preenchimento do cartão de grupo. */
-    val cardFill: Int = Color.argb(16, 255, 255, 255)
-
-    /** Preenchimento de chip e de aba inativa. */
-    val fillGhost: Int = Color.argb(14, 255, 255, 255)
-
-    /** Preenchimento de chip ligado. */
-    val fillLive: Int = Color.argb(26, 255, 255, 255)
-
-    /** Preenchimento de botão neutro (fechar, seção). */
-    val fillFaint: Int = Color.argb(18, 255, 255, 255)
-
-    /** Linha de referência do gráfico e borda de tecla. */
-    val hudLine: Int = Color.argb(70, 255, 255, 255)
-
-    /** Borda de amostra de cor em repouso. */
-    val swatchLine: Int = Color.argb(60, 255, 255, 255)
-
-    /** Borda de amostra de cor selecionável. */
-    val swatchLineOn: Int = Color.argb(70, 255, 255, 255)
-
-    /** Borda clara sobre o destaque. */
-    val onAccentBorder: Int = Color.argb(200, 255, 255, 255)
-
-    // ---- destaque aplicado ------------------------------------------------
-
-    /** Borda de cartão tingida pelo destaque. */
-    val accentEdge: Int = Color.argb(26, 168, 85, 247)
-
-    /** Divisor entre linhas do cartão. */
-    val divider: Int = Color.argb(28, 168, 85, 247)
-
-    /** Fundo do cartão de apresentação (o "hero" do painel). */
-    val heroFill: Int = Color.argb(40, 168, 85, 247)
-
-    /** Título dentro do cartão de apresentação. */
-    val heroTitle: Int = 0xFFF5F3FF.toInt()
-
-    /** Texto de destaque dentro do cartão de apresentação. */
-    val heroText: Int = Color.argb(215, 216, 180, 254)
-
-    /** Texto de apoio dentro do cartão de apresentação. */
-    val heroTextDim: Int = Color.argb(155, 196, 181, 253)
-
-    /** Dica do rodapé do cartão de apresentação. */
-    val heroHint: Int = Color.argb(145, 196, 181, 253)
-
-    // ---- estado -----------------------------------------------------------
 
     /** Verde de valor lido com sucesso. */
     val okText: Int = 0xFF4ADE80.toInt()
 
     /** Verde de status ao vivo (chips, sonda armada). */
     val okSoft: Int = 0xFF86EFAC.toInt()
-
-    /** Borda de chip ao vivo. */
-    val okLine: Int = Color.argb(70, 134, 239, 172)
 
     /** Âmbar de atenção. */
     val warnText: Int = 0xFFFBBF24.toInt()
@@ -183,3 +194,123 @@ object LenixUi {
     fun withAlpha(color: Int, alpha: Int): Int =
         Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
 }
+
+/** Um conjunto de tons neutros e de texto. O destaque fica fora: é do jogador. */
+data class LenixPalette(
+    val panel: Int,
+    val panelDeep: Int,
+    val card: Int,
+    val cardLine: Int,
+    val cardFill: Int,
+    val fillGhost: Int,
+    val fillLive: Int,
+    val fillFaint: Int,
+    val swatchLine: Int,
+    val swatchLineOn: Int,
+    val textMain: Int,
+    val textMuted: Int,
+    val textSoft: Int,
+    val textPrimary: Int,
+    val textOnAccent: Int,
+    val heroTitle: Int,
+    val heroText: Int,
+    val heroTextDim: Int,
+    val heroHint: Int,
+    val okLine: Int,
+)
+
+/** Obsidiana: o escuro com veio roxo que o client já usava. É o padrão. */
+private val Obsidiana = LenixPalette(
+    panel = 0xFF0B0910.toInt(),
+    panelDeep = 0xFF120A26.toInt(),
+    card = 0xFF16121E.toInt(),
+    cardLine = Color.argb(28, 255, 255, 255),
+    cardFill = Color.argb(16, 255, 255, 255),
+    fillGhost = Color.argb(14, 255, 255, 255),
+    fillLive = Color.argb(26, 255, 255, 255),
+    fillFaint = Color.argb(18, 255, 255, 255),
+    swatchLine = Color.argb(60, 255, 255, 255),
+    swatchLineOn = Color.argb(70, 255, 255, 255),
+    textMain = 0xFFF0ECFA.toInt(),
+    textMuted = Color.argb(150, 205, 195, 225),
+    textSoft = Color.argb(170, 232, 221, 255),
+    textPrimary = Color.WHITE,
+    textOnAccent = Color.WHITE,
+    heroTitle = 0xFFF5F3FF.toInt(),
+    heroText = Color.argb(215, 216, 180, 254),
+    heroTextDim = Color.argb(155, 196, 181, 253),
+    heroHint = Color.argb(145, 196, 181, 253),
+    okLine = Color.argb(70, 134, 239, 172),
+)
+
+/** Grafite: neutro frio, sem veio de cor. Para quem acha o roxo demais. */
+private val Grafite = LenixPalette(
+    panel = 0xFF101013.toInt(),
+    panelDeep = 0xFF17171B.toInt(),
+    card = 0xFF1C1C21.toInt(),
+    cardLine = Color.argb(26, 255, 255, 255),
+    cardFill = Color.argb(14, 255, 255, 255),
+    fillGhost = Color.argb(12, 255, 255, 255),
+    fillLive = Color.argb(24, 255, 255, 255),
+    fillFaint = Color.argb(16, 255, 255, 255),
+    swatchLine = Color.argb(56, 255, 255, 255),
+    swatchLineOn = Color.argb(66, 255, 255, 255),
+    textMain = 0xFFF2F2F5.toInt(),
+    textMuted = Color.argb(150, 196, 196, 204),
+    textSoft = Color.argb(170, 222, 222, 230),
+    textPrimary = Color.WHITE,
+    textOnAccent = Color.WHITE,
+    heroTitle = 0xFFFAFAFC.toInt(),
+    heroText = Color.argb(215, 214, 214, 226),
+    heroTextDim = Color.argb(155, 190, 190, 202),
+    heroHint = Color.argb(145, 186, 186, 198),
+    okLine = Color.argb(70, 134, 239, 172),
+)
+
+/** Papel: claro, para jogar de dia com o painel aberto. O HUD continua escuro. */
+private val Papel = LenixPalette(
+    panel = 0xFFF5F3F8.toInt(),
+    panelDeep = 0xFFFDFCFF.toInt(),
+    card = 0xFFFFFFFF.toInt(),
+    cardLine = Color.argb(26, 20, 16, 32),
+    cardFill = Color.argb(14, 20, 16, 32),
+    fillGhost = Color.argb(10, 20, 16, 32),
+    fillLive = Color.argb(24, 20, 16, 32),
+    fillFaint = Color.argb(16, 20, 16, 32),
+    swatchLine = Color.argb(60, 20, 16, 32),
+    swatchLineOn = Color.argb(80, 20, 16, 32),
+    textMain = 0xFF1B1622.toInt(),
+    textMuted = Color.argb(170, 84, 78, 102),
+    textSoft = Color.argb(200, 64, 58, 82),
+    textPrimary = 0xFF120F18.toInt(),
+    textOnAccent = Color.WHITE,
+    heroTitle = 0xFF1B1622.toInt(),
+    heroText = Color.argb(220, 70, 62, 92),
+    heroTextDim = Color.argb(190, 96, 88, 120),
+    heroHint = Color.argb(170, 110, 102, 132),
+    okLine = Color.argb(90, 34, 160, 90),
+)
+
+/** Neon: preto quase puro e bordas mais fortes, para ler rápido no escuro. */
+private val Neon = LenixPalette(
+    panel = 0xFF050508.toInt(),
+    panelDeep = 0xFF0A0A12.toInt(),
+    card = 0xFF0E0E16.toInt(),
+    cardLine = Color.argb(34, 255, 255, 255),
+    cardFill = Color.argb(20, 255, 255, 255),
+    fillGhost = Color.argb(16, 255, 255, 255),
+    fillLive = Color.argb(30, 255, 255, 255),
+    fillFaint = Color.argb(22, 255, 255, 255),
+    swatchLine = Color.argb(70, 255, 255, 255),
+    swatchLineOn = Color.argb(90, 255, 255, 255),
+    textMain = 0xFFFFFFFF.toInt(),
+    textMuted = Color.argb(165, 206, 206, 220),
+    textSoft = Color.argb(190, 236, 236, 246),
+    textPrimary = Color.WHITE,
+    textOnAccent = Color.WHITE,
+    heroTitle = 0xFFFFFFFF.toInt(),
+    heroText = Color.argb(230, 230, 230, 250),
+    heroTextDim = Color.argb(180, 200, 200, 222),
+    heroHint = Color.argb(170, 196, 196, 218),
+    okLine = Color.argb(80, 134, 239, 172),
+)

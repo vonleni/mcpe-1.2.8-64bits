@@ -12,6 +12,20 @@ import android.graphics.Color
  */
 object LenixTheme {
 
+    /** Aplica a paleta do tema salvo. Chamado ao abrir e ao trocar tema. */
+    fun applyTheme(config: Lenix.Config) {
+        LenixUi.useTheme(config.theme)
+    }
+
+    /** Borda de cartão tingida pelo destaque. */
+    fun accentEdge(accent: Int): Int = LenixUi.withAlpha(accent, 26)
+
+    /** Divisor entre linhas do cartão, tingido pelo destaque. */
+    fun divider(accent: Int): Int = LenixUi.withAlpha(accent, 28)
+
+    /** Fundo do cartão de apresentação, tingido pelo destaque. */
+    fun heroFill(accent: Int): Int = LenixUi.withAlpha(accent, 40)
+
     /** O destaque escolhido em Aparência. */
     fun accent(config: Lenix.Config): Int =
         LenixUi.ACCENTS[config.accent.coerceIn(0, LenixUi.ACCENTS.size - 1)]
@@ -36,7 +50,7 @@ object LenixTheme {
         1 -> accent
         2 -> LenixUi.okText
         3 -> LenixUi.warnText
-        else -> LenixUi.textPrimary
+        else -> LenixUi.hudTextPrimary
     }
 
     /** O painel com a opacidade que a aba Aparência escolhe. */

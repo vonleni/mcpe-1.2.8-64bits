@@ -33,6 +33,8 @@ object Lenix {
         // Overlay
         val overlay: Boolean = true,
         val accent: Int = 0,
+        // 0 Obsidiana, 1 Grafite, 2 Papel, 3 Neon.
+        val theme: Int = 0,
         val buttonX: Float = 0.94f,
         val buttonY: Float = 0.18f,
         // HUD
@@ -138,6 +140,7 @@ object Lenix {
         return Config(
             overlay = prefs.getBoolean("overlay", defaults.overlay),
             accent = prefs.getInt("accent", defaults.accent),
+            theme = prefs.getInt("theme", defaults.theme),
             buttonX = prefs.getFloat("button_x", defaults.buttonX),
             buttonY = prefs.getFloat("button_y", defaults.buttonY),
             hud = prefs.getBoolean("hud", defaults.hud),
@@ -195,6 +198,7 @@ object Lenix {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().apply {
             putBoolean("overlay", config.overlay)
             putInt("accent", config.accent)
+            putInt("theme", config.theme)
             putFloat("button_x", config.buttonX)
             putFloat("button_y", config.buttonY)
             putBoolean("hud", config.hud)

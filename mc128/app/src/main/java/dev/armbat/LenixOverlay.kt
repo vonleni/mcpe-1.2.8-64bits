@@ -51,6 +51,10 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
     private var config: Lenix.Config = Lenix.cached(context)
 
+    init {
+        LenixTheme.applyTheme(config)
+    }
+
     private val host = context as? Activity
 
     private val popup = PopupWindow(
@@ -822,6 +826,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
     private fun update(new: Lenix.Config, rebuild: Boolean = true) {
         config = new
+        LenixTheme.applyTheme(new)
         Lenix.save(context, new)
         applyHudStyle()
         applyKeysStyle()
@@ -833,6 +838,9 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         applyButtonPosition()
         refreshHud()
         if (rebuild && isPanelOpen) {
+            // O topo fixo também lê tokens: trocar de tema com a folha aberta
+            // precisa repintar cabeçalho, chips e abas, não só os cartões.
+            refreshChrome()
             buildContent()
         }
         onAccentChanged?.invoke()
@@ -1018,7 +1026,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         rows.forEachIndexed { index, row ->
             if (index > 0) {
                 box.addView(View(context).apply {
-                    setBackgroundColor(LenixUi.divider)
+                    setBackgroundColor(LenixTheme.divider(accent()))
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         dp(1f),
@@ -1241,8 +1249,51 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         content.addView(subtitle("O readout de teclas da aba HUD mostra o que o jogo está recebendo."))
     }
 
+    /** As quatro paletas, em duas linhas de dois. */
+    private fun themeRow(): View {
+        val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        listOf(0, 2).forEach { start ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(6f), 0, dp(2f))
+            }
+            for (index in start..start + 1) {
+                val on = index == config.theme
+                row.addView(TextView(context).apply {
+                    text = LenixUi.themeName(index)
+                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    setTextColor(if (on) LenixUi.textOnAccent else textMain)
+                    typeface = Typeface.create(
+                        Typeface.DEFAULT,
+                        if (on) Typeface.BOLD else Typeface.NORMAL,
+                    )
+                    setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
+                    background = rounded(
+                        if (on) accent() else LenixUi.fillGhost,
+                        9f,
+                        1f,
+                        if (on) accent() else LenixUi.cardLine,
+                    )
+                    isClickable = true
+                    setOnClickListener {
+                        if (config.theme != index) {
+                            update(config.copy(theme = index))
+                        }
+                    }
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    rightMargin = dp(6f)
+                })
+            }
+            column.addView(row)
+        }
+        return column
+    }
+
     private fun appearanceTab() {
-        content.addView(group("Tema", listOf(
+        content.addView(group("Tema", listOf(themeRow())))
+
+        content.addView(group("Marca", listOf(
             accentRow(),
             choiceRow("Lado do painel", arrayOf("Direita", "Esquerda"), config.panelSide) {
                 update(config.copy(panelSide = it))
@@ -1357,7 +1408,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     // ---- widgets -----------------------------------------------------------
 
     private fun divider(): View = View(context).apply {
-        setBackgroundColor(LenixUi.heroFill)
+        setBackgroundColor(LenixTheme.heroFill(accent()))
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f))
             .apply { topMargin = dp(8f); bottomMargin = dp(8f) }
     }
@@ -1640,7 +1691,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
         /** Cores da mira: branco, preto, verde e o destaque do tema. */
         private val CROSS_COLORS = intArrayOf(
-            LenixUi.textPrimary,
+            LenixUi.hudTextPrimary,
             LenixUi.crossDark,
             LenixUi.okText,
             LenixUi.accentDefault,
@@ -1651,7 +1702,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
         /** Cores de leitura do HUD: branco, destaque, verde e âmbar. */
         private val HUD_COLORS = intArrayOf(
-            LenixUi.textPrimary,
+            LenixUi.hudTextPrimary,
             LenixUi.accentDefault,
             LenixUi.okText,
             LenixUi.warnText,
@@ -1670,7 +1721,7 @@ private class FrameGraphView(context: Context) : View(context) {
 
     private val samples = ArrayDeque<Float>()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var tint = LenixUi.textPrimary
+    private var tint = LenixUi.hudTextPrimary
 
     fun setTint(color: Int) {
         tint = color
@@ -1722,10 +1773,10 @@ private class KeystrokeView(context: Context) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pressed = BooleanArray(LenixKeys.CODES.size)
     private val boxes = Array(LenixKeys.CODES.size) { RectF() }
-    private var textColor = LenixUi.textPrimary
+    private var textColor = LenixUi.hudTextPrimary
     private var boxAlpha = 0.55f
     private var scale = 1f
-    private var tint = LenixUi.textPrimary
+    private var tint = LenixUi.hudTextPrimary
 
     private val unit: Float get() = 25f * density * scale
     private val gap: Float get() = 4f * density * scale
@@ -1813,8 +1864,8 @@ private class CrosshairView(context: Context) : View(context) {
 
     private val density = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var accentColor = LenixUi.textPrimary
-    private var color = LenixUi.textPrimary
+    private var accentColor = LenixUi.hudTextPrimary
+    private var color = LenixUi.hudTextPrimary
     private var gap = 4
     private var length = 7
     private var thickness = 2
