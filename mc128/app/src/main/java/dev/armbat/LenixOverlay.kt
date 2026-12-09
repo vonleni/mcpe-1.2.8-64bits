@@ -301,6 +301,13 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         keysView.setOnTouchListener(MoveListener(keysView) { x, y ->
             update(config.copy(keysX = x, keysY = y), rebuild = false)
         })
+        keysView.setOnClickListener {
+            if (editorRoot != null) {
+                editorSelected = "keystrokes"
+                editorPreview?.selected = null
+                rebuildEditorPanel()
+            }
+        }
         addView(
             keysView,
             LayoutParams(
@@ -1980,10 +1987,11 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             Gravity.END or Gravity.CENTER_VERTICAL,
         ))
         root.addView(bar, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
             dp(38f),
-            Gravity.BOTTOM or Gravity.END,
+            Gravity.BOTTOM,
         ).apply {
+            leftMargin = dp(10f)
             rightMargin = dp(10f)
             bottomMargin = dp(10f)
         })
@@ -2072,6 +2080,108 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         editorSaveHandler.postDelayed(editorSaveRunnable, 200L)
     }
 
+    /** O editor do teclado da tela, aberto pelo chip Keystroke do HUD editor. */
+    private fun buildKeystrokesSheet(panel: LinearLayout) {
+        fun refresh() {
+            applyHudStyle()
+        }
+        val head = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(4f))
+        }
+        head.addView(TextView(context).apply {
+            text = "KEYSTROKE"
+            setTextColor(accent())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            letterSpacing = 0.12f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(FrameLayout(context).apply {
+            isClickable = true
+            setOnClickListener {
+                editorSelected = null
+                rebuildEditorPanel()
+            }
+            addView(LenixGlyphView(context, "close").apply {
+                ink = LenixUi.withAlpha(LenixUi.textMain, 190)
+            }, FrameLayout.LayoutParams(dp(12f), dp(12f), Gravity.CENTER))
+        }, LinearLayout.LayoutParams(dp(24f), dp(24f)))
+        head.setOnTouchListener(object : View.OnTouchListener {
+            private var grabDx = 0f
+            private var grabDy = 0f
+
+            override fun onTouch(view: View, event: MotionEvent): Boolean {
+                val lp = editorSheetLp ?: return false
+                val hostW = resources.displayMetrics.widthPixels
+                val hostH = resources.displayMetrics.heightPixels
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        grabDx = event.rawX - lp.leftMargin
+                        grabDy = event.rawY - lp.topMargin
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        lp.leftMargin = (event.rawX - grabDx).toInt().coerceIn(0, maxOf(0, hostW - lp.width))
+                        lp.topMargin = (event.rawY - grabDy).toInt().coerceIn(0, maxOf(0, hostH - lp.height))
+                        editorSheet?.layoutParams = lp
+                        return true
+                    }
+                    else -> return true
+                }
+            }
+        })
+        panel.addView(head)
+        fun toggleRow(label: String, initial: Boolean, onChange: (Boolean) -> Unit) {
+            var on = initial
+            panel.addView(TextView(context).apply {
+                text = label
+                setTextColor(if (on) LenixUi.textOnAccent else LenixUi.withAlpha(LenixUi.textMain, 210))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+                background = rounded(if (on) accent() else LenixUi.withAlpha(LenixUi.textMain, 12), 7f)
+                setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+                isClickable = true
+                setOnClickListener {
+                    on = !on
+                    text = label
+                    setTextColor(if (on) LenixUi.textOnAccent else LenixUi.withAlpha(LenixUi.textMain, 210))
+                    background = rounded(if (on) accent() else LenixUi.withAlpha(LenixUi.textMain, 12), 7f)
+                    onChange(on)
+                }
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(6f)
+                bottomMargin = dp(4f)
+            })
+        }
+        toggleRow("Espaço", config.keysSpace) {
+            update(config.copy(keysSpace = it), rebuild = false)
+            refresh()
+        }
+        toggleRow("Sem rótulos", config.keysUnmarked) {
+            update(config.copy(keysUnmarked = it), rebuild = false)
+            refresh()
+        }
+        panel.addView(editorSlider("Tamanho", 40, 250, (config.keysScale * 100).roundToInt(), "%") { value ->
+            update(config.copy(keysScale = value / 100f), rebuild = false)
+            refresh()
+        })
+        panel.addView(editorSlider("Opacidade", 10, 100, (config.keysOpacity * 100).roundToInt(), "%") { value ->
+            update(config.copy(keysOpacity = value / 100f), rebuild = false)
+            refresh()
+        })
+        panel.addView(editorSlider("Vão", 0, 12, config.keysGap.roundToInt(), " px") { value ->
+            update(config.copy(keysGap = value.toFloat()), rebuild = false)
+            refresh()
+        })
+        panel.addView(editorSlider("Cantos", 0, 14, config.keysRadius.roundToInt(), " px") { value ->
+            update(config.copy(keysRadius = value.toFloat()), rebuild = false)
+            refresh()
+        })
+    }
+
     /** Encosta o widget no lado da tela oposto ao componente selecionado. */
     private fun placeEditorSheet() {
         val preview = editorPreview ?: return
@@ -2080,7 +2190,11 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         val hostW = resources.displayMetrics.widthPixels
         val hostH = resources.displayMetrics.heightPixels
         val margin = dp(10f)
-        val box = preview.elementBounds(id)
+        val box = if (id == "keystrokes") {
+            RectF(keysView.x, keysView.y, keysView.x + keysView.width, keysView.y + keysView.height)
+        } else {
+            preview.elementBounds(id)
+        }
         val placeRight = (box?.centerX() ?: 0f) < hostW / 2f
         lp.leftMargin = if (placeRight) hostW - lp.width - margin else margin
         lp.topMargin = ((box?.centerY() ?: (hostH / 2f)) - lp.height / 2f).toInt()
@@ -2094,8 +2208,21 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         val preview = editorPreview ?: return
         panel.removeAllViews()
         val selected = preview.elements.firstOrNull { it.id == editorSelected }
-        if (selected == null) {
+        if (selected == null && editorSelected != "keystrokes") {
             editorSheet?.visibility = GONE
+            return
+        }
+        if (selected == null) {
+            buildKeystrokesSheet(panel)
+            editorSheet?.visibility = VISIBLE
+            if (editorPanelFor != "keystrokes") {
+                editorPanelFor = "keystrokes"
+                val sheet = editorSheet
+                sheet?.post {
+                    sheet.scrollTo(0, 0)
+                    placeEditorSheet()
+                }
+            }
             return
         }
         editorSheet?.visibility = VISIBLE
@@ -2181,6 +2308,28 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             setPadding(0, 0, 0, dp(8f))
         }
         val chips = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        chips.addView(TextView(context).apply {
+            text = "Keystroke"
+            setTextColor(
+                if (editorSelected == "keystrokes") LenixUi.textOnAccent
+                else LenixUi.withAlpha(LenixUi.textMain, 215),
+            )
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+            background = rounded(
+                if (editorSelected == "keystrokes") accent() else LenixUi.withAlpha(LenixUi.textMain, 10),
+                7f,
+            )
+            setPadding(dp(9f), dp(5f), dp(9f), dp(5f))
+            isClickable = true
+            setOnClickListener {
+                editorSelected = "keystrokes"
+                preview.selected = null
+                rebuildEditorPanel()
+            }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { rightMargin = dp(5f) })
         preview.elements.forEach { element ->
             val on = element.id == editorSelected
             chips.addView(TextView(context).apply {
@@ -2395,7 +2544,9 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             accent = this@LenixOverlay.accent()
             fraction = ((value - min).toFloat() / span).coerceIn(0f, 1f)
             this.onChange = { f ->
-                readoutView.text = "${(min + f * span).roundToInt()}$suffix"
+                val v = (min + f * span).roundToInt()
+                readoutView.text = "$v$suffix"
+                onChange(v)
             }
             this.onCommit = { f -> onChange((min + f * span).roundToInt()) }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(24f)))

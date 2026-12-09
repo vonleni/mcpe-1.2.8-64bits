@@ -542,7 +542,7 @@ class LenixHudView(context: Context) : View(context) {
     private fun drawGuides(canvas: Canvas) {
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 1f * density
-        paint.pathEffect = DashPathEffect(floatArrayOf(6f * density, 4f * density), 0f)
+        paint.pathEffect = null
         bounds.forEach { (id, box) ->
             paint.color = if (id == selected) accent else LenixUi.withAlpha(accent, 200)
             paint.strokeWidth = if (id == selected) 2.5f * density else 1f * density
