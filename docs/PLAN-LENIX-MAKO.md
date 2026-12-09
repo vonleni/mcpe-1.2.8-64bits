@@ -132,6 +132,9 @@ mesma cena e no mesmo aparelho.
 
 ### F1 — HUD móvel
 
+> Redesenho completo (tokens, componentes, editor, movimento, temas):
+> `docs/PLAN-LENIX-UI.md`. Os itens abaixo viram entregas daquele plano.
+
 - [x] Modo "Mover HUD" (não rouba toque do jogo) e posição salva em fração.
 - [x] Keystrokes desenhadas, acendem por evento de teclado.
 - [ ] Editor por elemento: cada readout (FPS, vida, armadura, CPS) com posição e
@@ -139,6 +142,9 @@ mesma cena e no mesmo aparelho.
 - [ ] Encaixe em bordas (snap) e reset para o padrão.
 
 ### F2 — Painel
+
+> Redesenho completo (tokens, componentes, editor, movimento, temas):
+> `docs/PLAN-LENIX-UI.md`. Os itens abaixo viram entregas daquele plano.
 
 - [x] Reescrita: header, abas em grade 3×2, seções em cartões, amostras de cor.
 - [x] Lado, opacidade e densidade configuráveis.
@@ -273,6 +279,9 @@ Dependem de F5 (precisam do `this`) + F4 (chamam a função).
 vida, no mesmo mundo e sem reiniciar o app.
 
 ### F7 — Interface no formato do mako
+
+> Redesenho completo (tokens, componentes, editor, movimento, temas):
+> `docs/PLAN-LENIX-UI.md`. Os itens abaixo viram entregas daquele plano.
 
 A estrutura deles vale mais que o CSS: **catálogo → config do mod → editor de
 HUD → tema**. A nossa já tem catálogo e tema; falta o editor.
