@@ -285,6 +285,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         hud.opacity = config.hudOpacity
         hud.scale = config.hudScale.coerceIn(0.75f, 1.5f)
         hud.compact = config.hudCompact
+        hud.fontMode = config.hudFont
         hud.elements = LenixHudSpec.load(config)
         hud.visibility = if (config.hud) VISIBLE else GONE
         hud.alpha = if (hudEdit) 0.78f else 1f
@@ -936,8 +937,8 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     private val panelBg = LenixUi.panel
     private val cardBg = LenixUi.card
     private val cardLine = LenixUi.cardLine
-    private val textMain = LenixUi.textMain
-    private val textMuted = LenixUi.textMuted
+    private val textMain: Int get() = LenixTheme.textPrimary(config)
+    private val textMuted: Int get() = LenixTheme.textMuted(config)
 
     private fun buildContent() {
         // Reconstruir não pode herdar o scroll da tela anterior.
@@ -1407,7 +1408,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(LenixUi.card, 12f, 1f, if (openSection == title) accent() else LenixUi.cardLine)
+            background = rounded(LenixTheme.card(config), 12f, 1f, if (openSection == title) accent() else LenixUi.cardLine)
             setPadding(dp(8f), dp(8f), dp(10f), dp(8f))
             isClickable = true
             setOnClickListener {
@@ -1473,7 +1474,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         })
         val box = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(LenixUi.card, 8f, 1f, LenixUi.cardLine)
+            background = rounded(LenixTheme.card(config), 8f, 1f, LenixUi.cardLine)
             setPadding(dp(12f), 0, dp(12f), 0)
         }
         rows.forEachIndexed { index, row ->
@@ -1758,6 +1759,9 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         )))
 
         content.addView(group("Leitura", listOf(
+            choiceRow("Fonte", arrayOf("Mono", "Sans", "Serif"), config.hudFont) {
+                update(config.copy(hudFont = it))
+            },
             colorRow("Cor dos números", HUD_COLORS, config.hudColor) {
                 update(config.copy(hudColor = it))
             },
@@ -1884,6 +1888,8 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             opacity = 1f
             scale = config.hudScale.coerceIn(0.9f, 1.5f)
             compact = config.hudCompact
+            fontMode = config.hudFont
+            fontMode = config.hudFont
             setValues(
                 fps = 144,
                 frameMs = 6.9f,
@@ -2159,10 +2165,23 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             }, LinearLayout.LayoutParams(dp(24f), dp(24f)).apply { rightMargin = dp(8f) })
         }
         panel.addView(swatches)
-        panel.addView(editorSlider("Matiz", 0, 360, 0, "°") { value ->
-            element.color = android.graphics.Color.HSVToColor(floatArrayOf(value.toFloat(), 0.8f, 1f))
+        val seed = FloatArray(3).also { hsv ->
+            android.graphics.Color.colorToHSV(
+                if (element.color != 0) element.color else accent(),
+                hsv,
+            )
+        }
+        fun setTone(h: Float = seed[0], s: Float = seed[1], v: Float = seed[2]) {
+            element.color = android.graphics.Color.HSVToColor(floatArrayOf(h, s, v))
             saveEditorLayout(preview.elements)
             preview.invalidate()
+        }
+        panel.addView(editorSlider("Matiz", 0, 360, seed[0].toInt(), "°") { setTone(h = it.toFloat()) })
+        panel.addView(editorSlider("Saturação", 0, 100, (seed[1] * 100).roundToInt(), "%") {
+            setTone(s = it / 100f)
+        })
+        panel.addView(editorSlider("Valor", 30, 100, (seed[2] * 100).roundToInt(), "%") {
+            setTone(v = it / 100f)
         })
         panel.addView(TextView(context).apply {
             text = "ESTILO"
@@ -2401,6 +2420,37 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         content.addView(subtitle("O readout de teclas da aba HUD mostra o que o jogo está recebendo."))
     }
 
+    /** Os temas de interface do Glide, numa tira de amostras com o fundo real. */
+    private fun themePresetRow(): View {
+        val scroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        val track = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        LenixUi.UI_THEMES.forEachIndexed { index, theme ->
+            val on = config.uiTheme == index
+            track.addView(TextView(context).apply {
+                text = theme.first
+                setTextColor(theme.second[2])
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+                gravity = Gravity.CENTER
+                background = rounded(
+                    theme.second[0],
+                    8f,
+                    if (on) 2.5f else 0f,
+                    accent(),
+                )
+                setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
+                isClickable = true
+                setOnClickListener { update(config.copy(uiTheme = index)) }
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { rightMargin = dp(5f) })
+        }
+        scroll.addView(track)
+        return scroll
+    }
+
     /**
      * O seletor de gradientes do Glide: uma tira de amostras de dois tons.
      *
@@ -2495,6 +2545,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
     private fun appearanceTab() {
         content.addView(group("Tema", listOf(themeRow())))
+        content.addView(group("Interface", listOf(themePresetRow())))
 
         content.addView(group("Marca", listOf(
             accentPresetRow(),

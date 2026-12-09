@@ -16,6 +16,29 @@ import android.graphics.Color
 object LenixUi {
 
     /**
+     * Os temas de interface do Glide (`Theme`): fundo, fundo claro e duas
+     * cores de texto. O índice escolhido em Aparência pinta o painel inteiro.
+     */
+    val UI_THEMES: List<Pair<String, IntArray>> = listOf(
+        "Escuro" to intArrayOf(0xFF131314.toInt(), 0xFF222327.toInt(), 0xFFFFFFFF.toInt(), 0xFFEBEBEB.toInt()),
+        "Claro" to intArrayOf(0xFFFEFEFE.toInt(), 0xFFEEEEEE.toInt(), 0xFF363636.toInt(), 0xFF6B7581.toInt()),
+        "Azul escuro" to intArrayOf(0xFF161C29.toInt(), 0xFF1B2434.toInt(), 0xFF9DAFD3.toInt(), 0xFF7483A4.toInt()),
+        "Meia-noite" to intArrayOf(0xFF2F363D.toInt(), 0xFF24292E.toInt(), 0xFFFFFFFF.toInt(), 0xFFEBEBEB.toInt()),
+        "Roxo escuro" to intArrayOf(0xFF2C0E48.toInt(), 0xFF35185A.toInt(), 0xFFEAE2FC.toInt(), 0xFFC2BAD4.toInt()),
+        "Mar" to intArrayOf(0xFFCBE0FF.toInt(), 0xFFBED8EE.toInt(), 0xFF202020.toInt(), 0xFF6A6A6A.toInt()),
+        "Sakura" to intArrayOf(0xFFFFBFB2.toInt(), 0xFFFFDFE2.toInt(), 0xFF232323.toInt(), 0xFF505050.toInt()),
+        "Catppuccin Mocha" to intArrayOf(0xFF313244.toInt(), 0xFF1E1E2E.toInt(), 0xFFCDD6F4.toInt(), 0xFFF5C2E7.toInt()),
+        "Catppuccin Latte" to intArrayOf(0xFFE6E9EF.toInt(), 0xFFEFF1F5.toInt(), 0xFF4C4F69.toInt(), 0xFF8C8FA1.toInt()),
+        "Twoot twoot" to intArrayOf(0xFF192834.toInt(), 0xFF14202B.toInt(), 0xFFFFFFFF.toInt(), 0xFF8899AB.toInt()),
+        "California" to intArrayOf(0xFF161619.toInt(), 0xFF000000.toInt(), 0xFFE6E6E6.toInt(), 0xFF828282.toInt()),
+        "Lavender" to intArrayOf(0xFFE4E5F1.toInt(), 0xFFFAFAFA.toInt(), 0xFF484B69.toInt(), 0xFF9394A5.toInt()),
+        "Camellia" to intArrayOf(0xFF1E1F24.toInt(), 0xFF17181C.toInt(), 0xFFE4E5E7.toInt(), 0xFFFA3867.toInt()),
+        "Terminal" to intArrayOf(0xFF070707.toInt(), 0xFF0C0C0C.toInt(), 0xFF216007.toInt(), 0xFF364900.toInt()),
+        "Nord" to intArrayOf(0xFF3B4252.toInt(), 0xFF2E3440.toInt(), 0xFFECEFF4.toInt(), 0xFFD8DEE9.toInt()),
+        "Gruvbox" to intArrayOf(0xFF3C3836.toInt(), 0xFF282828.toInt(), 0xFFEBDBB2.toInt(), 0xFFA89984.toInt()),
+    )
+
+    /**
      * Os gradientes de accent do Glide (`ColorManager`), cada um com dois tons.
      *
      * São trinta e oito paletas com nome, como "Amin", "Reef" ou "Sublime

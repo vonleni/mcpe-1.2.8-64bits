@@ -237,6 +237,18 @@ class LenixHudView(context: Context) : View(context) {
             invalidate()
         }
 
+    /** Fonte do HUD: 0 mono, 1 sans, 2 serif (o seletor da aba HUD). */
+    var fontMode: Int = 0
+        set(value) {
+            field = value
+            text.typeface = when (value) {
+                1 -> Typeface.SANS_SERIF
+                2 -> Typeface.SERIF
+                else -> Typeface.MONOSPACE
+            }
+            invalidate()
+        }
+
     /** Chamado ao soltar um elemento arrastado. */
     var onMoved: ((List<HudElement>) -> Unit)? = null
 

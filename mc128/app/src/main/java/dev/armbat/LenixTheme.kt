@@ -26,6 +26,18 @@ object LenixTheme {
     /** Fundo do cartão de apresentação, tingido pelo destaque. */
     fun heroFill(accent: Int): Int = LenixUi.withAlpha(accent, 40)
 
+    /** O tema de interface: fundo, fundo claro, texto principal e texto suave. */
+    fun theme(config: Lenix.Config): IntArray =
+        LenixUi.UI_THEMES.getOrNull(config.uiTheme)?.second
+            ?: LenixUi.UI_THEMES[0].second
+
+    fun textPrimary(config: Lenix.Config): Int = theme(config)[2]
+
+    /** Fundo dos cartões e chips: o segundo tom do tema. */
+    fun card(config: Lenix.Config): Int = LenixUi.withAlpha(theme(config)[1], 235)
+
+    fun textMuted(config: Lenix.Config): Int = theme(config)[3]
+
     /** O gradiente escolhido; -1 significa "matiz livre". */
     private fun gradient(config: Lenix.Config): IntArray? =
         LenixUi.GRADIENTS.getOrNull(config.accentPreset)?.second
@@ -71,7 +83,7 @@ object LenixTheme {
     /** O painel com a opacidade que a aba Aparência escolhe. */
     fun panelColor(config: Lenix.Config): Int =
         LenixUi.withAlpha(
-            LenixUi.panelDeep,
+            theme(config)[0],
             (config.panelOpacity.coerceIn(0.55f, 1f) * 255).toInt(),
         )
 
