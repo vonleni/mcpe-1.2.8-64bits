@@ -19,22 +19,24 @@ object LenixUi {
 
     /** Cores de destaque oferecidas em Aparência. */
     val ACCENTS = intArrayOf(
-        0xFFA855F7.toInt(), // roxo
-        0xFF7C3AED.toInt(), // violeta
-        0xFFEC4899.toInt(), // rosa
+        0xFF27A9E1.toInt(), // Mako (padrão do client de referência)
         0xFF3B82F6.toInt(), // azul
+        0xFF14B8A6.toInt(), // verde-água
         0xFF22C55E.toInt(), // verde
         0xFFF59E0B.toInt(), // âmbar
+        0xFFEF4444.toInt(), // vermelho
+        0xFFA78BFA.toInt(), // lavanda
+        0xFFE5E7EB.toInt(), // cinza
     )
 
-    val ACCENT_NAMES = arrayOf("Roxo", "Violeta", "Rosa", "Azul", "Verde", "Âmbar")
+    val ACCENT_NAMES = arrayOf("Mako", "Azul", "Verde-água", "Verde", "Âmbar", "Vermelho", "Lavanda", "Cinza")
 
     /** Destaque padrão; é o valor que a mira e o HUD comparam. */
     val accentDefault: Int = ACCENTS[0]
 
     // ---- tema -------------------------------------------------------------
 
-    val THEME_NAMES = arrayOf("Obsidiana", "Grafite", "Papel", "Neon")
+    val THEME_NAMES = arrayOf("Mako", "Grafite", "Papel", "Neon")
 
     /** Paletas disponíveis, na ordem de [THEME_NAMES]. */
     private val PALETTES = arrayOf(Obsidiana, Grafite, Papel, Neon)
@@ -139,6 +141,21 @@ object LenixUi {
     /** Preto de sombra e de contorno do texto. */
     val shadowSolid: Int = Color.BLACK
 
+    /** Vidro do menu de referência: `rgba(0x111317, 0.72)`. */
+    val panelGlass: Int = 0xFF111317.toInt()
+
+    /** Véu do menu: `rgba(0x08090C, 0.55)`. */
+    val scrim: Int = 0xFF08090C.toInt()
+
+    /** Item selecionado na rail: `0x2A2E35`. */
+    val selected: Int = 0xFF2A2E35.toInt()
+
+    /** Poço de campo (busca): preto a 28%. */
+    val well: Int = Color.argb(72, 0, 0, 0)
+
+    /** Texto de hover da referência. */
+    val hoverText: Int = 0xFFFFA0.toInt()
+
     /** Véu preto atrás do jogo (barra de sistema, tela de erro). */
     val backdrop: Int = Color.BLACK
 
@@ -221,26 +238,26 @@ data class LenixPalette(
 
 /** Obsidiana: o escuro com veio roxo que o client já usava. É o padrão. */
 private val Obsidiana = LenixPalette(
-    panel = 0xFF0B0910.toInt(),
-    panelDeep = 0xFF120A26.toInt(),
-    card = 0xFF16121E.toInt(),
-    cardLine = Color.argb(28, 255, 255, 255),
-    cardFill = Color.argb(16, 255, 255, 255),
-    fillGhost = Color.argb(14, 255, 255, 255),
-    fillLive = Color.argb(26, 255, 255, 255),
-    fillFaint = Color.argb(18, 255, 255, 255),
-    swatchLine = Color.argb(60, 255, 255, 255),
-    swatchLineOn = Color.argb(70, 255, 255, 255),
-    textMain = 0xFFF0ECFA.toInt(),
-    textMuted = Color.argb(150, 205, 195, 225),
-    textSoft = Color.argb(170, 232, 221, 255),
+    panel = 0xFF111317.toInt(),
+    panelDeep = 0xFF111317.toInt(),
+    card = Color.argb(14, 255, 255, 255),
+    cardLine = Color.argb(31, 255, 255, 255),
+    cardFill = Color.argb(14, 255, 255, 255),
+    fillGhost = Color.argb(25, 255, 255, 255),
+    fillLive = Color.argb(56, 255, 255, 255),
+    fillFaint = Color.argb(31, 255, 255, 255),
+    swatchLine = Color.argb(48, 255, 255, 255),
+    swatchLineOn = Color.argb(72, 255, 255, 255),
+    textMain = 0xFFFFFFFF.toInt(),
+    textMuted = Color.argb(199, 255, 255, 255),
+    textSoft = Color.argb(230, 255, 255, 255),
     textPrimary = Color.WHITE,
     textOnAccent = Color.WHITE,
-    heroTitle = 0xFFF5F3FF.toInt(),
-    heroText = Color.argb(215, 216, 180, 254),
-    heroTextDim = Color.argb(155, 196, 181, 253),
-    heroHint = Color.argb(145, 196, 181, 253),
-    okLine = Color.argb(70, 134, 239, 172),
+    heroTitle = 0xFFFFFFFF.toInt(),
+    heroText = Color.argb(225, 255, 255, 255),
+    heroTextDim = Color.argb(199, 255, 255, 255),
+    heroHint = Color.argb(180, 255, 255, 255),
+    okLine = Color.argb(90, 39, 169, 225),
 )
 
 /** Grafite: neutro frio, sem veio de cor. Para quem acha o roxo demais. */

@@ -12,6 +12,8 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.text.Editable
+import android.text.TextWatcher
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -21,6 +23,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -92,6 +95,21 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
     /** Confirmação em dois toques do "Restaurar", sem diálogo. */
     private var resetArmed = false
+
+    /** Véu atrás da janela; é ele que dá contraste ao texto. */
+    private val scrim = View(context)
+
+    /** A rail de categorias (a navegação, como no client de referência). */
+    private val railView = LinearLayout(context)
+
+    /** Texto da busca. */
+    private var searchQuery = ""
+
+    /** Seção aberta como página; nulo mostra a grade. */
+    private var openSection: String? = null
+
+    /** Coletor usado para montar as seções sem desenhá-las. */
+    private var collectingSections: MutableList<Pair<String, List<View>>>? = null
     private val content = LinearLayout(context)
     private val keysView = KeystrokeView(context)
     private val crossView = CrosshairView(context)
@@ -189,11 +207,24 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         isPanelOpen = open
         ArmbatLog.i("Armbat", "lenix: panel ${if (open) "open" else "closed"}")
         if (open) {
+            applyPanelSize()
             refreshChrome()
             buildContent()
+            scrim.visibility = VISIBLE
             panel.visibility = VISIBLE
+            // A busca é um EditText de verdade: para o teclado abrir, o popup
+            // precisa aceitar foco. Fechado, ele volta a ser um véu passivo.
+            runCatching {
+                popup.isFocusable = true
+                popup.update()
+            }
             LenixMotion.sheetIn(panel, sideShift())
         } else {
+            scrim.visibility = GONE
+            runCatching {
+                popup.isFocusable = false
+                popup.update()
+            }
             LenixMotion.sheetOut(panel, sideShift()) { panel.visibility = GONE }
         }
         onPanelVisibility?.invoke(open)
@@ -403,46 +434,67 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     }
 
     /**
-     * Monta a folha: puxador, topo fixo, cartões que rolam e rodapé fixo.
+     * A janela do menu: compacta, centrada no lado, com véu atrás.
      *
-     * O topo não rola porque a marca e as abas são a bússola do painel; o
-     * rodapé não rola porque "editor" e "restaurar" são ações, não conteúdo.
+     * Medidas da referência (makoclient `mod_menu.rs`): header 44, aba 28,
+     * cartão 98x110, busca 24, linha 26, raio 10 da janela e 6 do cartão,
+     * respiro 10. No celular a rail de 36 vira 104 (precisa de texto legível) e
+     * a grade mostra duas colunas em vez de quatro.
      */
     private fun buildPanel() {
+        scrim.setBackgroundColor(LenixUi.withAlpha(LenixUi.scrim, 140))
+        scrim.visibility = GONE
+        scrim.isClickable = false
+        addView(scrim, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
         panel.orientation = LinearLayout.VERTICAL
         panel.background = sheetSkin()
-        panel.elevation = dp(12f).toFloat()
+        panel.elevation = dp(18f).toFloat()
         panel.visibility = GONE
 
         chrome.orientation = LinearLayout.VERTICAL
-        chrome.setPadding(dp(14f), 0, dp(14f), 0)
+        chrome.setPadding(dp(14f), dp(2f), dp(14f), 0)
+
+        railView.orientation = LinearLayout.VERTICAL
+        railView.setPadding(dp(4f), dp(6f), dp(4f), dp(6f))
+        val railScroll = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = false
+            isFillViewport = true
+            addView(railView, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+        }
 
         panelScroll.isFillViewport = false
         panelScroll.isHorizontalScrollBarEnabled = false
         panelScroll.isVerticalScrollBarEnabled = false
-        // Um controle dentro do scroll roubaria o foco e abriria a folha pela
-        // metade; quem rola é o dedo do jogador.
         panelScroll.isFocusable = false
-        panelScroll.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         content.orientation = LinearLayout.VERTICAL
-        content.setPadding(dp(14f), dp(4f), dp(14f), dp(10f))
-        panelScroll.addView(
-            content,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ),
-        )
+        content.setPadding(dp(8f), dp(2f), dp(10f), dp(10f))
+        panelScroll.addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val body = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        body.addView(railScroll, LinearLayout.LayoutParams(dp(108f), ViewGroup.LayoutParams.MATCH_PARENT))
+        body.addView(panelScroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
 
         panel.addView(handle())
         panel.addView(chrome)
+        panel.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         panel.addView(
-            panelScroll,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
+            footer(),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
-        panel.addView(footer())
-        addView(panel)
+        addView(panel, LayoutParams(0, 0, Gravity.END or Gravity.CENTER_VERTICAL))
         applyPanelSize()
+    }
+
+    /** Abreviação da rail: 104 dp não cabem "Desempenho" em caixa alta. */
+    private fun shortTab(name: String): String = when (name) {
+        "Desempenho" -> "Perf"
+        "Entrada" -> "Input"
+        "Aparência" -> "Visual"
+        else -> name
     }
 
     /** O puxador da folha: o sinal de que isto é uma folha, não uma janela. */
@@ -509,12 +561,16 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         if (width == 0 || height == 0) {
             return
         }
+        // Proporção da referência (66% x 64% de tela), mais alta no celular
+        // porque aqui o conteúdo é a grade.
+        val sheetWidth = (width * 0.94f).toInt().coerceAtMost(dp(400f))
+        val sheetHeight = (height * 0.88f).toInt().coerceAtMost(dp(560f))
         val params = LayoutParams(
-            dp(400f).coerceAtMost(width - dp(24f)),
-            (height * 0.88f).toInt(),
+            sheetWidth,
+            sheetHeight,
             (if (config.panelSide == 1) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL,
         )
-        params.setMargins(dp(10f), dp(10f), dp(10f), dp(10f))
+        params.setMargins(dp(8f), dp(8f), dp(8f), dp(8f))
         panel.layoutParams = params
         panel.background = sheetSkin()
     }
@@ -788,9 +844,53 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     private val textMuted = LenixUi.textMuted
 
     private fun buildContent() {
-        val scroll = panelScroll.scrollY
+        val section = openSection
+        if (section != null) {
+            buildPage(section)
+            return
+        }
+        val query = searchQuery.trim().lowercase()
+        val found = sectionsFor(tab).filter {
+            query.isEmpty() || it.first.lowercase().contains(query)
+        }
         content.removeAllViews()
+        if (found.isEmpty()) {
+            content.addView(TextView(context).apply {
+                text = "Nada encontrado."
+                setTextColor(textMuted)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setPadding(dp(6f), dp(12f), 0, 0)
+            })
+            return
+        }
+        var row: LinearLayout? = null
+        found.forEachIndexed { index, pair ->
+            if (index % 2 == 0) {
+                row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+                content.addView(
+                    row,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8f) },
+                )
+            }
+            row?.addView(
+                sectionCard(pair.first, pair.second),
+                LinearLayout.LayoutParams(0, dp(92f), 1f).apply {
+                    if (index % 2 == 0) rightMargin = dp(8f)
+                },
+            )
+        }
+    }
 
+    /**
+     * As seções de uma aba, coletadas sem desenhar.
+     *
+     * As funções de aba continuam sendo a fonte de verdade das opções: elas
+     * chamam `group(título, linhas)` e `group` registra no coletor. A grade, a
+     * busca e a página falam do mesmo conteúdo, sem duplicar opção.
+     */
+    private fun sectionsFor(tab: Int): List<Pair<String, List<View>>> {
+        val collected = mutableListOf<Pair<String, List<View>>>()
+        collectingSections = collected
         when (tab) {
             0 -> hudTab()
             1 -> performanceTab()
@@ -800,64 +900,199 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             5 -> modsTab()
             else -> aboutTab()
         }
+        collectingSections = null
+        content.removeAllViews()
+        return collected
+    }
 
-        panelScroll.post { panelScroll.scrollTo(0, scroll) }
-        LenixMotion.reveal(content, dp(8f).toFloat())
+    /** Cartão da grade: título, contagem e seta, como o cartão de mod. */
+    private fun sectionCard(title: String, rows: List<View>): View {
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(LenixUi.card, 6f, 1f, LenixUi.cardLine)
+            setPadding(dp(11f), dp(9f), dp(9f), dp(9f))
+            isClickable = true
+            setOnClickListener {
+                openSection = title
+                buildContent()
+            }
+        }
+        val top = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+        }
+        top.addView(TextView(context).apply {
+            text = title
+            setTextColor(LenixUi.textMain)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            maxLines = 2
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(TextView(context).apply {
+            text = ">"
+            setTextColor(accent())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            gravity = Gravity.END
+        }, LinearLayout.LayoutParams(dp(16f), ViewGroup.LayoutParams.WRAP_CONTENT))
+        card.addView(top, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
+        card.addView(TextView(context).apply {
+            text = "${rows.size} opções"
+            setTextColor(LenixUi.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setPadding(0, dp(4f), 0, 0)
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
+        card.addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
+        return card
+    }
+
+    /** Página de uma seção: voltar, título e as linhas de verdade. */
+    private fun buildPage(title: String) {
+        val rows = sectionsFor(tab).firstOrNull { it.first == title }?.second ?: return
+        content.removeAllViews()
+        content.addView(TextView(context).apply {
+            text = "<  $title"
+            setTextColor(LenixUi.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(dp(4f), dp(8f), 0, dp(8f))
+            isClickable = true
+            setOnClickListener {
+                openSection = null
+                buildContent()
+            }
+        })
+        val box = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(LenixUi.card, 8f, 1f, LenixUi.cardLine)
+            setPadding(dp(12f), 0, dp(12f), 0)
+        }
+        rows.forEachIndexed { index, row ->
+            if (index > 0) {
+                box.addView(View(context).apply { setBackgroundColor(LenixUi.cardLine) },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)))
+            }
+            box.addView(row)
+        }
+        content.addView(box)
     }
 
     /** Remonta o topo fixo: marca, estado real do client e abas. */
+    /** Remonta o topo (marca + busca) e a rail, que é a navegação. */
     private fun refreshChrome() {
         chrome.removeAllViews()
         chrome.addView(headerView())
-        chrome.addView(statusStrip())
-        chrome.addView(tabBar())
+        chrome.addView(searchBar())
+        railView.removeAllViews()
+        TABS.forEachIndexed { index, name ->
+            val item = railItem(shortTab(name), index == tab) {
+                if (tab != index) {
+                    tab = index
+                    openSection = null
+                    refreshChrome()
+                    buildContent()
+                }
+            }
+            railView.addView(
+                item,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30f)),
+            )
+        }
     }
 
     /** A marca, o estado real do client e o fechar. */
+    /** Marca no topo-esquerda e fechar no topo-direita, como na referência. */
     private fun headerView(): View {
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(10f))
+            setPadding(0, dp(4f), 0, dp(6f))
         }
         header.addView(TextView(context).apply {
-            text = "L"
-            gravity = Gravity.CENTER
-            setTextColor(LenixUi.textOnAccent)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            background = rounded(accent(), 11f)
-            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f))
-        })
-        val labels = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(10f), 0, 0, 0)
-        }
-        labels.addView(TextView(context).apply {
             text = "LENIX"
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setTextColor(textMain)
-            letterSpacing = 0.14f
+            letterSpacing = 0.16f
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-        })
-        labels.addView(TextView(context).apply {
-            text = "MCPE 1.2.8  ·  ${Lenix.VERSION}"
-            setTextColor(textMuted)
+            gravity = Gravity.CENTER_VERTICAL
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44f)))
+        header.addView(TextView(context).apply {
+            text = "MCPE 1.2.8"
+            setTextColor(accent())
             letterSpacing = 0.10f
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
-        })
-        header.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            setPadding(dp(8f), dp(4f), 0, 0)
+            gravity = Gravity.CENTER_VERTICAL
+        }, LinearLayout.LayoutParams(0, dp(44f), 1f))
         header.addView(TextView(context).apply {
-            text = "✕"
+            text = "X"
             gravity = Gravity.CENTER
             setTextColor(textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            background = rounded(LenixUi.fillFaint, 11f, 1f, cardLine)
-            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            background = rounded(LenixUi.fillGhost, 7f)
             isClickable = true
             setOnClickListener { setPanel(false) }
-        })
+        }, LinearLayout.LayoutParams(dp(28f), dp(28f)))
         return header
+    }
+
+    /** Busca permanente, como a do menu de mods de referência. */
+    private fun searchBar(): View {
+        val field = EditText(context).apply {
+            hint = "Buscar"
+            setSingleLine(true)
+            setText(searchQuery)
+            setSelection(text.length)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(textMain)
+            setHintTextColor(textMuted)
+            setPadding(dp(10f), 0, dp(10f), 0)
+            background = rounded(LenixUi.well, 5f, 1f, LenixTheme.accentEdge(accent()))
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                override fun afterTextChanged(s: Editable?) {
+                    val text = s?.toString().orEmpty()
+                    if (text != searchQuery) {
+                        searchQuery = text
+                        openSection = null
+                        buildContent()
+                    }
+                }
+            })
+        }
+        field.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36f)).apply { bottomMargin = dp(8f) }
+        return field
+    }
+
+    /** Um item da rail: barra de accent quando ativo. */
+    private fun railItem(label: String, active: Boolean, tap: () -> Unit): View {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            if (active) setBackgroundColor(LenixUi.selected)
+            isClickable = true
+            setOnClickListener { tap() }
+        }
+        row.addView(View(context).apply {
+            setBackgroundColor(accent())
+            visibility = if (active) VISIBLE else INVISIBLE
+        }, LinearLayout.LayoutParams(dp(2f), ViewGroup.LayoutParams.MATCH_PARENT))
+        row.addView(TextView(context).apply {
+            text = label.uppercase()
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            letterSpacing = 0.10f
+            typeface = Typeface.create(Typeface.DEFAULT, if (active) Typeface.BOLD else Typeface.NORMAL)
+            setTextColor(if (active) LenixUi.textMain else LenixUi.textMuted)
+            setPadding(dp(9f), 0, 0, 0)
+            gravity = Gravity.CENTER_VERTICAL
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        row.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f))
+        return row
     }
 
     /**
@@ -865,68 +1100,10 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
      * Sem isto o painel mentia -- um mod podia estar "ligado" e o mapa nem
      * carregado, e nada na tela dizia isso.
      */
-    private fun statusStrip(): View {
-        val symbols = LenixHooks.symbols()
-        val health = LenixHooks.health()
-        val strip = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        fun chip(label: String, value: String, live: Boolean): TextView =
-            TextView(context).apply {
-                text = "$label $value"
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                setTextColor(if (live) LenixUi.okSoft else textMuted)
-                setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
-                background = rounded(
-                    if (live) LenixUi.fillLive else LenixUi.fillGhost,
-                    8f,
-                    1f,
-                    if (live) LenixUi.okLine else cardLine,
-                )
-            }
-        strip.addView(
-            chip("MAPA", if (symbols > 0) "$symbols" else "—", symbols > 0),
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(6f) },
-        )
-        strip.addView(
-            chip("VIDA", if (health.isNaN()) "—" else String.format("%.0f", health), !health.isNaN()),
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(6f) },
-        )
-        strip.addView(
-            chip("FPS", "${stats.fps.roundToInt()}", stats.fps > 0f),
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        strip.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { bottomMargin = dp(8f) }
-        return strip
-    }
-
     /**
      * Uma faixa de abas, rolável na horizontal: cabe o nome inteiro, a aba
      * ativa é óbvia e não gasta metade do painel com uma grade.
      */
-    private fun tabBar(): View {
-        val scroll = LenixSegBar(context).apply {
-            accent = this@LenixOverlay.accent()
-            setItems(TABS.toList())
-            setSelected(tab)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(2f); bottomMargin = dp(10f) }
-            onSelect = { index ->
-                tab = index
-                buildContent()
-            }
-        }
-        return scroll
-    }
-
     /**
      * Um bloco do painel: título de seção e um cartão com as linhas dentro.
      *
@@ -934,6 +1111,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
      * leitura vira "onde está o assunto" e não "quantas linhas até achar".
      */
     private fun group(title: String, rows: List<View>): View {
+        collectingSections?.add(title to rows)
         val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         column.addView(sectionLabel(title))
         val box = LinearLayout(context).apply {
