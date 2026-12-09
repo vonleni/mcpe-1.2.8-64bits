@@ -82,6 +82,16 @@ object Lenix {
         val keysY: Float = -1f,
         val keysScale: Float = 1f,
         val keysOpacity: Float = 0.55f,
+        /** Mostra a tecla de espaço, como o `spaceSetting` do Glide. */
+        val keysSpace: Boolean = true,
+        /** Esconde os rótulos, como o `unmarkedSetting` do Glide. */
+        val keysUnmarked: Boolean = false,
+        val keysGap: Float = 4f,
+        val keysRadius: Float = 5f,
+        /** Cor da tecla pressionada; 0 usa o accent. */
+        val keysActive: Int = 0,
+        /** Cor da tecla solta; 0 usa o padrão do tema. */
+        val keysIdle: Int = 0,
         // Panel interface: side of the screen, how opaque it is and whether the
         // rows keep the roomy spacing or the compact one.
         val panelSide: Int = 0,
@@ -193,6 +203,12 @@ object Lenix {
             keysY = prefs.getFloat("keys_y", defaults.keysY),
             keysScale = prefs.getFloat("keys_scale", defaults.keysScale),
             keysOpacity = prefs.getFloat("keys_opacity", defaults.keysOpacity),
+            keysSpace = prefs.getBoolean("keys_space", defaults.keysSpace),
+            keysUnmarked = prefs.getBoolean("keys_unmarked", defaults.keysUnmarked),
+            keysGap = prefs.getFloat("keys_gap", defaults.keysGap),
+            keysRadius = prefs.getFloat("keys_radius", defaults.keysRadius),
+            keysActive = prefs.getInt("keys_active", defaults.keysActive),
+            keysIdle = prefs.getInt("keys_idle", defaults.keysIdle),
             panelSide = prefs.getInt("panel_side", defaults.panelSide),
             panelOpacity = prefs.getFloat("panel_opacity", defaults.panelOpacity),
             panelCompact = prefs.getBoolean("panel_compact", defaults.panelCompact),
@@ -261,6 +277,12 @@ object Lenix {
             putFloat("keys_y", config.keysY)
             putFloat("keys_scale", config.keysScale)
             putFloat("keys_opacity", config.keysOpacity)
+            putBoolean("keys_space", config.keysSpace)
+            putBoolean("keys_unmarked", config.keysUnmarked)
+            putFloat("keys_gap", config.keysGap)
+            putFloat("keys_radius", config.keysRadius)
+            putInt("keys_active", config.keysActive)
+            putInt("keys_idle", config.keysIdle)
             putInt("panel_side", config.panelSide)
             putFloat("panel_opacity", config.panelOpacity)
             putBoolean("panel_compact", config.panelCompact)

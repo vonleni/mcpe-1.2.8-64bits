@@ -313,7 +313,11 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     }
 
     private fun applyKeysStyle() {
-        keysView.setStyle(hudColor(), config.keysOpacity, config.keysScale, accent())
+        keysView.setStyle(
+            hudColor(), config.keysOpacity, config.keysScale, accent(),
+            config.keysSpace, config.keysUnmarked, config.keysGap, config.keysRadius,
+            config.keysActive, config.keysIdle,
+        )
         keysView.isClickable = hudEdit
         keysView.visibility = if (config.keys) VISIBLE else GONE
         positionKeys()
@@ -1270,11 +1274,29 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
         "keys" -> listOf(
             "Teclas na tela" to listOf(
-                sliderRow("Tamanho", 60, 200, (config.keysScale * 100).roundToInt(), "%") {
+                switchRow("Espaço", "Mostra a tecla de espaço na fileira de baixo", config.keysSpace) {
+                    update(config.copy(keysSpace = it))
+                },
+                switchRow("Sem rótulos", "Só as caixas, sem W A S D", config.keysUnmarked) {
+                    update(config.copy(keysUnmarked = it))
+                },
+                sliderRow("Tamanho", 40, 250, (config.keysScale * 100).roundToInt(), "%") {
                     update(config.copy(keysScale = it / 100f), rebuild = false)
                 },
                 sliderRow("Opacidade", 10, 100, (config.keysOpacity * 100).roundToInt(), "%") {
                     update(config.copy(keysOpacity = it / 100f), rebuild = false)
+                },
+                sliderRow("Vão", 0, 12, config.keysGap.roundToInt(), " px") {
+                    update(config.copy(keysGap = it.toFloat()), rebuild = false)
+                },
+                sliderRow("Cantos", 0, 14, config.keysRadius.roundToInt(), " px") {
+                    update(config.copy(keysRadius = it.toFloat()), rebuild = false)
+                },
+                colorRow("Tecla solta", HUD_COLORS, config.keysIdle) {
+                    update(config.copy(keysIdle = it))
+                },
+                colorRow("Tecla ativa", HUD_COLORS, config.keysActive) {
+                    update(config.copy(keysActive = it))
                 },
             ),
         )
@@ -3047,15 +3069,38 @@ private class KeystrokeView(context: Context) : View(context) {
     private var boxAlpha = 0.55f
     private var scale = 1f
     private var tint = LenixUi.hudTextPrimary
+    private var showSpace = true
+    private var unmarked = false
+    private var gapPx = 4f
+    private var cornerPx = 5f
+    private var activeColor = 0
+    private var idleColor = 0
 
     private val unit: Float get() = 25f * density * scale
-    private val gap: Float get() = 4f * density * scale
+    private val gap: Float get() = gapPx * density * scale
 
-    fun setStyle(color: Int, opacity: Float, scale: Float, accent: Int) {
+    fun setStyle(
+        color: Int,
+        opacity: Float,
+        scale: Float,
+        accent: Int,
+        space: Boolean = true,
+        noLabels: Boolean = false,
+        gap: Float = 4f,
+        corner: Float = 5f,
+        active: Int = 0,
+        idle: Int = 0,
+    ) {
         textColor = color
         boxAlpha = opacity.coerceIn(0.1f, 1f)
-        this.scale = scale.coerceIn(0.6f, 2f)
+        this.scale = scale.coerceIn(0.4f, 2.5f)
         tint = accent
+        showSpace = space
+        unmarked = noLabels
+        gapPx = gap.coerceIn(0f, 12f)
+        cornerPx = corner.coerceIn(0f, 14f)
+        activeColor = active
+        idleColor = idle
         requestLayout()
         invalidate()
     }
@@ -3094,15 +3139,18 @@ private class KeystrokeView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        val radius = 5f * density * scale
+        val radius = cornerPx * density * scale
         for (index in boxes.indices) {
+            if (!showSpace && index == 5) {
+                continue
+            }
             val box = boxes[index]
             val down = pressed[index]
             paint.style = Paint.Style.FILL
             paint.color = if (down) {
-                LenixUi.withAlpha(tint, (boxAlpha * 255).toInt())
+                LenixUi.withAlpha(activeColor.takeIf { it != 0 } ?: tint, (boxAlpha * 255).toInt())
             } else {
-                LenixUi.withAlpha(LenixUi.keyIdle, (boxAlpha * 170).toInt())
+                LenixUi.withAlpha(idleColor.takeIf { it != 0 } ?: LenixUi.keyIdle, (boxAlpha * 170).toInt())
             }
             canvas.drawRoundRect(box, radius, radius, paint)
             paint.style = Paint.Style.STROKE
@@ -3117,8 +3165,10 @@ private class KeystrokeView(context: Context) : View(context) {
             paint.color = if (down) LenixUi.shadowSolid else textColor
             paint.textSize = (if (index == 4) 6.5f else 9f) * density * scale
             paint.textAlign = Paint.Align.CENTER
-            val baseline = box.centerY() - (paint.descent() + paint.ascent()) / 2f
-            canvas.drawText(LenixKeys.LABELS[index], box.centerX(), baseline, paint)
+            if (!unmarked) {
+                val baseline = box.centerY() - (paint.descent() + paint.ascent()) / 2f
+                canvas.drawText(LenixKeys.LABELS[index], box.centerX(), baseline, paint)
+            }
         }
     }
 }
