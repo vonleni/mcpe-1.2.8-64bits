@@ -326,7 +326,8 @@ class LenixHudView(context: Context) : View(context) {
      * todos do mesmo Canvas: nada de view por widget.
      */
     private fun drawHudStyle(canvas: Canvas, element: HudElement, box: RectF) {
-        val alpha = (opacity.coerceIn(0.1f, 1f) * element.opacity.coerceIn(0.2f, 1f) * 255).toInt()
+        // O slider global mexe no fundo, mas nunca deixa a caixa invisível.
+        val alpha = (element.opacity.coerceIn(0.2f, 1f) * (0.55f + 0.45f * opacity.coerceIn(0.1f, 1f)) * 255).toInt()
         val radius = 6f * density
         val tone = tintOf(element)
         paint.style = Paint.Style.FILL
@@ -436,7 +437,10 @@ class LenixHudView(context: Context) : View(context) {
     }
 
     private fun sizeFor(element: HudElement): Float =
-        11.5f * density * scale * element.scale.coerceIn(0.75f, 1.5f)
+        11.5f * density * scale * element.scale.coerceIn(0.4f, 4f)
+
+    /** Caixa do componente na tela, para o editor se posicionar ao lado dele. */
+    fun elementBounds(id: String): RectF? = bounds[id]
 
     override fun onDraw(canvas: Canvas) {
         bounds.clear()
@@ -464,7 +468,8 @@ class LenixHudView(context: Context) : View(context) {
         }
         text.textSize = sizeFor(element)
         val tint = tintOf(element)
-        val alpha = (opacity.coerceIn(0.1f, 1f) * element.opacity.coerceIn(0.2f, 1f) * 255).toInt()
+        // Texto sempre cheio: a opacidade global escurece só o fundo, como no editor.
+        val alpha = (element.opacity.coerceIn(0.2f, 1f) * 255).toInt()
         text.color = LenixUi.withAlpha(tint, alpha)
         text.setShadowLayer(2f, 0f, 1f, LenixUi.shadowSolid)
         val lineHeight = text.textSize * 1.25f
@@ -507,7 +512,7 @@ class LenixHudView(context: Context) : View(context) {
         if (showBackground && element.background) {
             paint.color = LenixUi.withAlpha(
                 LenixUi.hudBackdrop,
-                (opacity.coerceIn(0.1f, 1f) * element.opacity.coerceIn(0.2f, 1f) * 255).toInt(),
+                (element.opacity.coerceIn(0.2f, 1f) * 255).toInt(),
             )
             canvas.drawRoundRect(box, 6f * density, 6f * density, paint)
         }
@@ -560,6 +565,9 @@ class LenixHudView(context: Context) : View(context) {
                 grabY = event.y - hit.value.top
                 moved = false
                 selected = hit.key
+                // Abre a folha já no toque: se o pai cancelar o UP, o editor ainda aparece.
+                onPick?.invoke(hit.key)
+                invalidate()
                 return true
             }
 
@@ -577,7 +585,7 @@ class LenixHudView(context: Context) : View(context) {
                 if (dragged != null) {
                     val id = dragged
                     dragged = null
-                    if (moved) onMoved?.invoke(elements) else id?.let { onPick?.invoke(it) }
+                    if (moved) onMoved?.invoke(elements)
                     invalidate()
                 }
                 return true

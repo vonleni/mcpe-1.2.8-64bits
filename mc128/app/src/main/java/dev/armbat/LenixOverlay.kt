@@ -283,7 +283,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         hud.accent2 = accent2()
         hud.showBackground = config.hudBackground
         hud.opacity = config.hudOpacity
-        hud.scale = config.hudScale.coerceIn(0.75f, 1.5f)
+        hud.scale = config.hudScale.coerceIn(0.9f, 1.5f)
         hud.compact = config.hudCompact
         hud.fontMode = config.hudFont
         hud.elements = LenixHudSpec.load(config)
@@ -1854,7 +1854,14 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     private var editorRoot: FrameLayout? = null
     private var editorPreview: LenixHudView? = null
     private var editorPanel: LinearLayout? = null
+    private var editorSheet: ScrollView? = null
+    private var editorSheetLp: FrameLayout.LayoutParams? = null
     private var editorSelected: String? = null
+    private var editorPanelFor: String? = null
+    private val editorSaveHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val editorSaveRunnable = Runnable {
+        update(config.copy(hudLayout = LenixHudSpec.format(hud.elements)), rebuild = false)
+    }
 
     /** Abre o editor em tela cheia, com o HUD ao vivo sobre o jogo. */
     private fun openHudEditor() {
@@ -1965,22 +1972,28 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         }
         val scroll = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
-            background = rounded(LenixUi.panelDeep, 14f)
+            background = rounded(LenixUi.panelDeep, 14f, 1f, LenixUi.cardLine)
+            elevation = dp(14f).toFloat()
             addView(panel, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ))
             visibility = GONE
         }
-        root.addView(scroll, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(318f),
-            Gravity.BOTTOM,
+        // Widget flutuante: alto e estreito, encostado à direita, sobre o editor.
+        val metrics = resources.displayMetrics
+        val sheetHeight = (metrics.heightPixels * 0.74f).toInt()
+        val sheetWidth = minOf(dp(330f), (metrics.widthPixels * 0.46f).toInt())
+        val sheetLp = FrameLayout.LayoutParams(
+            sheetWidth,
+            sheetHeight,
+            Gravity.TOP or Gravity.START,
         ).apply {
-            leftMargin = dp(8f)
-            rightMargin = dp(8f)
-            bottomMargin = dp(8f)
-        })
+            leftMargin = dp(10f)
+            topMargin = dp(10f)
+        }
+        editorSheetLp = sheetLp
+        root.addView(scroll, sheetLp)
 
         // Layout herdado do espaçamento antigo vem sobreposto: reempilha na abertura.
         val stacked = preview.elements.filter { it.visible }.sortedBy { it.y }
@@ -1997,6 +2010,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         editorRoot = root
         editorPreview = preview
         editorPanel = panel
+        editorSheet = scroll
         editorSelected = null
         preview.selected = null
         addView(root, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -2006,11 +2020,16 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
     private fun closeHudEditor() {
         val root = editorRoot ?: return
+        editorSaveHandler.removeCallbacks(editorSaveRunnable)
+        runCatching { editorSaveRunnable.run() }
         (root.parent as? ViewGroup)?.removeView(root)
         editorRoot = null
         editorPreview = null
         editorPanel = null
+        editorSheet = null
+        editorSheetLp = null
         editorSelected = null
+        editorPanelFor = null
         runCatching {
             popup.isFocusable = false
             popup.update()
@@ -2020,10 +2039,31 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         invalidate()
     }
 
+    /**
+     * Atualiza o HUD na hora e só grava as preferências quando o dedo para.
+     * Gravar a cada pixel era o que travava os sliders.
+     */
     private fun saveEditorLayout(elements: List<HudElement>) {
-        update(config.copy(hudLayout = LenixHudSpec.format(elements)), rebuild = false)
         hud.elements = elements
         hud.invalidate()
+        editorSaveHandler.removeCallbacks(editorSaveRunnable)
+        editorSaveHandler.postDelayed(editorSaveRunnable, 200L)
+    }
+
+    /** Encosta o widget no lado da tela oposto ao componente selecionado. */
+    private fun placeEditorSheet() {
+        val preview = editorPreview ?: return
+        val lp = editorSheetLp ?: return
+        val id = editorSelected ?: return
+        val hostW = resources.displayMetrics.widthPixels
+        val hostH = resources.displayMetrics.heightPixels
+        val margin = dp(10f)
+        val box = preview.elementBounds(id)
+        val placeRight = (box?.centerX() ?: 0f) < hostW / 2f
+        lp.leftMargin = if (placeRight) hostW - lp.width - margin else margin
+        lp.topMargin = ((box?.centerY() ?: (hostH / 2f)) - lp.height / 2f).toInt()
+            .coerceIn(margin, maxOf(margin, hostH - lp.height - margin))
+        editorSheet?.layoutParams = lp
     }
 
     /** A coluna da direita: lista dos componentes e os ajustes do selecionado. */
@@ -2033,10 +2073,18 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         panel.removeAllViews()
         val selected = preview.elements.firstOrNull { it.id == editorSelected }
         if (selected == null) {
-            panel.visibility = GONE
+            editorSheet?.visibility = GONE
             return
         }
-        panel.visibility = VISIBLE
+        editorSheet?.visibility = VISIBLE
+        if (editorPanelFor != selected.id) {
+            editorPanelFor = selected.id
+            val sheet = editorSheet
+            sheet?.post {
+                sheet.scrollTo(0, 0)
+                placeEditorSheet()
+            }
+        }
         val head = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2077,6 +2125,34 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
                 ink = LenixUi.withAlpha(LenixUi.textMain, 190)
             }, FrameLayout.LayoutParams(dp(12f), dp(12f), Gravity.CENTER))
         }, LinearLayout.LayoutParams(dp(24f), dp(24f)))
+        head.setOnTouchListener(object : View.OnTouchListener {
+            private var grabDx = 0f
+            private var grabDy = 0f
+
+            override fun onTouch(view: View, event: MotionEvent): Boolean {
+                val lp = editorSheetLp ?: return false
+                val hostW = resources.displayMetrics.widthPixels
+                val hostH = resources.displayMetrics.heightPixels
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        grabDx = event.rawX - lp.leftMargin
+                        grabDy = event.rawY - lp.topMargin
+                        return true
+                    }
+
+                    MotionEvent.ACTION_MOVE -> {
+                        lp.leftMargin = (event.rawX - grabDx).toInt()
+                            .coerceIn(0, maxOf(0, hostW - lp.width))
+                        lp.topMargin = (event.rawY - grabDy).toInt()
+                            .coerceIn(0, maxOf(0, hostH - lp.height))
+                        editorSheet?.layoutParams = lp
+                        return true
+                    }
+
+                    else -> return true
+                }
+            }
+        })
         panel.addView(head)
         val chipScroll = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
@@ -2124,7 +2200,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             topMargin = dp(8f)
             bottomMargin = dp(10f)
         })
-        panel.addView(editorSlider("Escala", 60, 200, (element.scale * 100).roundToInt(), "%") { value ->
+        panel.addView(editorSlider("Escala", 40, 400, (element.scale * 100).roundToInt(), "%") { value ->
             element.scale = value / 100f
             saveEditorLayout(preview.elements)
             preview.invalidate()
