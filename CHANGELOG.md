@@ -4,6 +4,34 @@ Todas as mudanças relevantes deste projeto. O formato segue
 [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento
 [SemVer](https://semver.org/lang/pt-BR/).
 
+## [Não publicado]
+
+### Adicionado
+
+- **Hooks no `libminecraftpe.so`**: o desvio é feito no lugar (8 bytes:
+  `ldr.w pc,[pc,#0]` + literal), com o corpo deslocado reconstruído por um
+  gerador de stub que reloca comandos PC-relativos. Cada alvo aceita mais de uma
+  sonda: a nova tem bloco e células próprios e termina saltando para a anterior.
+- **Captura de instância**: `LocalPlayer` é obtido desviando uma função que o
+  jogo chama todo tick, sem depender de um `getLocalPlayer` exportado.
+- **Mapa de símbolos** embarcado (6.543 funções) e conferido contra a versão
+  instalada; versão diferente não arma nada.
+
+### Corrigido
+
+- Stub de captura empilhava cinco palavras e desempilhava quatro, vazando quatro
+  bytes por chamada e desalinhando a pilha.
+- O `blx` da sonda destruía o `lr` do chamador antes de reexecutar o prólogo, o
+  que mandava o retorno da função para um endereço inválido.
+- `WriteCode` deixava a página do jogo sem execução entre dois `mprotect`.
+- Duas comparações de relocação eram tautológicas e nunca disparavam.
+
+### Conhecido
+
+- A sonda que **chama** função do jogo (`getHealth`/`getArmorValue`) ainda
+  derruba o app em alguns casos; a captura de `this` sozinha roda estável por
+  70 s. `hooks.probe` fica desligado por padrão até isso fechar.
+
 ## [0.2.0] - 2026-12-08
 
 ### Mudado

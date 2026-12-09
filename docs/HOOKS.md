@@ -1,50 +1,67 @@
-# Hooks no jogo: mapa de símbolos primeiro
+# Hooks no jogo: mapa de símbolos e desvio
 
 O container interpõe **imports** (tudo que o jogo pede ao sistema passa pelo
-HLE). Chamar `Player::getHealth` ou ler o HUD do próprio jogo é outro problema:
-são funções internas do `libminecraftpe.so`, que é stripped.
+HLE). Chamar `Mob::getHealth` ou ler o HUD do próprio jogo é outro problema:
+são funções internas do `libminecraftpe.so`.
+
+O binário do 1.2.8 **não é stripped**: 6.543 funções têm nome. O mapa é gerado
+por `tools/symbols/export_from_elf.py` (ELF → JSON) e embarcado como asset.
 
 ## O contrato
 
-`imagem + deslocamento`, amarrado a uma versão. O arquivo `hooks.json`:
+`imagem + deslocamento`, amarrado a uma versão:
 
 ```json
-{
-  "module": "libminecraftpe.so",
-  "version": "1.2.8.0",
-  "hooks": {
-    "Player::getHealth": "0x123456"
-  }
-}
+{ "module": "libminecraftpe.so", "version": "1.2.8.0",
+  "hooks": { "_ZNK3Mob9getHealthEv": "0x19711d4" } }
 ```
 
-O container carrega o mapa (`GuestNatives.loadHooks(path, versao)`), confere a
-versão contra o arquivo instalado e responde endereço por nome. Versão diferente
-não carrega nada — melhor um mod a menos do que um salto para o meio de uma
-instrução.
+`GuestNatives.loadHooks(path, versao)` confere a versão contra a instalada e
+responde endereço por nome. Versão diferente não carrega nada — melhor um mod a
+menos do que um salto para o meio de uma instrução.
 
-## Gerar o mapa (Ghidra)
+## O desvio
 
-1. Importe `libminecraftpe.so` no Ghidra (versão do APK que está instalado) e
-   deixe a análise automática rodar.
-2. Rode o exportador:
+O alvo recebe 8 bytes e o resto do corpo original é reconstruído num stub:
 
 ```
-analyzeHeadless /tmp/ghidra-proj mcpe \
-  -import libminecraftpe.so \
-  -postScript tools/ghidra/export_symbols.py /tmp/hooks.json 1.2.8.0
+alvo:   ldr.w pc,[pc,#0]     ; F8DF F000
+alvo+4: .word stub|1         ; literal (Thumb)
 ```
 
-Sem padrões ele exporta tudo que casa com Player, Entity, Level, Hud, Mob,
-Inventory, Item, Camera, World, Screen, Gui, ScreenContext, Options, Recipe,
-Block, Chunk, Actor e Render. Com padrões no fim do comando, só o que interessa.
+O stub mora numa página reservada em `0xE0000000` (queda por página livre),
+fora da imagem — por isso a volta é **salto absoluto** (`ldr.w pc,[pc,#0]` +
+literal): `b.w` alcança ±16 MB e `b` ARM ±32 MB, e a distância aqui é ~1,1 GB.
 
-O que não tiver nome não entra no mapa: nome inventado vira hook no lugar errado.
+Sequência do stub de captura:
 
-## Próximo passo do runtime
+```
+push {r0-r7, r12, lr}   ; 10 palavras = 40 B: alinhamento de 8 preservado
+ldr  r1,[pc,#…]         ; célula
+str  r0,[r1]            ; this
+pop  {r0-r7, r12, lr}
+<corpo deslocado>       ; instruções do prólogo, com PC relocado
+ldr  pc,[pc,#0]
+.word alvo+8|1
+```
 
-O mapa já resolve endereço. Falta o **detour**: salvar as duas primeiras
-instruções ARM do alvo, escrever `ldr pc, [pc, #-4]` + literal com o endereço do
-handler e pular de volta pelo trampolim. Isso precisa de escrita na imagem (que
-o loader do guest mapeou) e de `__builtin___clear_cache`; entra junto com o
-primeiro mod que dependa de estado do jogo (armour/potion, cooldown, waypoints).
+Regras que o gerador garante, e que não se afrouxam:
+
+- prólogo com desvio de 16 ou 32 bits (`b`, `b.w`, `bl`, `tbb`, `tbh`) é recusado;
+- `ldr`/`ldr.w`/`adr` PC-relativo é relocado para `movw`/`movt`, nunca copiado;
+- alvo com `alvo ≡ 2 (mod 4)` é recusado (o literal cairia no meio da instrução);
+- várias sondas no mesmo alvo encadeiam: cada uma tem bloco e células próprias e
+  cai na anterior, e o literal do patch aponta para a mais nova.
+
+## Sondas de valor
+
+`InstallValueProbe` instala um stub que chama a função com o `this` capturado e
+guarda o retorno (float em `vstr`, int em `str`). É o caminho que ainda não está
+estável: chamar função do jogo com um `this` que talvez não seja `LocalPlayer`
+derruba o app. A captura de instância sozinha é estável.
+
+## Estado verificado
+
+- mapa carrega no aparelho: `lenix: mapa de símbolos 1.2.8.0 -> 6543 funções`;
+- captura armada e mundo carregando por 70 s sem falha de instrução;
+- sonda com chamada: **não confiável** (ver `docs/PLAN-LENIX-MAKO.md`, S13–S16).

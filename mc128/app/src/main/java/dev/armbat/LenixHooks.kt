@@ -57,9 +57,8 @@ object LenixHooks {
         if (installed) {
             return -1
         }
-        installed = true
         val arm = context.getSharedPreferences("lenix.client", Context.MODE_PRIVATE)
-            .getBoolean("hooks.arm", false)
+            .getBoolean("hooks.arm", true)
         return runCatching {
             val file = File(context.cacheDir, "minecraft-${GAME_VERSION}.json")
             context.assets.open(ASSET).use { input ->
@@ -67,6 +66,9 @@ object LenixHooks {
             }
             val count = GuestNatives.loadHooks(file.absolutePath, GAME_VERSION)
             symbols = count
+            // Marcado só depois do mapa carregar: uma falha transitória de
+            // leitura do asset não pode desligar as leituras para sempre.
+            installed = count > 0
             ArmbatLog.i("Armbat", "lenix: mapa de símbolos $GAME_VERSION -> $count funções")
             if (!arm) {
                 // Sem o desvio ligado, o mapa sozinho não muda nada no jogo.
@@ -84,10 +86,14 @@ object LenixHooks {
                     },
                 )
             }
-            if (count > 0) {
+            val callProbes = context.getSharedPreferences("lenix.client", Context.MODE_PRIVATE)
+                .getBoolean("hooks.probe", false)
+            if (callProbes && count > 0) {
                 GuestNatives.probeValue(ARMOR, NORMAL_TICK, GET_ARMOR, false)
             }
-            if (count > 0) {
+            val floatProbe = context.getSharedPreferences("lenix.client", Context.MODE_PRIVATE)
+                .getBoolean("hooks.float", false)
+            if (floatProbe && callProbes && count > 0) {
                 val cell = GuestNatives.probeValue(HEALTH, NORMAL_TICK, GET_HEALTH, true)
                 ArmbatLog.i(
                     "Armbat",

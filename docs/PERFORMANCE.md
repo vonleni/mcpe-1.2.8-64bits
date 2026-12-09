@@ -145,3 +145,19 @@ O build aceita Tracy (`third_party/tracy`). Para perfil de CPU:
 ```
 
 O gargalo aparece concentrado em `A32Machine::Run` e nas entradas de HLE de GL.
+
+## O gargalo do 1.2.8: um núcleo só
+
+Medido com o contador de `gfx: eglSwapBuffers` e com os contadores de
+mutex/cond do HLE (`stats`). O frame não é limitado pela GPU nem pela tradução:
+é limitado por **um núcleo de CPU**. O guest faz o trabalho todo numa thread e
+o `budget` de 143 ms por frame (≈7 fps em 60 Hz) é gasto quase inteiro nela.
+
+Consequências práticas:
+
+- mexer no renderizador não muda o FPS: quem espera é a thread do guest;
+- `MALLOC_CONF` do jemalloc é lido de `debug.armbat.mallocconf` antes do
+  primeiro `malloc` do guest (`runtime/src/bionic/bionic_boot.cpp`), porque o
+  purge padrão devolve páginas ao kernel e transforma alocação em I/O;
+- medir em x86_64 (Waydroid) custa uma tradução extra: os números de FPS de lá
+  são piso, não teto.

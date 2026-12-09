@@ -122,9 +122,10 @@ Legenda: `[x]` feito e verificado · `[~]` escrito, não verificado · `[ ]` a f
 - [x] Medição de FPS pelo contador `gfx: eglSwapBuffers` (`bench.sh`).
 - [x] Diagnóstico: frame limitado por CPU de **1 núcleo** (budget 143 ms: guest
       138, GL 0–4 ms). Afinidade, upscale e ANGLE não mudam isso.
-- [ ] `debug.armbat.mallocconf` (MALLOC_CONF do jemalloc) — experimento aberto,
+- [x] `debug.armbat.mallocconf` (MALLOC_CONF do jemalloc) — lido em
+  `runtime/src/bionic/bionic_boot.cpp` antes do primeiro `malloc` do guest.
       sem medição. Fechar com número ou remover.
-- [ ] Registrar o diagnóstico em `docs/PERFORMANCE.md` (hoje está só na conversa).
+- [x] Diagnóstico de 1 núcleo registrado em `docs/PERFORMANCE.md`.
 
 **Pronto quando:** o número de FPS antes/depois estiver no documento, medido na
 mesma cena e no mesmo aparelho.
@@ -247,9 +248,10 @@ chamado antes do mapa estar instalado.
 - [x] Gerador de stub com verificação das instruções deslocadas
       (recusa prólogo PC-relativo; `branch`/literal calculados na instalação).
 - [ ] Registro do tratador no dispatch do `svc` com id próprio.
-- [ ] `PatchGameHook` passa a instalar stub + trampolim (hoje só escreve salto).
+- [x] Trampolim instalado a partir do mapa (`InstallGameCapture`/`InstallValueProbe`).
 - [ ] `UnpatchGameHook` restaura os bytes e libera o stub.
-- [ ] Log de instalação: endereço, bytes deslocados, id do syscall.
+- [x] Log de instalação: alvo, stub e célula (o id de `svc` não se aplica: a
+  volta é salto absoluto, não syscall).
 
 **Pronto quando:** no aparelho, entrar no mundo escreve no log o `this` do
 jogador, e o valor é diferente de 0 e estável entre frames.
@@ -295,8 +297,8 @@ HUD → tema**. A nossa já tem catálogo e tema; falta o editor.
 
 - [ ] Screenshot de: menu, mundo, HUD com vida real, painel em cada aba.
 - [ ] Log com: mapa instalado, instância capturada, chamada de função.
-- [ ] `CHANGELOG.md` com a seção "Não publicado" atualizada.
-- [ ] `docs/HOOKS.md` reescrito para o estado real (hoje ele ainda descreve o
+- [x] `CHANGELOG.md` com a seção "Não publicado" atualizada.
+- [x] `docs/HOOKS.md` reescrito para o estado real (antes descrevia o
       detour como "próximo passo" e fala de Ghidra, que não é mais necessário).
 
 ---
