@@ -59,6 +59,7 @@ class GuestActivity : ComponentActivity() {
     private var askedPermissions = false
     private var askedStorage = false
     private var backKeyDelivered = false
+    private var swallowTouch = false
 
     private val permissions = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -113,7 +114,15 @@ class GuestActivity : ComponentActivity() {
         // começa, e GuestLauncher entrega a altura na escala do guest.
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
-            guest.keyboardHeight(insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            guest.keyboardHeight(ime)
+            GuestKeyboard.setImeHeight(this, ime)
+            // O Android pode fechar o IME sem entregar Back à atividade.
+            // Nesse caso o estado nativo e o foco ficam presos; o inset 0 é
+            // o aviso que sempre chega.
+            if (ime == 0) {
+                GuestKeyboard.onImeHidden(this)
+            }
             insets
         }
         // The archive draws its own frames and asks for a screen that stays on
@@ -337,7 +346,15 @@ class GuestActivity : ComponentActivity() {
         // Uma caixa de texto do guest é o alvo do IME do host: a tecla é dela.
         // Encaminhar a mesma tecla também ao jogo duplicava cada caractere e
         // fazia o backspace/enter pular duas posições.
-        if (GuestKeyboard.active()) {
+        if (GuestKeyboard.imeVisible()) {
+            // Back fecha pelo mesmo botão do chat que limpa o estado nativo.
+            // Se fosse para o jogo, ele abria o painel lateral ou saía da tela.
+            if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_UP) {
+                    GuestKeyboard.dismiss(this)
+                }
+                return true
+            }
             return super.dispatchKeyEvent(event)
         }
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
@@ -440,6 +457,34 @@ class GuestActivity : ComponentActivity() {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        // Um toque que chega à atividade está fora da janela do IME. É o
+        // mesmo gesto do botão da esquerda: fecha o teclado pelo caminho
+        // nativo, e o toque não vai para o jogo (senão bateria no mundo).
+        if (GuestKeyboard.imeVisible()) {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                // Só o toque acima da barra do chat fecha o teclado. Um toque
+                // na própria barra é para o campo (cursor, botão), e fechar
+                // ali deixava o campo com foco sem IME.
+                val ime = GuestKeyboard.imeHeight(this)
+                val barTop = if (ime > 0) {
+                    window.decorView.height - ime - 90f
+                } else {
+                    Float.MAX_VALUE
+                }
+                if (event.y < barTop) {
+                    swallowTouch = GuestKeyboard.dismiss(this)
+                    if (swallowTouch) return true
+                }
+                swallowTouch = false
+            } else if (swallowTouch) {
+                if (event.actionMasked == MotionEvent.ACTION_UP ||
+                    event.actionMasked == MotionEvent.ACTION_CANCEL
+                ) {
+                    swallowTouch = false
+                }
+                return true
+            }
+        }
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
             logRawMotion("touch", event)
         }

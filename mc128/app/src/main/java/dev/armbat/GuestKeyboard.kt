@@ -40,6 +40,26 @@ object GuestKeyboard {
     private const val TAG = "keyboard"
 
     private val editors = WeakHashMap<Any, Editor>()
+    private val imeHeights = WeakHashMap<Any, Int>()
+
+    /** Altura real do IME informada pelos insets da janela do host. */
+    @JvmStatic
+    fun setImeHeight(activity: Any, height: Int) {
+        synchronized(imeHeights) {
+            imeHeights[activity] = height
+            // O guest MainActivity e a atividade do host são objetos
+            // diferentes; a altura fica presa também à decor, que os dois
+            // alcançam pela janela.
+            (activity as? Activity)?.window?.decorView?.let { imeHeights[it] = height }
+        }
+    }
+
+    @JvmStatic
+    fun imeHeight(activity: Any): Int = synchronized(imeHeights) {
+        imeHeights[activity]
+            ?: (activity as? Activity)?.window?.decorView?.let { imeHeights[it] }
+            ?: 0
+    }
 
     @Keep
     @JvmStatic
@@ -53,6 +73,34 @@ object GuestKeyboard {
 
     @JvmStatic
     fun active(): Boolean = synchronized(editors) { editors.values.any { it.isActive() } }
+
+    /** O IME está aberto, mesmo que o campo já tenha perdido o foco. */
+    @JvmStatic
+    fun imeVisible(): Boolean = synchronized(editors) { editors.values.any { it.visible } }
+
+    /** Chamado quando os insets dizem que o IME fechou por fora do app. */
+    @JvmStatic
+    fun onImeHidden(activity: Any) {
+        val guest = activity as? Activity ?: return
+        guest.runOnUiThread {
+            editors[guest]?.onImeHidden()
+        }
+    }
+
+    /** Fecha pelo mesmo caminho do botão da esquerda do chat. */
+    @JvmStatic
+    fun dismiss(activity: Any): Boolean {
+        val guest = activity as? Activity ?: return false
+        return synchronized(editors) {
+            val editor = editors[guest] ?: return false
+            if (editor.visible) {
+                guest.runOnUiThread { editor.hideFromUser() }
+                true
+            } else {
+                false
+            }
+        }
+    }
 
     @Keep
     @JvmStatic
@@ -78,7 +126,7 @@ object GuestKeyboard {
         override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
             if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
                 back?.invoke()
-                return false
+                return true
             }
             return super.onKeyPreIme(keyCode, event)
         }
@@ -87,6 +135,11 @@ object GuestKeyboard {
     private class Editor(private val activity: WeakReference<Activity>) {
 
         private val guest: Activity? get() = activity.get()
+
+        private var injecting = false
+
+        var visible = false
+            private set
 
         private var field: Field? = null
         private var writing = false
@@ -151,6 +204,7 @@ object GuestKeyboard {
                 field.requestFocus()
                 imm?.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
             }, 250)
+            visible = true
             ArmbatLog.i(TAG, "show: ${text.length} chars")
         }
 
@@ -179,7 +233,7 @@ object GuestKeyboard {
             field.setOnEditorActionListener(actionListener)
             field.back = {
                 ArmbatLog.i(TAG, "widget back")
-                call(backMethod)
+                hideFromUser()
             }
             this.field = field
             return field
@@ -194,10 +248,95 @@ object GuestKeyboard {
             writing = false
         }
 
+        /**
+         * Back e toque fora fecham o teclado sem sair do chat.
+         *
+         * O estado que esconde o botão de envio mora no
+         * `MinecraftKeyboardManager` (`isKeyboardActive` = bit 0 de `[+5]`).
+         * O gerenciador é capturado no primeiro `tryEnableKeyboard`; aqui o
+         * byte é limpo como `disableKeyboard` faria, e o IME do host fecha.
+         * O widget continua vivo, então o próximo toque no campo reabre o IME.
+         *
+         * Sem a captura (mapa antigo sem o símbolo), resta o botão da esquerda:
+         * ele é a mesma chamada nativa, só que por toque.
+         */
+        fun hideFromUser() {
+            // O botão da esquerda é a chamada nativa completa de
+            // `_hideKeyboard`: limpa o estado, o foco e mostra o envio.
+            if (visible) {
+                tapToggle()
+            }
+            hideImeOnly()
+        }
+
+        /**
+         * O Android fechou o IME sem passar pelo app (Back do sistema). Aqui
+         * só o foco do host é solto: nada de ler memória do guest no thread
+         * de UI, que travava a janela inteira.
+         */
+        fun onImeHidden() {
+            if (!visible) return
+            field?.clearFocus()
+            visible = false
+            ArmbatLog.i(TAG, "IME hidden by system")
+        }
+
+        /** Fecha o IME e mantém o campo para o próximo toque. */
+        private fun hideImeOnly() {
+            val guest = guest ?: return
+            val field = field ?: return
+            field.clearFocus()
+            guest.getSystemService(InputMethodManager::class.java)
+                ?.hideSoftInputFromWindow(field.windowToken, 0)
+            visible = false
+        }
+
+        /**
+         * Fallback: toca o botão da esquerda do chat (seta para baixo), que é
+         * a chamada nativa de `_hideKeyboard`.
+         */
+        fun tapToggle() {
+            val guest = guest ?: return
+            if (injecting) {
+                return
+            }
+            val decor = guest.window?.decorView ?: return
+            val fromInsets = androidx.core.view.ViewCompat.getRootWindowInsets(decor)
+                ?.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())?.bottom ?: 0
+            val ime = if (fromInsets > 0) fromInsets else imeHeight(guest)
+            if (ime <= 0) {
+                return
+            }
+            // O chat fica logo acima do IME; o botão da esquerda (a seta para
+            // baixo) fica no canto dessa barra. A posição vertical sai do
+            // insets real, não é um número fixo de tela: a barra termina em
+            // `height - ime`. O x é o centro da seta, não o botão "/" ao lado.
+            val x = 54f
+            val y = (decor.height - ime - 45).toFloat()
+            injecting = true
+            try {
+                val now = android.os.SystemClock.uptimeMillis()
+                val down = android.view.MotionEvent.obtain(
+                    now, now, android.view.MotionEvent.ACTION_DOWN, x, y, 0,
+                )
+                decor.dispatchTouchEvent(down)
+                down.recycle()
+                val up = android.view.MotionEvent.obtain(
+                    now, now + 16, android.view.MotionEvent.ACTION_UP, x, y, 0,
+                )
+                decor.dispatchTouchEvent(up)
+                up.recycle()
+                ArmbatLog.i(TAG, "toggle tap at $x,$y ime=$ime")
+            } finally {
+                injecting = false
+            }
+        }
+
         /** O mesmo efeito de `hideKeyboard`: tira o foco e fecha o IME. */
         fun hide() {
             val guest = guest ?: return
             val field = field ?: return
+            visible = false
             field.clearFocus()
             guest.getSystemService(InputMethodManager::class.java)
                 ?.hideSoftInputFromWindow(field.windowToken, 0)
