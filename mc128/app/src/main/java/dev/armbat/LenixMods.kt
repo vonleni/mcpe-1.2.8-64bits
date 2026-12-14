@@ -149,6 +149,9 @@ object LenixModRuntime {
      */
     private var freelookCamera = false
 
+    /** Só um botão ou atalho pode armar a câmera livre. */
+    private var freelookRequested = false
+
     /** O jogo já está na terceira pessoa por nosso pedido. */
     private var perspectiveOn = false
 
@@ -163,7 +166,7 @@ object LenixModRuntime {
     private val TICKED = arrayOf("combo", "cooldown", "armour", "sprint", "sneak", "zoom", "freelook")
 
     fun anyEnabled(context: Context): Boolean =
-        freelookHeld || TICKED.any { LenixMods.enabled(context, it) }
+        freelookHeld || freelookRequested || TICKED.any { LenixMods.enabled(context, it) }
 
     /**
      * O botão de freelook é de segurar: enquanto o dedo está nele, arrastar
@@ -177,11 +180,34 @@ object LenixModRuntime {
      * A perspectiva é trocada uma vez no toque inicial. Repetir a troca a
      * cada arrasto fazia a câmera piscar entre primeira e terceira pessoa.
      */
-    fun setFreelookHeld(on: Boolean) {
+    fun toggleFreelook() {
+        setFreelookHeld(!freelookHeld, "shortcut")
+    }
+
+    /** Sai do freelook em qualquer borda (painel, pausa, perda de toque). */
+    fun releaseFreelook() {
+        if (freelookHeld) {
+            setFreelookHeld(false, "release")
+        } else {
+            freelookRequested = false
+            runCatching { GuestNatives.modFreelookCamera(false, 0f, 0f) }
+            freelookSaved?.let { saved ->
+                runCatching { GuestNatives.modSetLook(saved[0], saved[1]) }
+            }
+            freelookCamera = false
+            freelookSaved = null
+        }
+    }
+
+    fun setFreelookHeld(on: Boolean, source: String) {
+        if (on && source != "touch" && source != "shortcut") {
+            return
+        }
         if (on == freelookHeld) {
             return
         }
         freelookHeld = on
+        freelookRequested = on
         if (on) {
             val look = runCatching { GuestNatives.modPlayerLook() }.getOrNull()
             freelookSaved = look
@@ -221,7 +247,7 @@ object LenixModRuntime {
      * menu do próprio jogo, a câmera orbita o modelo.
      */
     fun freelookDrag(context: Context, dx: Float, dy: Float) {
-        if (!freelookHeld) {
+        if (!freelookHeld || !freelookRequested) {
             return
         }
         // A perspectiva é tentada só no toque inicial. Repetir a chamada a
@@ -267,6 +293,16 @@ object LenixModRuntime {
         val comboOn = LenixMods.enabled(context, "combo")
         val cooldownOn = LenixMods.enabled(context, "cooldown")
         var active = comboOn || cooldownOn
+        // Nenhum estado automático pode deixar a câmera livre ligada. Se o
+        // pedido explícito sumiu, o vigia desliga o desvio nativo.
+        if (!freelookRequested && freelookCamera) {
+            runCatching { GuestNatives.modFreelookCamera(false, 0f, 0f) }
+            freelookSaved?.let { saved ->
+                runCatching { GuestNatives.modSetLook(saved[0], saved[1]) }
+            }
+            freelookCamera = false
+            freelookSaved = null
+        }
         if (active) {
             if (!trackingAttacks) {
                 // Ao ligar, o contador antigo não pode virar um combo falso;
@@ -468,6 +504,7 @@ object LenixModRuntime {
         freelookHeld = false
         freelookReady = false
         freelookCamera = false
+        freelookRequested = false
         perspectiveOn = false
         freelookSaved = null
         effects = 0

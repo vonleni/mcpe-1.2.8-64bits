@@ -302,6 +302,8 @@ class GuestActivity : ComponentActivity() {
 
     override fun onPause() {
         ArmbatLog.i(TAG, "host pause")
+        // Perder o foco pode cortar o ACTION_UP do botão de freelook.
+        LenixModRuntime.releaseFreelook()
         guest.pause()
         super.onPause()
     }

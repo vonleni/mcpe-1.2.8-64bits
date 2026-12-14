@@ -231,6 +231,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     }
 
     fun stop() {
+        LenixModRuntime.releaseFreelook()
         if (LenixKeys.listener === keyListener) {
             LenixKeys.listener = null
         }
@@ -262,6 +263,11 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     private fun setPanel(open: Boolean) {
         if (isPanelOpen == open) {
             return
+        }
+        if (open) {
+            // O painel é uma saída de emergência: nenhum toque pode continuar
+            // segurando a câmera livre por trás dele.
+            LenixModRuntime.releaseFreelook()
         }
         isPanelOpen = open
         ArmbatLog.i("Armbat", "lenix: panel ${if (open) "open" else "closed"}")
@@ -370,7 +376,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         // Freelook é de segurar: o dedo vira a câmera em terceira pessoa.
         touchKeys.onHold = { id, down ->
             if (id == "freelook") {
-                LenixModRuntime.setFreelookHeld(down)
+                LenixModRuntime.setFreelookHeld(down, "touch")
                 restartModTicker()
             }
         }
@@ -405,6 +411,14 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
     /** Alterna um mod pelo atalho de teclado ou pelo botão de toque. */
     fun toggleMod(id: String) {
+        if (id == "freelook") {
+            // Atalho: liga/desliga a câmera livre explicitamente. O botão de
+            // toque usa o modo segurar e não passa por aqui.
+            LenixModRuntime.toggleFreelook()
+            refreshHud()
+            touchKeys.syncState()
+            return
+        }
         setMod(id, !modEnabled(id))
     }
 
