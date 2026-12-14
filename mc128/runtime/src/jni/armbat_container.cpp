@@ -926,6 +926,12 @@ struct MotionAccessors {
     jmethodID edge_flags = nullptr;
     jmethodID down_time = nullptr;
     jmethodID event_time = nullptr;
+    // Pontos intermediários que o Android juntou no mesmo MOVE. Sem eles um
+    // arrasto rápido chega ao jogo como um salto só e o giro é limitado.
+    jmethodID history_size = nullptr;
+    jmethodID historical_x = nullptr;
+    jmethodID historical_y = nullptr;
+    jmethodID historical_event_time = nullptr;
     // A joystick or a mouse answers its state through this one; a touch never
     // asks for it.
     jmethodID axis_value = nullptr;
@@ -957,6 +963,10 @@ const MotionAccessors& Accessors(JNIEnv* env, jobject event) {
     accessors.edge_flags = env->GetMethodID(type, "getEdgeFlags", "()I");
     accessors.down_time = env->GetMethodID(type, "getDownTime", "()J");
     accessors.event_time = env->GetMethodID(type, "getEventTime", "()J");
+    accessors.history_size = env->GetMethodID(type, "getHistorySize", "()I");
+    accessors.historical_x = env->GetMethodID(type, "getHistoricalX", "(II)F");
+    accessors.historical_y = env->GetMethodID(type, "getHistoricalY", "(II)F");
+    accessors.historical_event_time = env->GetMethodID(type, "getHistoricalEventTime", "(I)J");
     accessors.axis_value = env->GetMethodID(type, "getAxisValue", "(I)F");
     env->DeleteLocalRef(type);
     if (env->ExceptionCheck()) {
@@ -1066,6 +1076,34 @@ Java_dev_armbat_GuestNatives_touch(JNIEnv* env, jobject /*self*/, jobject event)
     }
     if (input.pointers.empty()) {
         return JNI_FALSE;
+    }
+    // O Android entrega um MOVE com os pontos intermediários no histórico.
+    // O guest lê um evento por vez e não tem histórico próprio: enfileirar os
+    // pontos aqui é o que faz a câmera acompanhar um deslize rápido.
+    if ((input.action & 0xFF) == 2 && methods.history_size != nullptr &&
+        methods.historical_x != nullptr && methods.historical_y != nullptr &&
+        methods.historical_event_time != nullptr) {
+        const jint history = env->CallIntMethod(event, methods.history_size);
+        const jint samples = history > 64 ? 64 : history;
+        for (jint position = 0; position < samples; ++position) {
+            armbat::InputEvent sample = input;
+            sample.event_time = env->CallLongMethod(event, methods.historical_event_time, position);
+            for (jint index = 0; index < count &&
+                 static_cast<std::size_t>(index) < sample.pointers.size(); ++index) {
+                const jfloat x = env->CallFloatMethod(event, methods.historical_x, index, position);
+                const jfloat y = env->CallFloatMethod(event, methods.historical_y, index, position);
+                auto& pointer = sample.pointers[static_cast<std::size_t>(index)];
+                pointer.x = x;
+                pointer.y = y;
+                pointer.raw_x = x;
+                pointer.raw_y = y;
+            }
+            armbat::GuestInputQueue::Instance().Push(std::move(sample));
+        }
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return JNI_FALSE;
+        }
     }
     if (g_first_touch.exchange(false, std::memory_order_relaxed)) {
         ARMBAT_LOG_INFO("Armbat", "input: first touch action=%d pointers=%d x=%.1f y=%.1f",

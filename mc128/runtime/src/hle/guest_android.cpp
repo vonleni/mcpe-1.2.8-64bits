@@ -634,9 +634,10 @@ constexpr std::uint32_t kInputAxes = 64;
 constexpr std::uint32_t kInputEventBytes =
     sizeof(GuestInputEvent) + kInputPointers * sizeof(GuestInputPointer) +
     kInputAxes * sizeof(float);
-// A handful of events in flight is all a single consumer ever holds; a queue
-// that grows past them is not being drained at all.
-constexpr std::uint32_t kInputEventSlots = 8;
+// O consumidor do jogo pode ter vários eventos em voo num arrasto rápido. Com
+// oito slots, um pico fazia `getEvent` falhar e o evento era perdido no meio do
+// gesto -- a câmera parava de acompanhar o dedo.
+constexpr std::uint32_t kInputEventSlots = 64;
 
 struct InputSlot {
     std::uint32_t address = 0;

@@ -83,7 +83,7 @@ import java.util.zip.ZipFile
 object GuestDex {
 
     /** Bump when the rewrite rules or the cache layout change. */
-    private const val CACHE_VERSION = 27
+    private const val CACHE_VERSION = 29
 
     private const val CACHE_MARKER = ".ok"
     private const val DEX_CLASS_LOADER_CLASS = "Ldalvik/system/DexClassLoader;"
@@ -135,6 +135,16 @@ object GuestDex {
     private const val URL_CLASS = "Ljava/net/URL;"
     private const val INET_ADDRESS_CLASS = "Ljava/net/InetAddress;"
     private const val GUEST_ADS = "Ldev/armbat/GuestAds;"
+
+    /**
+     * Minecraft's own keyboard entry points. They build a PopupWindow whose
+     * token belongs to the guest's transplanted window; the host IME never
+     * serves it. The methods are redirected to [GUEST_KEYBOARD], which owns an
+     * editor in the host tree and forwards the text through the game's native
+     * callbacks.
+     */
+    private const val MCPE_MAIN_CLASS = "Lcom/mojang/minecraftpe/MainActivity;"
+    private const val GUEST_KEYBOARD = "Ldev/armbat/GuestKeyboard;"
 
     /**
      * The Rovio RCS ad SDK's Java facade. Its `show()` displays an in-process
@@ -486,6 +496,76 @@ object GuestDex {
                             method.name == "load" && method.parameterTypes ==
                                 listOf("Ljava/lang/String;", "Ljava/lang/String;") -> "skipLoad"
                             else -> null
+                        }
+                        val keyboard = when {
+                            method.definingClass != MCPE_MAIN_CLASS -> null
+                            !isInstance || method.returnType != "V" -> null
+                            method.name == "showKeyboard" && method.parameterTypes ==
+                                listOf("Ljava/lang/String;", "I", "Z", "Z") -> "show"
+                            method.name == "updateTextboxText" && method.parameterTypes ==
+                                listOf("Ljava/lang/String;") -> "update"
+                            method.name == "hideKeyboard" && method.parameterTypes.isEmpty() -> "hide"
+                            else -> null
+                        }
+                        if (keyboard != null) {
+                            val implementation = method.implementation
+                            val receiver = implementation?.let {
+                                it.registerCount - (method.parameters.size + 1)
+                            }
+                            if (implementation != null && receiver != null && receiver >= 0 &&
+                                receiver < implementation.registerCount
+                            ) {
+                                val target = if (keyboard == "show") {
+                                    ImmutableMethodReference(
+                                        GUEST_KEYBOARD,
+                                        "show",
+                                        listOf(
+                                            "Ljava/lang/Object;",
+                                            "Ljava/lang/String;",
+                                            "I",
+                                            "Z",
+                                            "Z",
+                                        ),
+                                        "V",
+                                    )
+                                } else if (keyboard == "update") {
+                                    ImmutableMethodReference(
+                                        GUEST_KEYBOARD,
+                                        "update",
+                                        listOf("Ljava/lang/Object;", "Ljava/lang/String;"),
+                                        "V",
+                                    )
+                                } else {
+                                    ImmutableMethodReference(
+                                        GUEST_KEYBOARD,
+                                        "hide",
+                                        listOf("Ljava/lang/Object;"),
+                                        "V",
+                                    )
+                                }
+                                val call = ImmutableInstruction3rc(
+                                    Opcode.INVOKE_STATIC_RANGE,
+                                    receiver,
+                                    method.parameters.size + 1,
+                                    target,
+                                )
+                                val body = ImmutableMethodImplementation(
+                                    implementation.registerCount,
+                                    listOf(call, ImmutableInstruction10x(Opcode.RETURN_VOID)),
+                                    emptyList(),
+                                    emptyList(),
+                                )
+                                return ImmutableMethod(
+                                    method.definingClass,
+                                    method.name,
+                                    method.parameters,
+                                    method.returnType,
+                                    method.accessFlags,
+                                    method.annotations,
+                                    method.hiddenApiRestrictions,
+                                    body,
+                                )
+                            }
                         }
                         if (helper != null) {
                             val implementation = method.implementation

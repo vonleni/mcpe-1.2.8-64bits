@@ -22,6 +22,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -105,6 +106,16 @@ class GuestActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(LenixUi.backdrop),
         )
         hideSystemBars()
+        // O teclado não pode redimensionar a janela: o guest desenha num
+        // SurfaceView de tamanho fixo e o Minecraft posiciona o chat pela
+        // altura que ele mesmo pergunta (MainActivity.getKeyboardHeight()).
+        // A janela continua do mesmo tamanho; só os insets avisam onde o IME
+        // começa, e GuestLauncher entrega a altura na escala do guest.
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
+            guest.keyboardHeight(insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
+            insets
+        }
         // The archive draws its own frames and asks for a screen that stays on
         // through its own window, which the platform never sees: the flag is
         // held by the activity the window really belongs to.
@@ -322,6 +333,12 @@ class GuestActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Uma caixa de texto do guest é o alvo do IME do host: a tecla é dela.
+        // Encaminhar a mesma tecla também ao jogo duplicava cada caractere e
+        // fazia o backspace/enter pular duas posições.
+        if (GuestKeyboard.active()) {
+            return super.dispatchKeyEvent(event)
+        }
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
             if (event.action == KeyEvent.ACTION_DOWN) {
                 // The client's panel owns the back key while it is open.
@@ -456,10 +473,7 @@ class GuestActivity : ComponentActivity() {
 
     @Suppress("DEPRECATION")
     override fun startActivityFromChild(child: Activity, intent: Intent, requestCode: Int) {
-        if (guest.startGuestActivity(intent, requestCode)) {
-            return
-        }
-        super.startActivityFromChild(child, intent, requestCode)
+        guest.startActivityFromGuest(child, intent, requestCode, null)
     }
 
     @Suppress("DEPRECATION")
@@ -469,10 +483,7 @@ class GuestActivity : ComponentActivity() {
         requestCode: Int,
         options: Bundle?,
     ) {
-        if (guest.startGuestActivity(intent, requestCode)) {
-            return
-        }
-        super.startActivityFromChild(child, intent, requestCode, options)
+        guest.startActivityFromGuest(child, intent, requestCode, options)
     }
 
     /**

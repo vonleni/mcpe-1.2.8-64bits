@@ -62,6 +62,22 @@ Todas as mudanças relevantes deste projeto. O formato segue
 
 ### Corrigido
 
+- **Caminho da skin fora da árvore do guest**: o framework devolve o caminho
+  real do arquivo escolhido (`_data`), mas o mapeador nativo o aninhava em
+  `/storage/emulated/0/armbat/...`; o jogo abria um arquivo inexistente e
+  recusava a skin. Caminhos absolutos do armazenamento compartilhado que
+  existem no host agora passam direto; os que não existem continuam isolados.
+- **Skin recusada depois do seletor**: o Minecraft 1.2.8 consulta a coluna
+  `_data` da URI e passa o caminho para o código nativo. O Google Fotos devolve
+  uma URI sem arquivo local, então o jogo recebia um caminho vazio e dizia que
+  a imagem não era uma skin. A imagem escolhida agora é copiada para o
+  MediaStore e o jogo recebe uma URI com caminho real, preservando os bytes.
+- **Seletor de arquivo sem retorno**: a atividade do jogo tem a `GuestActivity`
+  como `mParent`, então `startActivityForResult` chega em
+  `startActivityFromChild`, não na `Instrumentation`. Esse caminho abria o
+  seletor pela plataforma sem guardar a atividade que pediu; ao escolher a skin,
+  o resultado não tinha para quem voltar. Agora ele passa pelo mesmo código de
+  resultado do host e guarda o `child` até o arquivo ser escolhido.
 - **Botão com o dedo já no jogo**: o popup recebia o gesto inteiro, mas a
   decisão usava sempre o dedo 0 (`ev.x/ev.y`); um segundo dedo num botão era
   testado na posição do primeiro e ia para o jogo. O gesto agora é dividido por

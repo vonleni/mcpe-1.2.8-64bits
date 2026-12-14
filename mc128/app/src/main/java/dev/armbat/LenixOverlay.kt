@@ -724,13 +724,24 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
                 if (ownPointer < 0 && owns(ev.getX(index), ev.getY(index))) {
                     ownPointer = id
                     ownDownTime = ev.eventTime
+                    passthrough = false
                     sendSelf(ev, id, MotionEvent.ACTION_DOWN)
                 } else {
                     val first = gamePointers.isEmpty()
                     gamePointers.add(id)
                     if (first) {
                         gameDownTime = ev.eventTime
-                        sendGame(ev, listOf(id), MotionEvent.ACTION_DOWN, 0)
+                        // Um gesto que não tocou em nada nosso não precisa ser
+                        // recriado: entregar o original preserva ponteiros,
+                        // tempos e o histórico que o arrasto rápido usa.
+                        passthrough = ownPointer < 0
+                        if (passthrough) {
+                            forwardOriginal(ev)
+                        } else {
+                            sendGame(ev, listOf(id), MotionEvent.ACTION_DOWN, 0)
+                        }
+                    } else if (passthrough) {
+                        forwardOriginal(ev)
                     } else {
                         // O evento do segundo dedo leva TODOS os ponteiros do
                         // jogo: `ACTION_POINTER_DOWN` com índice 1 num evento de
@@ -747,7 +758,9 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
             MotionEvent.ACTION_MOVE -> {
                 if (ownPointer >= 0) sendSelf(ev, ownPointer, MotionEvent.ACTION_MOVE)
-                if (gamePointers.isNotEmpty()) {
+                if (passthrough) {
+                    forwardOriginal(ev)
+                } else if (gamePointers.isNotEmpty()) {
                     sendGame(ev, gamePointers, MotionEvent.ACTION_MOVE, 0)
                 }
                 return true
@@ -761,18 +774,29 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
                 } else if (id in gamePointers) {
                     val at = gamePointers.indexOf(id)
                     val last = gamePointers.size == 1
-                    sendGame(
-                        ev, gamePointers,
-                        if (last) MotionEvent.ACTION_UP else MotionEvent.ACTION_POINTER_UP,
-                        if (last) 0 else at,
-                    )
+                    if (passthrough) {
+                        forwardOriginal(ev)
+                    } else {
+                        sendGame(
+                            ev, gamePointers,
+                            if (last) MotionEvent.ACTION_UP else MotionEvent.ACTION_POINTER_UP,
+                            if (last) 0 else at,
+                        )
+                    }
                     gamePointers.removeAt(at)
+                    if (gamePointers.isEmpty()) passthrough = false
                 }
                 return true
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                cancelStreams(ev)
+                if (passthrough) {
+                    forwardOriginal(ev)
+                } else {
+                    cancelStreams(ev)
+                }
+                passthrough = false
+                gamePointers.clear()
                 return true
             }
         }
@@ -781,6 +805,9 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
     /** Ponteiro (um dedo) que a sobreposição está usando agora. */
     private var ownPointer = -1
+
+    /** O gesto é só do jogo: entrega o evento original, sem recriar. */
+    private var passthrough = false
 
     /** Ponteiros (dedos) no fluxo do jogo, na ordem em que desceram. */
     private val gamePointers = ArrayList<Int>()
@@ -825,11 +852,13 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         }
         val properties = Array(ids.size) { MotionEvent.PointerProperties() }
         val coords = Array(ids.size) { MotionEvent.PointerCoords() }
+        val fromIndices = IntArray(ids.size)
         for (at in ids.indices) {
             val from = ev.findPointerIndex(ids[at])
             if (from < 0) {
                 return null
             }
+            fromIndices[at] = from
             ev.getPointerProperties(from, properties[at])
             ev.getPointerCoords(from, coords[at])
         }
@@ -840,11 +869,25 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         } else {
             action
         }
-        return MotionEvent.obtain(
+        val event = MotionEvent.obtain(
             downTime, ev.eventTime, shifted, ids.size, properties, coords,
             ev.metaState, ev.buttonState, ev.xPrecision, ev.yPrecision,
             ev.deviceId, ev.edgeFlags, ev.source, ev.flags,
         )
+        // O Android junta vários movimentos num único MotionEvent e guarda os
+        // anteriores em `history`. Recriar o evento sem eles fazia um arrasto
+        // rápido chegar ao jogo como um salto só -- o jogo descartava/limitava
+        // esse salto e a câmera parecia travar.
+        if (shifted == MotionEvent.ACTION_MOVE && ev.historySize > 0) {
+            val history = Array(ids.size) { MotionEvent.PointerCoords() }
+            for (position in 0 until ev.historySize) {
+                for (at in ids.indices) {
+                    ev.getHistoricalPointerCoords(fromIndices[at], position, history[at])
+                }
+                event.addBatch(ev.getHistoricalEventTime(position), history, ev.metaState)
+            }
+        }
+        return event
     }
 
     private fun sendSelf(ev: MotionEvent, id: Int, action: Int) {
@@ -854,6 +897,15 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         } finally {
             copy.recycle()
         }
+    }
+
+    /** Gesto sem botão do Lenix: o jogo recebe o evento como o Android o fez. */
+    private fun forwardOriginal(ev: MotionEvent) {
+        val activity = host
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
+            return
+        }
+        runCatching { activity.dispatchTouchEvent(ev) }
     }
 
     private fun sendGame(ev: MotionEvent, ids: List<Int>, action: Int, index: Int) {

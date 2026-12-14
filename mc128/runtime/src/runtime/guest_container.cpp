@@ -1319,6 +1319,25 @@ struct GuestContainer::Impl {
             if (path.compare(0, host_data_dir.size(), host_data_dir) == 0) {
                 return path;
             }
+            // O framework entrega caminhos absolutos do armazenamento
+            // compartilhado quando o seletor devolve um arquivo (a coluna
+            // `_data`). Esse arquivo já está no lugar certo; aninhá-lo dentro da
+            // árvore do guest faz o jogo abrir um caminho que não existe e
+            // recusar a skin. Só os caminhos que existem no host passam direto;
+            // o resto continua isolado na árvore do guest.
+            if (std::filesystem::path(path).is_absolute()) {
+                for (const std::string_view external :
+                     {"/sdcard/", "/storage/emulated/0/", "/storage/self/primary/"}) {
+                    if (path.compare(0, external.size(), external) != 0) {
+                        continue;
+                    }
+                    std::error_code missing;
+                    if (std::filesystem::exists(path, missing)) {
+                        return path;
+                    }
+                    break;
+                }
+            }
             if (path.compare(0, data_alias.size(), data_alias) == 0) {
                 std::string real = host_data_dir + path.substr(data_alias.size());
                 std::error_code missing;

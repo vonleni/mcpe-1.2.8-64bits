@@ -1275,24 +1275,58 @@ class GuestLauncher(private val host: Activity) {
             requestCode: Int,
             options: android.os.Bundle?,
         ): Instrumentation.ActivityResult? {
-            if (startGuestActivity(intent, requestCode)) {
-                return null
-            }
-            ArmbatLog.i(TAG, "guest startActivity leaves the container: $intent code=$requestCode")
-            if (requestCode >= 0) {
-                // O jogo espera um resultado: o seletor abre pela atividade do
-                // host, e o onActivityResult dela devolve o arquivo escolhido
-                // para a atividade do jogo que fez o pedido.
-                guestResultCaller = session?.stack?.lastOrNull()?.activity
-                host.startActivityForResult(intent, guestResultBase + requestCode, options)
-            } else {
-                host.startActivity(intent, options)
-            }
+            launchGuestRequest(
+                intent, requestCode, options,
+                session?.stack?.lastOrNull()?.activity,
+            )
             return null
         }
     }
 
     private val instrumentation by lazy { GuestInstrumentation() }
+
+    /**
+     * Abre uma tela que sai do container, guardando quem pediu o resultado.
+     *
+     * O caminho normal de `startActivityForResult` da atividade do jogo não é a
+     * Instrumentation: `mParent` é a GuestActivity, então a chamada chega em
+     * `startActivityFromChild`. Sem guardar o `child` aqui, o seletor de skin
+     * abria mas o resultado não tinha para quem voltar -- o jogador escolhia o
+     * arquivo e o jogo continuava esperando.
+     */
+    fun startActivityFromGuest(
+        child: Activity,
+        intent: Intent,
+        requestCode: Int,
+        options: android.os.Bundle?,
+    ): Boolean {
+        launchGuestRequest(intent, requestCode, options, child)
+        return true
+    }
+
+    /**
+     * O seletor, a câmera e as demais telas externas rodam na atividade do
+     * host. O código do pedido leva o prefixo do guest para o resultado não se
+     * confundir com os pedidos do AndroidX; o chamador fica guardado até ele
+     * voltar.
+     */
+    private fun launchGuestRequest(
+        intent: Intent,
+        requestCode: Int,
+        options: android.os.Bundle?,
+        caller: Activity?,
+    ) {
+        if (startGuestActivity(intent, requestCode)) {
+            return
+        }
+        ArmbatLog.i(TAG, "guest startActivity leaves the container: $intent code=$requestCode")
+        if (requestCode in 0..(0xFFFF - guestResultBase)) {
+            guestResultCaller = caller
+            host.startActivityForResult(intent, guestResultBase + requestCode, options)
+        } else {
+            host.startActivity(intent, options)
+        }
+    }
 
     /**
      * Entrega ao arquivo o resultado de uma tela que saiu do container.
@@ -1314,6 +1348,15 @@ class GuestLauncher(private val host: Activity) {
             return true
         }
         ArmbatLog.i(TAG, "guest result: code=$code result=$resultCode data=$data")
+        // O Minecraft 1.2.8 não abre a URI do seletor: ele consulta `_data` e
+        // passa o caminho para o código nativo. Provedores modernos (Google
+        // Fotos, por exemplo) não têm esse caminho, então a skin era recusada.
+        // Uma cópia no MediaStore dá ao jogo um arquivo local de verdade.
+        val delivered = if (code == 1 && resultCode == Activity.RESULT_OK && data?.data != null) {
+            localPickResult(data)
+        } else {
+            data
+        }
         runCatching {
             val method = Activity::class.java.getDeclaredMethod(
                 "onActivityResult",
@@ -1322,9 +1365,69 @@ class GuestLauncher(private val host: Activity) {
                 Intent::class.java,
             )
             method.isAccessible = true
-            method.invoke(caller, code, resultCode, data)
+            method.invoke(caller, code, resultCode, delivered)
         }.onFailure { ArmbatLog.w(TAG, "guest result: $it") }
         return true
+    }
+
+    /**
+     * Copia a imagem escolhida para um arquivo local e devolve uma URI do
+     * MediaStore com `_data`.
+     *
+     * A cópia preserva os bytes originais: o jogo valida o PNG e o alpha, não
+     * a URI de origem. Se o provedor não puder ser lido ou a inserção falhar,
+     * o resultado original é entregue para não transformar um erro de cópia
+     * em um seletor que nunca responde.
+     */
+    private fun localPickResult(data: Intent): Intent {
+        val source = data.data ?: return data
+        if (source.scheme == "file") {
+            return data
+        }
+        val resolver = host.contentResolver
+        val name = "lenix-skin-${System.currentTimeMillis()}.png"
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                put(
+                    android.provider.MediaStore.Images.Media.RELATIVE_PATH,
+                    android.os.Environment.DIRECTORY_PICTURES + "/Lenix",
+                )
+            }
+        }
+        val destination = runCatching {
+            resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        }.getOrNull() ?: run {
+            ArmbatLog.w(TAG, "picked image: MediaStore insert failed")
+            return data
+        }
+        val copied = runCatching {
+            resolver.openInputStream(source)?.use { input ->
+                resolver.openOutputStream(destination)?.use { output ->
+                    input.copyTo(output)
+                } ?: error("no output stream for $destination")
+            } ?: error("no input stream for $source")
+        }.isSuccess
+        if (!copied) {
+            runCatching { resolver.delete(destination, null, null) }
+            ArmbatLog.w(TAG, "picked image: copy failed: $source")
+            return data
+        }
+        val path = runCatching {
+            resolver.query(
+                destination,
+                arrayOf(android.provider.MediaStore.Images.Media.DATA),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
+        ArmbatLog.i(TAG, "picked image: $source -> $destination path=$path")
+        return Intent(data).setData(destination)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
     /**
@@ -2625,6 +2728,40 @@ class GuestLauncher(private val host: Activity) {
 
     /** Whether an archive is loaded and holding this process's window. */
     fun isRunning(): Boolean = session != null
+
+    /**
+     * A altura do teclado, em pixels do guest.
+     *
+     * O 1.2.8 pergunta `MainActivity.getKeyboardHeight()` para desenhar o campo
+     * de chat acima do teclado. A janela do guest é um view dentro da janela do
+     * host, então o listener de layout do jogo nunca vê o IME: o host mede os
+     * insets e grava o valor que o jogo leria. A escala é a mesma da moldura
+     * (decor do guest / decor do host), não a densidade da tela.
+     */
+    fun keyboardHeight(hostPixels: Int) {
+        val hosted = hosted ?: return
+        val hostHeight = host.window.decorView.height
+        val guestHeight = hosted.window.decorView.height
+        if (hostHeight <= 0 || guestHeight <= 0) {
+            return
+        }
+        val guestPixels = (hostPixels.toLong() * guestHeight / hostHeight).toInt()
+        if (guestPixels == lastKeyboardHeight) {
+            return
+        }
+        lastKeyboardHeight = guestPixels
+        runCatching {
+            hosted.activity.javaClass
+                .getField("virtualKeyboardHeight")
+                .setInt(hosted.activity, guestPixels)
+            ArmbatLog.i(TAG, "keyboard height: $hostPixels host -> $guestPixels guest")
+        }.onFailure {
+            ArmbatLog.w(TAG, "keyboard height: ${hosted.info.name}: $it")
+        }
+    }
+
+    /** Último valor entregue ao guest, para não logar a cada frame. */
+    private var lastKeyboardHeight = -1
 
     /** Lenix Client's overlay, when the game is on screen. */
     fun lenix(): LenixOverlay? = overlay
