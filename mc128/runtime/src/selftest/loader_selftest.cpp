@@ -473,6 +473,95 @@ SuiteReport RunLoaderSelftest() {
     report.Check("imports.realloc", grown == 72,
                  detail::Format("lib_realloc_sum(10,4)=%u (old contents preserved)", grown));
 
+    // --- AConfiguration --------------------------------------------------------
+    // Each handle is a configuration of its own, as on the platform: a fresh one
+    // reads zero, a field set on one is not seen through another, and a deleted
+    // handle reads zero again.
+    {
+        const auto platform = [&](const char* name,
+                                  std::initializer_list<std::uint32_t> args) -> std::uint32_t {
+            const std::uint32_t address = hle.Resolve(name);
+            if (address == 0) {
+                report.Fail(std::string("symbol.") + name, "not registered");
+                return 0;
+            }
+            machine.ClearError();
+            const std::uint32_t value = machine.CallFunction(address, args);
+            if (!machine.LastError().empty()) {
+                report.Fail(std::string("call.") + name, machine.LastError());
+            }
+            return value;
+        };
+        const std::uint32_t first = platform("AConfiguration_new", {});
+        const std::uint32_t second = platform("AConfiguration_new", {});
+        const std::uint32_t fresh = platform("AConfiguration_getDensity", {first});
+        platform("AConfiguration_setDensity", {first, 320});
+        const std::uint32_t density = platform("AConfiguration_getDensity", {first});
+        const std::uint32_t other = platform("AConfiguration_getDensity", {second});
+        report.Check("config.fields",
+                     first != 0 && second != 0 && first != second && fresh == 0 &&
+                         density == 320 && other == 0,
+                     detail::Format("fresh=%u set=%u other=%u", fresh, density, other));
+
+        // A manager the container never handed out fills nothing.
+        platform("AConfiguration_fromAssetManager", {first, 0});
+        const std::uint32_t kept = platform("AConfiguration_getDensity", {first});
+        report.Check("config.no_manager", kept == 320,
+                     detail::Format("density after an unknown manager=%u", kept));
+
+        platform("AConfiguration_setOrientation", {second, 2});
+        platform("AConfiguration_copy", {second, first});
+        const std::uint32_t copied = platform("AConfiguration_getDensity", {second});
+        const std::uint32_t orientation = platform("AConfiguration_getOrientation", {second});
+        const std::uint32_t difference = platform("AConfiguration_diff", {first, second});
+        report.Check("config.copy", copied == 320 && orientation == 0 && difference == 0,
+                     detail::Format("density=%u orientation=%u diff=0x%x", copied,
+                                    orientation, difference));
+
+        // An orientation makes a configuration more specific; a null request
+        // ranks by that alone, and an unknown request answers nothing.
+        const std::uint32_t oriented = platform("AConfiguration_new", {});
+        platform("AConfiguration_setOrientation", {oriented, 2});
+        const std::uint32_t matches = platform("AConfiguration_match", {first, second});
+        const std::uint32_t better = platform("AConfiguration_isBetterThan", {oriented, first, 0});
+        const std::uint32_t worse = platform("AConfiguration_isBetterThan", {first, oriented, 0});
+        const std::uint32_t unknown =
+            platform("AConfiguration_isBetterThan", {oriented, first, 0xdead});
+        report.Check("config.compare", matches == 1 && better == 1 && worse == 0 && unknown == 0,
+                     detail::Format("match=%u better=%u worse=%u unknown=%u", matches, better,
+                                    worse, unknown));
+        platform("AConfiguration_delete", {oriented});
+
+        // Language and country are two-letter codes in guest memory: a fresh
+        // configuration reads none, a set one reads back, and an unknown handle
+        // leaves the buffer as it was.
+        const std::uint32_t codes = hle.AllocateData(16);
+        char* const text = reinterpret_cast<char*>(arena.Ptr(codes));
+        std::memcpy(text, "xx\0\0fr\0\0CA\0\0zz\0", 16);
+        const std::uint32_t localized = platform("AConfiguration_new", {});
+        platform("AConfiguration_getLanguage", {localized, codes});
+        const bool none = text[0] == 0 && text[1] == 0;
+        platform("AConfiguration_setLanguage", {localized, codes + 4});
+        platform("AConfiguration_setCountry", {localized, codes + 8});
+        platform("AConfiguration_getLanguage", {localized, codes});
+        platform("AConfiguration_getCountry", {localized, codes + 2});
+        platform("AConfiguration_getLanguage", {0xdead, codes + 12});
+        const std::string read_back(text, 4);
+        const std::string untouched(text + 12, 2);
+        report.Check("config.locale", none && read_back == "frCA" && untouched == "zz",
+                     detail::Format("fresh=%s set=%s unknown=%s", none ? "none" : "filled",
+                                    read_back.c_str(), untouched.c_str()));
+        platform("AConfiguration_delete", {localized});
+
+        platform("AConfiguration_delete", {first});
+        platform("AConfiguration_delete", {first});  // a second delete is ignored
+        const std::uint32_t gone = platform("AConfiguration_getDensity", {first});
+        const std::uint32_t survivor = platform("AConfiguration_getDensity", {second});
+        report.Check("config.delete", gone == 0 && survivor == 320,
+                     detail::Format("deleted=%u other=%u", gone, survivor));
+        platform("AConfiguration_delete", {second});
+    }
+
     // --- Raw syscalls (SVC #0, r7 = number) ----------------------------------
     std::string temp_path;
     {

@@ -426,7 +426,7 @@ armbat_embed_binary("${_sysroot_boot}" "${_boot_header}" guest_boot kBoot)
 add_custom_target(guest_sysroot DEPENDS ${_sysroot_header_list} "${_boot_header}")
 
 # --- Guest platform shims ----------------------------------------------------
-# A game links against libEGL, libGLESv2, libandroid, liblog, libOpenSLES and
+# A game links against libEGL, libGLESv2, libGLESv3, libandroid, liblog, libOpenSLES and
 # friends. The device's implementations cannot run here (they talk to real
 # drivers), so the container answers those APIs itself. The guest still has to
 # load a library with that name and resolve every imported symbol, so each shim

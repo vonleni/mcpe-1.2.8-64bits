@@ -2,6 +2,7 @@ package dev.armbat
 
 import android.app.Activity
 import android.content.Context
+import dev.armbat.mods.LenixScripts
 import android.content.Intent
 import android.graphics.drawable.RippleDrawable
 import android.content.res.ColorStateList
@@ -17,12 +18,15 @@ import android.text.TextWatcher
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -69,21 +73,55 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         isTouchable = true
         isOutsideTouchable = false
         isClippingEnabled = false
-        inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
+        // O painel tem um EditText de busca: sem pedir o IME, o teclado do
+        // sistema nunca abre dentro de um popup (Samsung e Xiaomi inclusive).
+        inputMethodMode = PopupWindow.INPUT_METHOD_NEEDED
         setBackgroundDrawable(null)
     }
 
-    private val stats = LenixStats()
     private val handler = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
         override fun run() {
+            // O hook pode precisar de mais de uma tentativa (a imagem do jogo
+            // carrega depois da sobreposição). install() tem backoff próprio e
+            // volta na hora quando já está armado.
+            LenixHooks.retryIfNeeded(context)
+            LenixHooks.watchdog()
             refreshHud()
             handler.postDelayed(this, config.hudInterval.coerceIn(200, 2000).toLong())
         }
     }
 
+    /**
+     * Tick curto dos mods de estado: sprint/sneak precisam ser reaplicados e o
+     * combo conta ataques sem depender do intervalo do HUD.
+     */
+    private val modTicker = object : Runnable {
+        override fun run() {
+            // 10 Hz basta para sprint/sneak/cooldown; 20 Hz mantinha a thread
+            // principal acordada sem ganho visível.
+            if (LenixModRuntime.tick(context)) {
+                handler.postDelayed(this, 100L)
+            }
+        }
+    }
+
+    /** Só existe ticker enquanto algum mod de estado está ligado. */
+    private fun restartModTicker() {
+        handler.removeCallbacks(modTicker)
+        // Um último tick aplica o desligamento (FOV de volta ao padrão, sprint
+        // e sneak soltos) antes de o ticker parar. Sem ele, desligar um mod
+        // deixava o jogo no estado anterior até outro mod acordar o ticker.
+        if (LenixModRuntime.tick(context)) {
+            handler.postDelayed(modTicker, 100L)
+        }
+    }
+
     /** O HUD inteiro: um passe de desenho, um elemento por leitor. */
     private val hud = LenixHudView(context)
+
+    /** Botões de toque dos mods (zoom, sprint...): alternam sem abrir o menu. */
+    private val touchKeys = LenixTouchKeys(context)
     private val button = LenixFab(context)
     private val panel = LinearLayout(context)
 
@@ -107,9 +145,6 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
     /** Texto da busca. */
     private var searchQuery = ""
-
-    /** Seção aberta como página; nulo mostra a grade. */
-    private var openSection: String? = null
 
     /** Módulo aberto na tela de configuração. */
     private var openMod: String? = null
@@ -143,10 +178,12 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         isFocusable = false
         setBackgroundColor(Color.TRANSPARENT)
         buildHud()
+        buildTouchKeys()
         buildCrosshair()
         buildButton()
         buildPanel()
         refreshHud()
+        restartModTicker()
     }
 
     // ---- lifecycle ---------------------------------------------------------
@@ -179,16 +216,31 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         // O jogo já carregou a imagem quando a sobreposição entra: é aqui que o
         // mapa de símbolos consegue resolver endereço para as funções do jogo.
         LenixHooks.install(context)
+        LenixScripts.start(context)
         LenixKeys.listener = keyListener
+        // A tecla capturada na tela de ajuste volta para a mesma página.
+        LenixBinds.onCapture = { id ->
+            if (openMod == id && isPanelOpen) {
+                buildContent()
+            }
+        }
+        applyTouchKeys()
         handler.removeCallbacks(ticker)
         handler.post(ticker)
+        restartModTicker()
     }
 
     fun stop() {
         if (LenixKeys.listener === keyListener) {
             LenixKeys.listener = null
         }
+        LenixBinds.onCapture = null
+        LenixBinds.cancelCapture()
+        // Sem isso, fechar o painel deixava o ticker de 100 ms dos mods
+        // acordando a thread principal com o jogo em segundo plano.
+        handler.removeCallbacks(modTicker)
         handler.removeCallbacks(ticker)
+        LenixScripts.stop()
     }
 
     fun closePanel(): Boolean {
@@ -220,10 +272,15 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             scrim.visibility = VISIBLE
             panel.visibility = VISIBLE
             resize.visibility = VISIBLE
+            applyTouchKeys()
             // A busca é um EditText de verdade: para o teclado abrir, o popup
             // precisa aceitar foco. Fechado, ele volta a ser um véu passivo.
             runCatching {
                 popup.isFocusable = true
+                // Encolhe a janela quando o teclado abre, para o campo de busca
+                // e o conteúdo não ficarem atrás dele.
+                popup.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
                 popup.update()
             }
             LenixMotion.sheetIn(panel, sideShift())
@@ -237,8 +294,14 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             }, 400)
         } else {
             scrim.visibility = GONE
+            applyTouchKeys()
+            runCatching {
+                context.getSystemService(InputMethodManager::class.java)
+                    ?.hideSoftInputFromWindow(windowToken, 0)
+            }
             runCatching {
                 popup.isFocusable = false
+                popup.inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
                 popup.update()
             }
             resize.visibility = GONE
@@ -295,6 +358,56 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         hud.invalidate()
     }
 
+    /**
+     * Os botões de toque ficam abaixo do painel e acima do HUD: o menu os cobre
+     * quando abre, e eles cobrem os números sem depender da ordem de criação.
+     */
+    private fun buildTouchKeys() {
+        touchKeys.visibility = GONE
+        touchKeys.onToggle = { id -> toggleMod(id) }
+        touchKeys.isOn = { id -> modEnabled(id) }
+        touchKeys.onMoved = { id, x, y -> LenixBinds.setPosition(context, id, x, y) }
+        // Freelook é de segurar: o dedo vira a câmera em terceira pessoa.
+        touchKeys.onHold = { id, down ->
+            if (id == "freelook") {
+                LenixModRuntime.setFreelookHeld(down)
+                restartModTicker()
+            }
+        }
+        touchKeys.onHoldDrag = { id, dx, dy ->
+            if (id == "freelook") {
+                LenixModRuntime.freelookDrag(context, dx, dy)
+            }
+        }
+        addView(touchKeys, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        applyTouchKeys()
+    }
+
+    private fun applyTouchKeys() {
+        touchKeys.accent = accent()
+        touchKeys.size = config.touchSize
+        touchKeys.opacity = config.touchOpacity
+        touchKeys.holdIds = if (LenixMods.bool(context, "freelook.hold", true)) {
+            setOf("freelook")
+        } else {
+            emptySet()
+        }
+        touchKeys.refresh()
+        val any = LenixMods.ALL.any { it.ready && LenixBinds.button(context, it.id) }
+        // No editor os botões ficam visíveis e arrastáveis: é lá que a posição
+        // deles é escolhida, e um botão escondido não pode ser movido.
+        val editing = editorRoot != null
+        val visible = any && (!isPanelOpen || editing)
+        touchKeys.visibility = if (visible) VISIBLE else GONE
+        touchKeys.interactive = visible
+        touchKeys.editing = editing
+    }
+
+    /** Alterna um mod pelo atalho de teclado ou pelo botão de toque. */
+    fun toggleMod(id: String) {
+        setMod(id, !modEnabled(id))
+    }
+
     /** A cor dos números do HUD, escolhida na aba HUD. */
     private fun hudColor(): Int = LenixTheme.hudText(config, accent())
 
@@ -302,6 +415,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     private fun applyHudEdit() {
         hud.isClickable = hudEdit
         hud.alpha = if (hudEdit) 0.78f else 1f
+        applyTouchKeys()
     }
 
     /** O jogo avisou que uma tecla mudou: repinta o elemento do HUD. */
@@ -356,7 +470,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     private fun buildButton() {
         button.setAccent(accent(), accent2(), panelColor())
         button.visibility = if (config.overlay) VISIBLE else GONE
-        addView(button, LayoutParams(dp(54f), dp(54f), Gravity.TOP or Gravity.START))
+        addView(button, LayoutParams(dp(76f), dp(30f), Gravity.TOP or Gravity.START))
         applyButtonPosition()
         button.setOnTouchListener(DragListener())
     }
@@ -373,16 +487,18 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         if (width == 0 || height == 0) {
             return
         }
-        val side = dp(54f)
+        // A pílula pequena no canto, não o disco grande de antes.
+        val buttonWidth = dp(76f)
+        val buttonHeight = dp(30f)
         val marginX = dp(4f)
         val marginY = dp(4f)
-        val maxX = (width - side - marginX).coerceAtLeast(marginX)
-        val maxY = (height - side - marginY).coerceAtLeast(marginY)
-        val x = (config.buttonX.coerceIn(0f, 1f) * width - side / 2f)
+        val maxX = (width - buttonWidth - marginX).coerceAtLeast(marginX)
+        val maxY = (height - buttonHeight - marginY).coerceAtLeast(marginY)
+        val x = (config.buttonX.coerceIn(0f, 1f) * width - buttonWidth / 2f)
             .toInt().coerceIn(marginX, maxX)
-        val y = (config.buttonY.coerceIn(0f, 1f) * height - side / 2f)
+        val y = (config.buttonY.coerceIn(0f, 1f) * height - buttonHeight / 2f)
             .toInt().coerceIn(marginY, maxY)
-        val params = LayoutParams(side, side, Gravity.TOP or Gravity.START)
+        val params = LayoutParams(buttonWidth, buttonHeight, Gravity.TOP or Gravity.START)
         params.leftMargin = x
         params.topMargin = y
         // The drag moves the view with a translation; once the position is the
@@ -558,13 +674,17 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         // O editor é um filho do overlay e precisa receber o toque: sem isto o
         // evento ia para o jogo e a tela do editor ficava morta.
         if (editorRoot != null) {
+            cancelStreams(ev)
             super.dispatchTouchEvent(ev)
             return true
         }
         if (isPanelOpen) {
+            // O painel captura o gesto; um dedo que já estava no jogo precisa
+            // receber CANCEL, senão o movimento continua sem ninguém.
+            cancelStreams(ev)
             // Tapping outside the panel closes it -- and the tap goes no further,
             // so closing the menu never presses a button in the game.
-            if (!hits(panel, ev)) {
+            if (!hits(panel, ev.x, ev.y)) {
                 if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
                     setPanel(false)
                 }
@@ -573,26 +693,195 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             super.dispatchTouchEvent(ev)
             return true
         }
-        if (hudEdit && hits(hud, ev)) {
-            return super.dispatchTouchEvent(ev)
+
+        // ---- divisão do gesto por ponteiro ---------------------------------
+        //
+        // O popup é a janela de cima e recebe o gesto inteiro: o primeiro dedo
+        // desce aqui e, se não acertou nada nosso, é encaminhado ao jogo. Até
+        // agora a decisão olhava sempre o dedo 0 (`ev.x/ev.y`), então um segundo
+        // dedo num botão era testado na posição do primeiro, ia para o jogo, e o
+        // jogador precisava soltar tudo para o botão responder. Aqui cada dedo
+        // tem o seu destino: os ids marcados como nossos vão para os botões, o
+        // resto continua no fluxo do jogo.
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val index = ev.actionIndex
+                val id = ev.getPointerId(index)
+                if (ownPointer < 0 && owns(ev.getX(index), ev.getY(index))) {
+                    ownPointer = id
+                    ownDownTime = ev.eventTime
+                    sendSelf(ev, id, MotionEvent.ACTION_DOWN)
+                } else {
+                    val first = gamePointers.isEmpty()
+                    gamePointers.add(id)
+                    if (first) {
+                        gameDownTime = ev.eventTime
+                        sendGame(ev, listOf(id), MotionEvent.ACTION_DOWN, 0)
+                    } else {
+                        // O evento do segundo dedo leva TODOS os ponteiros do
+                        // jogo: `ACTION_POINTER_DOWN` com índice 1 num evento de
+                        // um ponteiro só faz o `ViewGroup` do jogo chamar
+                        // `getPointerId(1)` e estourar IllegalArgumentException.
+                        sendGame(
+                            ev, gamePointers, MotionEvent.ACTION_POINTER_DOWN,
+                            gamePointers.size - 1,
+                        )
+                    }
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (ownPointer >= 0) sendSelf(ev, ownPointer, MotionEvent.ACTION_MOVE)
+                if (gamePointers.isNotEmpty()) {
+                    sendGame(ev, gamePointers, MotionEvent.ACTION_MOVE, 0)
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
+                val id = ev.getPointerId(ev.actionIndex)
+                if (id == ownPointer) {
+                    sendSelf(ev, id, MotionEvent.ACTION_UP)
+                    ownPointer = -1
+                } else if (id in gamePointers) {
+                    val at = gamePointers.indexOf(id)
+                    val last = gamePointers.size == 1
+                    sendGame(
+                        ev, gamePointers,
+                        if (last) MotionEvent.ACTION_UP else MotionEvent.ACTION_POINTER_UP,
+                        if (last) 0 else at,
+                    )
+                    gamePointers.removeAt(at)
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                cancelStreams(ev)
+                return true
+            }
         }
-        if (hits(button, ev)) {
-            return super.dispatchTouchEvent(ev)
-        }
-        val activity = host
-        if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
-            return activity.dispatchTouchEvent(ev)
-        }
-        return false
+        return true
     }
 
-    private fun hits(view: View, ev: MotionEvent): Boolean {
+    /** Ponteiro (um dedo) que a sobreposição está usando agora. */
+    private var ownPointer = -1
+
+    /** Ponteiros (dedos) no fluxo do jogo, na ordem em que desceram. */
+    private val gamePointers = ArrayList<Int>()
+    private var ownDownTime = 0L
+    private var gameDownTime = 0L
+
+    /** O dedo caiu sobre algo nosso: botão do menu, HUD em edição ou botão de mod. */
+    private fun owns(x: Float, y: Float): Boolean {
+        if (hits(button, x, y)) {
+            return true
+        }
+        if (hudEdit && hits(hud, x, y)) {
+            return true
+        }
+        return touchKeys.interactive && touchKeys.visibility == VISIBLE &&
+            touchKeys.claims(x, y)
+    }
+
+    /**
+     * Uma cópia do evento com só os ponteiros pedidos.
+     *
+     * `obtain` com propriedades e coordenadas próprias é o que permite os dois
+     * fluxos existirem ao mesmo tempo: o jogo recebe um gesto coerente com os
+     * ids dele, e os botões recebem um gesto de um dedo só.
+     */
+    private fun copyFor(
+        ev: MotionEvent,
+        ids: List<Int>,
+        action: Int,
+        index: Int,
+        downTime: Long,
+    ): MotionEvent? {
+        if (ids.isEmpty()) {
+            return null
+        }
+        // Um POINTER_DOWN/UP com índice fora da lista é evento inválido e o
+        // framework derruba o processo ao ler o ponteiro.
+        if ((action == MotionEvent.ACTION_POINTER_DOWN ||
+                action == MotionEvent.ACTION_POINTER_UP) && index !in ids.indices
+        ) {
+            return null
+        }
+        val properties = Array(ids.size) { MotionEvent.PointerProperties() }
+        val coords = Array(ids.size) { MotionEvent.PointerCoords() }
+        for (at in ids.indices) {
+            val from = ev.findPointerIndex(ids[at])
+            if (from < 0) {
+                return null
+            }
+            ev.getPointerProperties(from, properties[at])
+            ev.getPointerCoords(from, coords[at])
+        }
+        val shifted = if (action == MotionEvent.ACTION_POINTER_DOWN ||
+            action == MotionEvent.ACTION_POINTER_UP
+        ) {
+            action or (index shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+        } else {
+            action
+        }
+        return MotionEvent.obtain(
+            downTime, ev.eventTime, shifted, ids.size, properties, coords,
+            ev.metaState, ev.buttonState, ev.xPrecision, ev.yPrecision,
+            ev.deviceId, ev.edgeFlags, ev.source, ev.flags,
+        )
+    }
+
+    private fun sendSelf(ev: MotionEvent, id: Int, action: Int) {
+        val copy = copyFor(ev, listOf(id), action, 0, ownDownTime) ?: return
+        try {
+            super.dispatchTouchEvent(copy)
+        } finally {
+            copy.recycle()
+        }
+    }
+
+    private fun sendGame(ev: MotionEvent, ids: List<Int>, action: Int, index: Int) {
+        val copy = copyFor(ev, ids, action, index, gameDownTime) ?: return
+        try {
+            val activity = host
+            if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+                activity.dispatchTouchEvent(copy)
+            }
+        } finally {
+            copy.recycle()
+        }
+    }
+
+    /**
+     * Solta os dois fluxos quando o menu abre por cima do dedo que estava no
+     * jogo: sem o CANCEL o personagem continuaria andando, e um botão de segurar
+     * (freelook) ficaria preso sem receber o UP.
+     */
+    private fun cancelStreams(ev: MotionEvent) {
+        if (ownPointer >= 0) {
+            sendSelf(ev, ownPointer, MotionEvent.ACTION_CANCEL)
+            ownPointer = -1
+        }
+        if (gamePointers.isNotEmpty()) {
+            val present = gamePointers.filter { ev.findPointerIndex(it) >= 0 }
+            if (present.isNotEmpty()) {
+                sendGame(ev, present, MotionEvent.ACTION_CANCEL, 0)
+            }
+            gamePointers.clear()
+        }
+    }
+
+    private fun hits(view: View, ev: MotionEvent): Boolean = hits(view, ev.x, ev.y)
+
+    private fun hits(view: View, x: Float, y: Float): Boolean {
         if (view.visibility != VISIBLE) {
             return false
         }
-        val x = ev.x - view.left - view.translationX
-        val y = ev.y - view.top - view.translationY
-        return x >= 0 && y >= 0 && x < view.width && y < view.height
+        val localX = x - view.left - view.translationX
+        val localY = y - view.top - view.translationY
+        return localX >= 0 && localY >= 0 && localX < view.width && localY < view.height
     }
 
     /** Drags the button around and opens the panel when it is tapped. */
@@ -751,37 +1040,33 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
     // ---- HUD ---------------------------------------------------------------
 
+    private var fpsValue = 0
+    private var lastSwaps = -1L
+    private var lastSwapAt = 0L
+
     private fun refreshHud() {
-        if (!config.hud) {
-            hud.visibility = GONE
+        hud.elements = LenixHudSpec.load(config)
+        hud.visibility = if (config.overlay) VISIBLE else GONE
+        hud.showElements = config.hud
+        if (!config.hud || !config.hudFps) {
+            // Sem o widget de FPS não há motivo para tocar no contador de
+            // swaps; CPU, RAM e temperatura não existem mais no HUD.
+            lastSwaps = -1L
+            lastSwapAt = 0L
+            hud.setValues(fps = null)
             return
         }
-        stats.sample(context)
-        if (config.hudGraph) {
-            hud.pushFrame(stats.frameMs)
+        val now = android.os.SystemClock.elapsedRealtime()
+        val swaps = runCatching { GuestNatives.swaps() }.getOrDefault(0L)
+        if (lastSwaps >= 0 && now > lastSwapAt) {
+            val frames = (swaps - lastSwaps).coerceAtLeast(0L)
+            fpsValue = (frames * 1000f / (now - lastSwapAt)).toInt().coerceAtLeast(0)
         }
-        val extras = ArrayList<String>(6)
-        if (config.hudCpu) extras += "CPU ${stats.cpuPercent.roundToInt()}%"
-        if (config.hudRam) extras += "${stats.ramMb} MB"
-        if (config.hudTemp) extras += String.format("%.0f°C", stats.batteryTempC)
-        if (config.hudBattery) extras += "${batteryPercent()}%"
-        if (config.hudInfo) extras += panelInfo()
-        if (LenixMods.enabled(context, "cps")) extras += "CPS ${LenixClicks.perSecond()}"
-        if (LenixMods.enabled(context, "stopwatch")) {
-            val seconds = LenixClicks.sessionSeconds()
-            extras += String.format("%d:%02d", seconds / 60, seconds % 60)
-        }
-        hud.visibility = VISIBLE
-        // Vida e armadura sao dado do jogo, nao estimativa: NaN/-1 significam
-        // "a sonda ainda nao viu o jogador" e o elemento nao desenha nada.
-        hud.setValues(
-            fps = if (config.hudFps) stats.fps.roundToInt() else null,
-            frameMs = if (config.hudFrame) stats.frameMs else null,
-            extras = extras,
-            health = LenixHooks.health(),
-            armor = LenixHooks.armor(),
-        )
+        lastSwaps = swaps
+        lastSwapAt = now
+        hud.setValues(fps = fpsValue)
     }
+
     private fun panelInfo(): String {
         val metrics = resources.displayMetrics
         val rate = runCatching {
@@ -799,10 +1084,20 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         }
     }
 
-    private fun batteryPercent(): Int = runCatching {
-        val manager = context.getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
-        manager.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
-    }.getOrDefault(0)
+    private var batteryPct = -1
+    private var batteryPctAt = 0L
+
+    private fun batteryPercent(): Int {
+        val now = SystemClock.elapsedRealtime()
+        if (batteryPct < 0 || now - batteryPctAt >= 30_000L) {
+            batteryPct = runCatching {
+                val manager = context.getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
+                manager.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            }.getOrDefault(0)
+            batteryPctAt = now
+        }
+        return batteryPct
+    }
 
     // ---- panel -------------------------------------------------------------
 
@@ -817,6 +1112,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         panel.background = sheetSkin()
         applyPanelSize()
         applyButtonPosition()
+        applyTouchKeys()
         refreshHud()
         if (rebuild && isPanelOpen) {
             // O topo fixo também lê tokens: trocar de tema com a folha aberta
@@ -853,11 +1149,6 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             buildModPage(mod)
             return
         }
-        val section = openSection
-        if (section != null) {
-            buildPage(section)
-            return
-        }
         if (tab == 0) {
             buildModGrid()
             return
@@ -868,24 +1159,38 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             hudTab()
             return
         }
+        // As abas de ajuste são uma página só, como o HUD: cada bloco fica
+        // aberto ali mesmo, sem cartão que abre outra tela. A busca filtra os
+        // blocos em vez de esconder o conteúdo atrás de um toque.
         val query = searchQuery.trim().lowercase()
         val found = sectionsFor(tab).filter {
             query.isEmpty() || it.first.lowercase().contains(query)
         }
+        // Um controle com foco preso faz o `removeAllViews` estourar NPE no
+        // próprio Android (unFocus com host nulo). Limpar o foco antes evita
+        // o crash ao trocar de aba com o dedo ainda sobre um switch.
+        (content.findFocus() as? View)?.clearFocus()
         content.removeAllViews()
+        tabSummary(tab)?.let { content.addView(summaryStrip(it)) }
         if (found.isEmpty()) {
             content.addView(TextView(context).apply {
-                text = "Nenhum resultado. Limpe a busca."
+                text = "Nenhum ajuste com esse nome. Limpe a busca."
                 setTextColor(textMuted)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setPadding(dp(4f), dp(16f), 0, 0)
             })
             return
         }
-        if (tab == 1 && query.isEmpty()) {
-            content.addView(editorEntry())
-        }
-        found.forEach { pair -> content.addView(sectionCard(pair.first, pair.second)) }
+        found.forEach { (title, rows) -> content.addView(block(title, rows)) }
+    }
+
+    /** O resumo que abre cada aba de ajuste: o estado atual em uma frase. */
+    private fun tabSummary(tab: Int): String? = when (tab) {
+        2 -> perfSummary()
+        3 -> screenSummary()
+        4 -> inputSummary()
+        5 -> appearanceSummary()
+        else -> null
     }
 
     /** Categorias da grade, como as abas do menu de mods. */
@@ -1064,6 +1369,8 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         "temp" -> config.hudTemp
         "graph" -> config.hudGraph
         "keys" -> config.keys
+        "sprint_text" -> config.sprintText
+        "latency" -> config.latency
         "crosshair" -> config.crosshair
         "theme" -> true
         else -> LenixMods.enabled(context, id)
@@ -1085,6 +1392,8 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
                 list.firstOrNull { it.id == "keystrokes" }?.visible = on
                 config.copy(keys = on, hudLayout = LenixHudSpec.format(list))
             }
+            "sprint_text" -> config.copy(sprintText = on)
+            "latency" -> config.copy(latency = on)
             "crosshair" -> config.copy(crosshair = on)
             else -> null
         }
@@ -1092,8 +1401,15 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             update(mapped)
         } else {
             LenixMods.setEnabled(context, id, on)
+            restartModTicker()
             refreshHud()
-            buildContent()
+            touchKeys.syncState()
+            // O painel pode estar fechado quando a troca vem de um atalho ou de
+            // um botão de toque: reconstruir a lista escondida seria trabalho
+            // jogado fora a cada aperto de tecla.
+            if (isPanelOpen) {
+                buildContent()
+            }
         }
     }
 
@@ -1234,6 +1550,124 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             "Tema" to listOf(themeRow(), accentRow()),
         )
 
+        "armour" -> listOf(
+            "Leitura" to listOf(
+                switchRow(
+                    "Contar poções",
+                    "Mostra ao lado da armadura quantos efeitos estão ativos",
+                    LenixMods.bool(context, "armour.effects", true),
+                ) { on ->
+                    LenixMods.setBool(context, "armour.effects", on)
+                    refreshHud()
+                },
+            ),
+        )
+
+        "cooldown" -> listOf(
+            "Ajustes" to listOf(
+                sliderRow(
+                    "Duração", 200, 1500,
+                    LenixMods.int(context, "cooldown.ms", 600), " ms",
+                ) { value ->
+                    LenixMods.setInt(context, "cooldown.ms", value)
+                    refreshHud()
+                },
+                switchRow(
+                    "Barra",
+                    "Mostra uma barra em vez do número",
+                    LenixMods.bool(context, "cooldown.bar", false),
+                ) { on ->
+                    LenixMods.setBool(context, "cooldown.bar", on)
+                    refreshHud()
+                },
+            ),
+        )
+
+        "combo" -> listOf(
+            "Contador" to listOf(
+                sliderRow(
+                    "Janela", 1000, 5000,
+                    LenixMods.int(context, "combo.window", 2000), " ms",
+                ) { value ->
+                    LenixMods.setInt(context, "combo.window", value)
+                },
+                switchRow(
+                    "Mostrar máximo",
+                    "Guarda o maior combo da sessão ao lado do atual",
+                    LenixMods.bool(context, "combo.max", true),
+                ) { on ->
+                    LenixMods.setBool(context, "combo.max", on)
+                    refreshHud()
+                },
+            ),
+        )
+
+        "hitbox" -> listOf(
+            "Mira" to listOf(
+                sliderRow(
+                    "Tamanho", 24, 160,
+                    LenixMods.int(context, "hitbox.size", 58), " dp",
+                ) { value ->
+                    LenixMods.setInt(context, "hitbox.size", value)
+                    refreshHud()
+                },
+            ),
+        )
+
+        "sprint" -> listOf(
+            "Movimento" to listOf(
+                switchRow(
+                    "Aplicar no jogo",
+                    "Mantém o sprint ligado enquanto o mod estiver ativo",
+                    LenixMods.bool(context, "sprint.apply", true),
+                ) { on -> LenixMods.setBool(context, "sprint.apply", on) },
+            ),
+        )
+
+        "sneak" -> listOf(
+            "Movimento" to listOf(
+                switchRow(
+                    "Aplicar no jogo",
+                    "Mantém o agachamento ligado enquanto o mod estiver ativo",
+                    LenixMods.bool(context, "sneak.apply", true),
+                ) { on -> LenixMods.setBool(context, "sneak.apply", on) },
+            ),
+        )
+
+        "zoom" -> listOf(
+            "Câmera" to listOf(
+                sliderRow(
+                    "Zoom", 20, 90,
+                    LenixMods.int(context, "zoom.percent", 50), "%",
+                ) { value ->
+                    LenixMods.setInt(context, "zoom.percent", value)
+                },
+            ),
+        )
+
+        "freelook" -> listOf(
+            "Câmera" to listOf(
+                sliderRow(
+                    "Sensibilidade", 5, 60,
+                    LenixMods.int(context, "freelook.sensitivity", 18), "%",
+                ) { value ->
+                    LenixMods.setInt(context, "freelook.sensitivity", value)
+                },
+                switchRow(
+                    "Segurar para olhar",
+                    "O botão na tela gira a câmera só enquanto o dedo está nele",
+                    LenixMods.bool(context, "freelook.hold", true),
+                ) { on ->
+                    LenixMods.setBool(context, "freelook.hold", on)
+                    applyTouchKeys()
+                },
+                subtitle("Segure o botão e arraste para girar a câmera; soltar " +
+                    "devolve a rotação exata de antes. Para a câmera em volta do " +
+                    "corpo, ligue a terceira pessoa em Configurações > Vídeo do " +
+                    "próprio jogo."),
+            ),
+        )
+
         else -> emptyList()
     }
 
@@ -1297,6 +1731,19 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
         val settings = modSettings(id)
         settings.forEach { (title, rows) -> content.addView(group(title, rows)) }
+        if (mod.ready) {
+            content.addView(group("Atalhos", listOf(
+                bindRow(id),
+                switchRow(
+                    "Botão na tela",
+                    "Um círculo sobre o jogo alterna o mod; arraste para mover",
+                    LenixBinds.button(context, id),
+                ) { on ->
+                    LenixBinds.setButton(context, id, on)
+                    applyTouchKeys()
+                },
+            )))
+        }
         if (settings.isEmpty()) {
             content.addView(group("Sobre", listOf(subtitle(
                 if (mod.ready) {
@@ -1331,88 +1778,120 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         return collected
     }
 
-    /** Cartão de módulo: emblema, nome, descrição e seta. */
-    private fun sectionCard(title: String, rows: List<View>): View {
+    /**
+     * Um bloco da página: título curto e o conteúdo dentro de um cartão.
+     *
+     * As abas de ajuste são uma página só, como o HUD: o bloco é a unidade de
+     * leitura, não uma porta para outra tela. O cartão separa os assuntos sem
+     * gastar a altura de um cabeçalho grande.
+     */
+    private fun block(title: String, rows: List<View>): View {
         val card = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = rounded(LenixTheme.card(config), 12f, 1f, if (openSection == title) accent() else LenixUi.cardLine)
-            setPadding(dp(8f), dp(8f), dp(10f), dp(8f))
-            isClickable = true
-            setOnClickListener {
-                openSection = title
-                buildContent()
-            }
-        }
-        card.addView(TextView(context).apply {
-            text = title.take(1).uppercase()
-            gravity = Gravity.CENTER
-            setTextColor(LenixUi.textOnAccent)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            background = android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
-                intArrayOf(accent(), LenixUi.withAlpha(accent(), 110)),
-            ).apply { cornerRadius = dp(9f).toFloat() }
-        }, LinearLayout.LayoutParams(dp(36f), dp(36f)))
-        val labels = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10f), 0, 0, 0)
+            background = rounded(
+                LenixUi.withAlpha(LenixUi.textMain, 7),
+                12f,
+                1f,
+                LenixUi.withAlpha(LenixUi.textMain, 16),
+            )
+            setPadding(dp(10f), dp(8f), dp(10f), dp(9f))
         }
-        labels.addView(TextView(context).apply {
-            text = title
-            setTextColor(textMain)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        })
-        labels.addView(TextView(context).apply {
-            text = "${rows.size} opções"
-            setTextColor(textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            setPadding(0, dp(2f), 0, 0)
-        })
-        card.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         card.addView(TextView(context).apply {
-            text = ">"
-            setTextColor(accent2())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            text = title.uppercase()
+            setTextColor(LenixUi.withAlpha(accent(), 235))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+            letterSpacing = 0.16f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(2f), 0, 0, dp(4f))
         })
+        rows.forEach { row ->
+            card.addView(row, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+        }
         card.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(50f),
-        ).apply { bottomMargin = dp(6f) }
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(8f) }
         return card
     }
 
-    /** Página de uma seção: voltar, título e as linhas de verdade. */
-    private fun buildPage(title: String) {
-        val rows = sectionsFor(tab).firstOrNull { it.first == title }?.second ?: return
-        content.removeAllViews()
-        content.addView(TextView(context).apply {
-            text = "<  $title"
-            setTextColor(LenixUi.textMain)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(dp(4f), dp(6f), 0, dp(10f))
-            isClickable = true
-            setOnClickListener {
-                openSection = null
-                buildContent()
+    /** A linha de resumo no topo da aba: o estado atual em uma frase. */
+    private fun summaryStrip(text: String): View = TextView(context).apply {
+        this.text = text
+        setTextColor(LenixUi.withAlpha(LenixUi.textMain, 225))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+        background = rounded(LenixUi.withAlpha(accent(), 26), 9f)
+        setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(8f) }
+    }
+
+    /** Um interruptor compacto: o cartão inteiro é o alvo do toque. */
+    private class Tile(val title: String, val on: Boolean, val onChange: (Boolean) -> Unit)
+
+    /**
+     * Interruptores em duas colunas.
+     *
+     * Uma linha por interruptor gastava a largura toda do painel para dizer
+     * "ligado" e uma descrição que ninguém lê duas vezes. Em pares, o mesmo
+     * assunto cabe na metade da altura e o estado fica visível na cor.
+     */
+    private fun tileGrid(tiles: List<Tile>): View {
+        val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        tiles.chunked(2).forEach { pair ->
+            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            pair.forEachIndexed { index, tile ->
+                row.addView(tileView(tile), LinearLayout.LayoutParams(0, dp(42f), 1f).apply {
+                    if (index == 0) rightMargin = dp(6f)
+                })
             }
+            if (pair.size == 1) {
+                row.addView(View(context), LinearLayout.LayoutParams(0, dp(1f), 1f))
+            }
+            column.addView(row, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(6f) })
+        }
+        return column
+    }
+
+    private fun tileView(tile: Tile): View = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = rounded(
+            if (tile.on) LenixUi.withAlpha(accent(), 40) else LenixUi.withAlpha(LenixUi.textMain, 8),
+            10f,
+            1f,
+            if (tile.on) LenixUi.withAlpha(accent(), 190) else LenixUi.withAlpha(LenixUi.textMain, 16),
+        )
+        setPadding(dp(10f), 0, dp(8f), 0)
+        isClickable = true
+        setOnClickListener { tile.onChange(!tile.on) }
+        addView(TextView(context).apply {
+            text = tile.title
+            setTextColor(if (tile.on) textMain else LenixUi.withAlpha(LenixUi.textMain, 200))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = Typeface.create(Typeface.DEFAULT, if (tile.on) Typeface.BOLD else Typeface.NORMAL)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(TextView(context).apply {
+            text = if (tile.on) "ON" else "OFF"
+            setTextColor(if (tile.on) LenixUi.textOnAccent else LenixUi.withAlpha(LenixUi.textMain, 140))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8f)
+            letterSpacing = 0.08f
+            typeface = Typeface.DEFAULT_BOLD
+            background = rounded(
+                if (tile.on) accent() else LenixUi.withAlpha(LenixUi.textMain, 14),
+                6f,
+            )
+            setPadding(dp(6f), dp(3f), dp(6f), dp(3f))
         })
-        val box = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(LenixTheme.card(config), 8f, 1f, LenixUi.cardLine)
-            setPadding(dp(12f), 0, dp(12f), 0)
-        }
-        rows.forEachIndexed { index, row ->
-            if (index > 0) {
-                box.addView(View(context).apply { setBackgroundColor(LenixUi.cardLine) },
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)))
-            }
-            box.addView(row)
-        }
-        content.addView(box)
     }
 
     /** Remonta o topo (marca + busca) e a rail, que é a navegação. */
@@ -1423,7 +1902,9 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             val item = railItem(icons[index], shortTab(name), index == tab) {
                 if (tab != index) {
                     tab = index
-                    openSection = null
+                    // Trocar de aba fecha a página de um mod: senão o conteúdo
+                    // antigo continuava na tela com a aba nova acesa.
+                    openMod = null
                     refreshChrome()
                     buildContent()
                 }
@@ -1571,6 +2052,18 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             setTextColor(textMain)
             setHintTextColor(LenixUi.withAlpha(textMain, 130))
             setPadding(0, 0, 0, 0)
+            // O toque já foca o campo; o pedido explícito cobre os aparelhos
+            // que não abrem o IME sozinhos dentro de um popup.
+            setOnFocusChangeListener { view, hasFocus ->
+                if (hasFocus) {
+                    view.postDelayed({
+                        runCatching {
+                            context.getSystemService(InputMethodManager::class.java)
+                                ?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+                        }
+                    }, 60L)
+                }
+            }
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
@@ -1578,7 +2071,6 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
                     val text = s?.toString().orEmpty()
                     if (text != searchQuery) {
                         searchQuery = text
-                        openSection = null
                         buildContent()
                     }
                 }
@@ -1659,30 +2151,14 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
     }
 
     private fun hudTab() {
-        content.addView(group("Medidores", listOf(
-            switchRow("HUD ligado", "Os medidores sobre o jogo", config.hud) {
+        content.addView(group("HUD", listOf(
+            switchRow("HUD ligado", "Keystrokes sobre o jogo", config.hud) {
                 update(config.copy(hud = it))
             },
-            switchRow("FPS", "Quadros apresentados por segundo", config.hudFps) {
-                update(config.copy(hudFps = it))
-            },
-            switchRow("Tempo de quadro", "Milissegundos por quadro", config.hudFrame) {
-                update(config.copy(hudFrame = it))
-            },
-            switchRow("CPU do processo", "Tempo de CPU gasto pelo jogo", config.hudCpu) {
-                update(config.copy(hudCpu = it))
-            },
-            switchRow("Memória", "Memória residente do processo", config.hudRam) {
-                update(config.copy(hudRam = it))
-            },
-            switchRow("Bateria", "Carga restante", config.hudBattery) {
-                update(config.copy(hudBattery = it))
-            },
-            switchRow("Temperatura", "Temperatura da bateria", config.hudTemp) {
-                update(config.copy(hudTemp = it))
-            },
-            switchRow("Resolução e taxa", "Tamanho do painel e Hz", config.hudInfo) {
-                update(config.copy(hudInfo = it))
+            switchRow("Keystroke", "W A S D, Shift e Espaço", config.keys) { on ->
+                val list = LenixHudSpec.load(config)
+                list.firstOrNull { it.id == "keystrokes" }?.visible = on
+                update(config.copy(keys = on, hudLayout = LenixHudSpec.format(list)))
             },
         )))
 
@@ -1698,9 +2174,6 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             },
             switchRow("Linha única", "Tudo em uma linha só", config.hudCompact) {
                 update(config.copy(hudCompact = it))
-            },
-            switchRow("Gráfico de frame time", "Histórico dos últimos quadros", config.hudGraph) {
-                update(config.copy(hudGraph = it))
             },
             sliderRow("Opacidade", 10, 100, (config.hudOpacity * 100).roundToInt(), "%") {
                 update(config.copy(hudOpacity = it / 100f), rebuild = false)
@@ -1945,8 +2418,14 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         editorSheet = scroll
         editorSelected = null
         preview.selected = null
-        addView(root, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        root.bringToFront()
+        // Abaixo dos botões: no editor eles continuam por cima, para serem
+        // arrastados com o dedo em vez de o véu do editor engolir o toque.
+        addView(
+            root,
+            indexOfChild(touchKeys).coerceAtLeast(0),
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        applyTouchKeys()
         rebuildEditorPanel()
     }
 
@@ -1967,6 +2446,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             popup.update()
         }
         applyHudStyle()
+        applyTouchKeys()
         hud.selected = null
         invalidate()
     }
@@ -2501,93 +2981,162 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         return column
     }
 
+    /**
+     * Desempenho: o preset primeiro, o ajuste fino depois.
+     *
+     * A aba antiga era uma pilha de interruptores sem começo: quem abre quer
+     * "mais fps" ou "menos calor", não saber o que é prioridade. O preset mexe
+     * nos quatro campos de uma vez; os controles ficam embaixo para afinar, e o
+     * rodapé diz o que está valendo agora.
+     */
     private fun performanceTab() {
+        content.addView(group("Preset", listOf(
+            choiceRow("Modo", arrayOf("Padrão", "Fluido", "Máximo"), perfPreset()) { index ->
+                applyPerfPreset(index)
+            },
+            subtitle(
+                when (perfPreset()) {
+                    1 -> "60 fps com vsync e prioridade alta: o modo que menos esquenta"
+                    2 -> "Sem limite e sem vsync: o teto do aparelho, e o teto do calor"
+                    else -> "O padrão do cliente: mundo livre, menu a 30 fps"
+                },
+            ),
+        )))
+
         content.addView(group("Quadro", listOf(
             choiceRow(
                 "Limite de FPS",
                 arrayOf("Livre", "30", "45", "60", "90", "120", "144"),
                 Lenix.LIMITS.indexOf(config.fpsLimit).coerceAtLeast(0),
             ) { index -> update(config.copy(fpsLimit = Lenix.LIMITS[index])) },
-            switchRow("VSync", "Sincroniza com o painel: menos rasgos, mais atraso", config.vsync) {
-                update(config.copy(vsync = it))
-                note("vale a partir do próximo quadro do jogo")
-            },
-            switchRow(
-                "Menu a 30 fps",
-                "Menu e telas paradas a 30 fps; o mundo não é afetado",
-                config.menuFps > 0,
-            ) { on ->
-                update(config.copy(menuFps = if (on) 30 else 0))
-                note(if (on) "aplica no próximo quadro" else "menu volta a rodar livre")
-            },
+            tileGrid(listOf(
+                Tile("VSync", config.vsync) { update(config.copy(vsync = it)) },
+                Tile("Menu a 30 fps", config.menuFps > 0) { on ->
+                    update(config.copy(menuFps = if (on) 30 else 0))
+                },
+            )),
+            subtitle("VSync alinha o quadro ao painel; o menu a 30 poupa bateria nas telas paradas."),
         )))
 
         content.addView(group("Processo", listOf(
             sliderRow("Prioridade", -10, 0, config.priority + 10, "") {
                 update(config.copy(priority = it - 10), rebuild = false)
             },
-            switchRow(
-                "Núcleos rápidos",
-                "Mantém o thread que desenha no cluster mais rápido",
-                config.fastCores,
-            ) {
-                update(config.copy(fastCores = it))
-                note(if (it) "aplica no próximo quadro" else "volta a usar todos os núcleos")
-            },
+            tileGrid(listOf(
+                Tile("Núcleos rápidos", config.fastCores) { update(config.copy(fastCores = it)) },
+            )),
         )))
-        content.addView(subtitle("Prioridade menor = mais urgente. -4 é o padrão; -10 é agressiva."))
     }
 
+    /** Qual preset a configuração atual corresponde, para o chip nascer marcado. */
+    private fun perfPreset(): Int = when {
+        config.fpsLimit == 60 && config.priority <= -8 -> 1
+        config.fpsLimit == 0 && !config.vsync && config.priority <= -10 -> 2
+        else -> 0
+    }
+
+    private fun applyPerfPreset(index: Int) {
+        val next = when (index) {
+            1 -> config.copy(fpsLimit = 60, vsync = true, fastCores = true, priority = -8, menuFps = 30)
+            2 -> config.copy(fpsLimit = 0, vsync = false, fastCores = true, priority = -10, menuFps = 0)
+            else -> config.copy(fpsLimit = 0, vsync = true, fastCores = true, priority = -4, menuFps = 30)
+        }
+        update(next)
+        note("aplica no próximo quadro")
+    }
+
+    private fun perfSummary(): String {
+        val limit = if (config.fpsLimit == 0) "livre" else "${config.fpsLimit} fps"
+        val vsync = if (config.vsync) "vsync ligado" else "vsync desligado"
+        val menu = if (config.menuFps > 0) "menu a ${config.menuFps}" else "menu livre"
+        return "$limit · $vsync · prioridade ${config.priority} · $menu"
+    }
+
+    /** Tela: escala como preset, janela e renderização como ajuste. */
     private fun screenTab() {
-        content.addView(group("Janela", listOf(
-            switchRow("Preencher a tela", "Estica o jogo até as bordas, sem barras", config.fill) {
-                update(config.copy(fill = it))
+        content.addView(group("Preset", listOf(
+            choiceRow(
+                "Escala de renderização",
+                arrayOf("Nativo", "Equilibrado", "Desempenho"),
+                when (config.scale) {
+                    85 -> 1
+                    70 -> 2
+                    else -> 0
+                },
+            ) { index ->
+                update(config.copy(scale = when (index) {
+                    1 -> 85
+                    2 -> 70
+                    else -> 100
+                }))
                 note("aplica ao reabrir o jogo")
             },
+            subtitle("Menos pixels por quadro é o que mais reduz o tempo de quadro."),
+        )))
+
+        content.addView(group("Janela", listOf(
+            tileGrid(listOf(
+                Tile("Preencher a tela", config.fill) {
+                    update(config.copy(fill = it))
+                    note("aplica ao reabrir o jogo")
+                },
+            )),
             choiceRow("Resolução", Lenix.RESOLUTIONS, config.resolution.coerceIn(0, 3)) {
                 update(config.copy(resolution = it))
                 note("aplica ao reabrir o jogo")
             },
+            subtitle("Preencher estica o jogo até as bordas, inclusive atrás do notch."),
         )))
 
         content.addView(group("Renderização", listOf(
             choiceRow(
-                "Escala",
+                "Escala fina",
                 SCALES.map { "$it%" }.toTypedArray(),
                 SCALES.indexOf(config.scale).coerceAtLeast(0),
             ) { index ->
                 update(config.copy(scale = SCALES[index]))
                 note("aplica ao reabrir o jogo")
             },
-            switchRow(
-                "Upscale Catmull-Rom",
-                "Amplia no container em vez de deixar o sistema esticar",
-                GuestImage.upscale(context),
-            ) { on ->
-                GuestImage.setUpscale(context, on)
-                note(if (on) "aplica ao reabrir o jogo" else "volta ao esticamento do sistema")
-            },
+            tileGrid(listOf(
+                Tile("Upscale Catmull-Rom", GuestImage.upscale(context)) { on ->
+                    GuestImage.setUpscale(context, on)
+                    note(if (on) "aplica ao reabrir o jogo" else "volta ao esticamento do sistema")
+                },
+            )),
         )))
-        content.addView(subtitle("Menos pixels por quadro é o que mais reduz o tempo de quadro."))
-        content.addView(subtitle(
-            "Com o upscale ligado, a escala acima é aplicada dentro do container: o layout continua o do " +
-                "painel e o quadro chega ampliado por Catmull-Rom. Substitui o efeito de imagem.",
-        ))
+    }
+
+    private fun screenSummary(): String {
+        val (short, long) = GuestScreen.panelSize(context)
+        val mode = when (Lenix.resolutionFor(config, GuestScreen.resolution(context, null))) {
+            GuestScreen.Resolution.NATIVE -> "nativa"
+            GuestScreen.Resolution.P720 -> "720p"
+            GuestScreen.Resolution.P1080 -> "1080p"
+            GuestScreen.Resolution.P1440 -> "1440p"
+            GuestScreen.Resolution.P2160 -> "2160p"
+            else -> "automática"
+        }
+        val janela = if (config.fill) "tela cheia" else "16:9"
+        val up = if (GuestImage.upscale(context)) " · upscale" else ""
+        return "painel ${long}×${short} · $mode · ${config.scale}% · $janela$up"
     }
 
     private fun inputTab() {
         content.addView(group("Toque", listOf(
-            switchRow(
-                "Toque sem buffer",
-                "Entrega cada movimento na hora, sem juntar amostras",
-                config.unbufferedTouch,
-            ) { update(config.copy(unbufferedTouch = it)) },
+            tileGrid(listOf(
+                Tile("Toque sem buffer", config.unbufferedTouch) {
+                    update(config.copy(unbufferedTouch = it))
+                },
+            )),
+            subtitle("Cada movimento vai para o jogo na hora, sem juntar amostras."),
         )))
 
         content.addView(group("Ponteiro", listOf(
-            switchRow("Mouse", "Movimento e botões do mouse", config.mouse) {
-                update(config.copy(mouse = it))
-            },
+            tileGrid(listOf(
+                Tile("Mouse", config.mouse) { update(config.copy(mouse = it)) },
+                Tile("Inverter Y", config.mouseInvertY) { update(config.copy(mouseInvertY = it)) },
+                Tile("Cursor lock", config.cursorLock) { update(config.copy(cursorLock = it)) },
+            )),
             sliderRow(
                 "Sensibilidade",
                 1,
@@ -2595,26 +3144,72 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
                 config.mouseSensitivity.coerceIn(1, 10),
                 "x",
             ) { update(config.copy(mouseSensitivity = it), rebuild = false) },
-            switchRow("Inverter Y", "Inverte o eixo vertical da câmera", config.mouseInvertY) {
-                update(config.copy(mouseInvertY = it))
-            },
-            switchRow(
-                "Cursor lock",
-                "Cursor no centro enquanto o jogo tem o ponteiro",
-                config.cursorLock,
-            ) { update(config.copy(cursorLock = it)) },
+            subtitle("O jogo lê os eixos relativos do mouse; o botão esquerdo vira ataque."),
         )))
-        content.addView(subtitle("O jogo lê os eixos relativos do mouse; o botão esquerdo vira ataque."))
 
         content.addView(group("Teclado e controle", listOf(
-            switchRow("Teclado", "Teclas vão para o jogo", config.keyboard) {
-                update(config.copy(keyboard = it))
-            },
-            switchRow("Controle", "Analógico e botões do gamepad", config.gamepad) {
-                update(config.copy(gamepad = it))
-            },
+            tileGrid(listOf(
+                Tile("Teclado", config.keyboard) { update(config.copy(keyboard = it)) },
+                Tile("Controle", config.gamepad) { update(config.copy(gamepad = it)) },
+            )),
         )))
-        content.addView(subtitle("O readout de teclas da aba HUD mostra o que o jogo está recebendo."))
+
+        content.addView(group("Botões na tela", listOf(
+            sliderRow("Tamanho", 36, 96, config.touchSize.roundToInt(), " dp") {
+                update(config.copy(touchSize = it.toFloat()), rebuild = false)
+                applyTouchKeys()
+            },
+            sliderRow("Opacidade", 30, 100, (config.touchOpacity * 100).roundToInt(), "%") {
+                update(config.copy(touchOpacity = it / 100f), rebuild = false)
+                applyTouchKeys()
+            },
+            subtitle("Cada mod tem o próprio botão na página dele. Arraste o botão no jogo para mover."),
+        )))
+
+        content.addView(group("Atalhos", LenixMods.ALL.filter { it.ready }.map { shortcutRow(it.id) }))
+    }
+
+    /** O estado da entrada em uma frase, para o topo da aba. */
+    private fun inputSummary(): String {
+        val toque = if (config.unbufferedTouch) "toque direto" else "toque com buffer"
+        val mouse = if (config.mouse) "mouse ${config.mouseSensitivity}x" else "mouse desligado"
+        val teclas = listOfNotNull(
+            if (config.keyboard) "teclado" else null,
+            if (config.gamepad) "controle" else null,
+        ).ifEmpty { listOf("sem teclado") }.joinToString(" e ")
+        val botoes = LenixMods.ALL.count { it.ready && LenixBinds.button(context, it.id) }
+        return "$toque · $mouse · $teclas · $botoes botões na tela"
+    }
+
+    /** Uma linha da lista de atalhos: abre a página do mod que ele controla. */
+    private fun shortcutRow(id: String): View {
+        val mod = LenixMods.ALL.firstOrNull { it.id == id } ?: return View(context)
+        val key = LenixBinds.key(context, id)
+        val state = buildList {
+            add(if (key == 0) "sem tecla" else LenixBinds.label(key))
+            if (LenixBinds.button(context, id)) add("botão na tela")
+            add(if (modEnabled(id)) "ligado" else "desligado")
+        }.joinToString(" · ")
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            minimumHeight = dp(40f)
+            setPadding(0, dp(rowTop()), 0, dp(rowBottom()))
+            setOnClickListener {
+                openMod = id
+                buildContent()
+            }
+        }
+        val labels = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        labels.addView(rowTitle(mod.name))
+        labels.addView(rowDescription(state))
+        row.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(
+            LenixGlyphView(context, "chevron").apply { ink = LenixUi.withAlpha(LenixUi.textMain, 150) },
+            LinearLayout.LayoutParams(dp(14f), dp(14f)),
+        )
+        return row
     }
 
     /** Os temas de interface do Glide, numa tira de amostras com o fundo real. */
@@ -2740,30 +3335,42 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         return grid
     }
 
+    /**
+     * Aparência: escolher o tema, então a marca, então o painel.
+     *
+     * A ordem segue o que o jogador decide primeiro. Antes a marca vinha
+     * espremida com lado e opacidade do painel no mesmo cartão, e o rodapé
+     * repetia uma explicação que ninguém abre a aba para ler.
+     */
     private fun appearanceTab() {
-        content.addView(group("Tema", listOf(themeRow())))
-        content.addView(group("Interface", listOf(themePresetRow())))
+        content.addView(group("Tema", listOf(themeRow(), themePresetRow())))
 
         content.addView(group("Marca", listOf(
             accentPresetRow(),
             accentRow(),
-            choiceRow("Lado do painel", arrayOf("Direita", "Esquerda"), config.panelSide) {
+        )))
+
+        content.addView(group("Interface", listOf(
+            choiceRow("Lado", arrayOf("Direita", "Esquerda"), config.panelSide) {
                 update(config.copy(panelSide = it))
             },
-            switchRow("Linhas compactas", "Cabe mais assunto na mesma tela", config.panelCompact) {
-                update(config.copy(panelCompact = it))
-            },
-            sliderRow("Opacidade do painel", 70, 100, (config.panelOpacity * 100).roundToInt(), "%") {
+            tileGrid(listOf(
+                Tile("Linhas compactas", config.panelCompact) {
+                    update(config.copy(panelCompact = it))
+                },
+                Tile("Botão do Lenix", config.overlay) { update(config.copy(overlay = it)) },
+            )),
+            sliderRow("Opacidade", 70, 100, (config.panelOpacity * 100).roundToInt(), "%") {
                 update(config.copy(panelOpacity = it / 100f), rebuild = false)
             },
         )))
+    }
 
-        content.addView(group("Overlay", listOf(
-            switchRow("Botão do Lenix", "Mostra o botão flutuante no jogo", config.overlay) {
-                update(config.copy(overlay = it))
-            },
-        )))
-        content.addView(subtitle("O botão é a única entrada do menu: o HUD não recebe toque fora do modo de mover."))
+    /** O estado da aparência em uma frase, para o topo da aba. */
+    private fun appearanceSummary(): String {
+        val lado = if (config.panelSide == 0) "direita" else "esquerda"
+        val opacidade = (config.panelOpacity * 100).roundToInt()
+        return "destaque ${config.hue}° · painel à $lado · $opacidade%"
     }
 
     /**
@@ -2779,9 +3386,8 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         LenixMods.ALL.groupBy { it.group }.forEach { (group, mods) ->
             content.addView(group(group, mods.map { mod ->
                 if (mod.ready) {
-                    switchRow(mod.name, mod.description, LenixMods.enabled(context, mod.id)) { on ->
-                        LenixMods.setEnabled(context, mod.id, on)
-                        refreshHud()
+                    switchRow(mod.name, mod.description, modEnabled(mod.id)) { on ->
+                        setMod(mod.id, on)
                     }
                 } else {
                     switchRow(mod.name, "${mod.description} · espera o mapa de símbolos", false) {
@@ -2837,17 +3443,12 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             ),
         )))
 
-        content.addView(group("O que dá para ajustar", listOf(
-            subtitle("HUD: medidores, cor, fundo, gráfico e posição livre."),
-            subtitle("Desempenho: limite de FPS, vsync, prioridade e núcleos rápidos."),
-            subtitle("Tela: preencher, resolução e escala de renderização."),
-            subtitle("Entrada: toque, mouse, teclado, controle e keystrokes."),
-            subtitle("Aparência: cor, lado e opacidade do painel."),
+        content.addView(group("Créditos", listOf(
+            subtitle(
+                "Fork de trabalho do Armbat (Apache-2.0): o motor de 1.2.8 é ARM 32 bits " +
+                    "rodando sobre o Dynarmic, sem root e sem segundo Android.",
+            ),
         )))
-        content.addView(subtitle(
-            "Fork de trabalho do Armbat (Apache-2.0): o motor de 1.2.8 é ARM 32 bits " +
-                "rodando sobre o Dynarmic, sem root e sem segundo Android.",
-        ))
         if (needsRestart) {
             content.addView(subtitle("Algumas opções só valem ao reabrir o jogo."))
         }
@@ -2894,6 +3495,61 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         setTextColor(LenixUi.heroHint)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, bodySp())
         setPadding(0, dp(1f), 0, 0)
+    }
+
+    /**
+     * Linha do atalho de um mod: mostra a tecla atual e captura a próxima.
+     *
+     * Tocar começa a captura (a tecla vem do dispatch da atividade, então vale
+     * teclado, botão de gamepad e gatilho); segurar limpa, para não deixar uma
+     * tecla presa por engano.
+     */
+    private fun bindRow(id: String): View {
+        val capturing = LenixBinds.capturing == id
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(rowTop()), dp(2f), dp(rowBottom()))
+            isClickable = true
+            minimumHeight = dp(40f)
+        }
+        val labels = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        labels.addView(rowTitle("Atalho"))
+        labels.addView(rowDescription(
+            if (capturing) "Pressione uma tecla ou um botão de gamepad…"
+            else "Teclado ou gamepad · segure para limpar",
+        ))
+        val chip = TextView(context).apply {
+            text = if (capturing) "…" else LenixBinds.label(LenixBinds.key(context, id))
+            setTextColor(if (LenixBinds.key(context, id) != 0) LenixUi.textOnAccent
+                else LenixUi.withAlpha(LenixUi.textMain, 190))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            background = rounded(
+                if (LenixBinds.key(context, id) != 0) accent()
+                else LenixUi.withAlpha(LenixUi.textMain, 16),
+                7f,
+            )
+            setPadding(dp(9f), dp(4f), dp(9f), dp(4f))
+            maxLines = 1
+        }
+        row.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(chip, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { leftMargin = dp(8f) })
+        row.setOnClickListener {
+            LenixBinds.beginCapture(id)
+            chip.text = "…"
+        }
+        row.setOnLongClickListener {
+            LenixBinds.setKey(context, id, 0)
+            chip.text = LenixBinds.label(0)
+            chip.setTextColor(LenixUi.withAlpha(LenixUi.textMain, 190))
+            chip.background = rounded(LenixUi.withAlpha(LenixUi.textMain, 16), 7f)
+            true
+        }
+        return row
     }
 
     private fun switchRow(
@@ -3228,73 +3884,77 @@ private class CrosshairView(context: Context) : View(context) {
     }
 }
 
-/** O botão redondo do client: gradiente, aro e o hexágono com o "L". */
+/** O botão do client: uma pílula roxa pequena com "Lenix". */
 class LenixFab(context: Context) : View(context) {
 
     private val density = resources.displayMetrics.density
-    private val disc = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeJoin = Paint.Join.ROUND
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val letter = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
+    private val pill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+        color = Color.WHITE
     }
-    private var accent = LenixUi.accentDefault
-    private var accent2 = LenixUi.accentDefault
-    private var ink = LenixUi.panelDeep
+
+    /** Some para 28% depois de dois segundos e meio sem toque. */
+    private val fade = Runnable { animate().alpha(0.28f).setDuration(220L).start() }
 
     fun setAccent(accent: Int, accent2: Int, panel: Int) {
-        this.accent = accent
-        this.accent2 = accent2
-        this.ink = panel
+        // A cor pedida é o roxo do client; os tons do tema não mudam a pílula.
         invalidate()
     }
 
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val side = (54f * density).toInt()
-        setMeasuredDimension(side, side)
+    private fun wake() {
+        animate().cancel()
+        alpha = 1f
+        removeCallbacks(fade)
+    }
+
+    private fun rest() {
+        removeCallbacks(fade)
+        postDelayed(fade, 2500L)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        wake()
+        rest()
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(fade)
+        super.onDetachedFromWindow()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> wake()
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                wake()
+                rest()
+            }
+        }
+        return super.dispatchTouchEvent(event)
     }
 
     override fun onDraw(canvas: Canvas) {
-        val radius = (minOf(width, height) / 2f) - density
-        val cx = width / 2f
-        val cy = height / 2f
-        disc.shader = android.graphics.RadialGradient(
-            cx - radius * 0.3f,
-            cy - radius * 0.35f,
-            radius * 1.4f,
-            intArrayOf(LenixUi.withAlpha(accent, 190), ink),
-            floatArrayOf(0f, 1f),
-            android.graphics.Shader.TileMode.CLAMP,
+        val radius = height / 2f
+        pill.color = LenixUi.withAlpha(LenixUi.accentDefault, 235)
+        canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), radius, radius, pill)
+        border.color = LenixUi.withAlpha(LenixUi.accentDefault, 210)
+        border.strokeWidth = density
+        canvas.drawRoundRect(
+            density / 2f,
+            density / 2f,
+            width - density / 2f,
+            height - density / 2f,
+            radius,
+            radius,
+            border,
         )
-        canvas.drawCircle(cx, cy, radius, disc)
-        ring.color = accent
-        ring.strokeWidth = 1.5f * density
-        canvas.drawCircle(cx, cy, radius, ring)
-        val scale = radius / 13f
-        canvas.save()
-        canvas.translate(cx, cy)
-        canvas.scale(scale, scale)
-        mark.color = LenixUi.hudTextPrimary
-        mark.strokeWidth = 1.6f
-        val path = android.graphics.Path()
-        for (i in 0 until 6) {
-            val angle = Math.toRadians(60.0 * i - 30.0)
-            val x = (8.6 * Math.cos(angle)).toFloat()
-            val y = (8.6 * Math.sin(angle)).toFloat()
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-        }
-        path.close()
-        canvas.drawPath(path, mark)
-        letter.color = accent2
-        letter.textSize = 9f
-        letter.textAlign = Paint.Align.CENTER
-        canvas.drawText("L", 0f, 3.2f, letter)
-        canvas.restore()
+        label.textSize = height * 0.40f
+        val baseline = height / 2f - (label.descent() + label.ascent()) / 2f
+        canvas.drawText("Lenix", width / 2f, baseline, label)
     }
 }
 

@@ -8,6 +8,15 @@ Todas as mudanças relevantes deste projeto. O formato segue
 
 ### Adicionado
 
+- **Merge do upstream (50 commits)**: o gerenciador de pacotes responde os
+  componentes e as permissões do próprio arquivo, Ads/Play Services e TLS
+  entram no guest, `eglQueryContext` e ETC1 no container, GLESv3 no sysroot,
+  `AConfiguration` completo, futex com timeout validado e sinais entregues em
+  fatias, e o updater volta a poder instalar o APK baixado.
+- **Botões de toque clicáveis**: o overlay entrega o toque aos botões antes de
+  encaminhá-lo ao jogo, e o botão responde na hora (anel e círculo) ao dedo.
+- **Retorno do seletor de arquivos**: o resultado da tela aberta pelo host
+  (skin, mundo, captura) volta para a atividade do jogo que pediu.
 - **Hooks no `libminecraftpe.so`**: o desvio é feito no lugar (8 bytes:
   `ldr.w pc,[pc,#0]` + literal), com o corpo deslocado reconstruído por um
   gerador de stub que reloca comandos PC-relativos. Cada alvo aceita mais de uma
@@ -16,21 +25,112 @@ Todas as mudanças relevantes deste projeto. O formato segue
   jogo chama todo tick, sem depender de um `getLocalPlayer` exportado.
 - **Mapa de símbolos** embarcado (6.543 funções) e conferido contra a versão
   instalada; versão diferente não arma nada.
+- **Status do hook** (`LenixHooks.status()`): estado (`sem_mapa` → `mapa_ok` →
+  `captura_ok` → `sonda_ok`/`sem_tick`), símbolos, alvo, stubs, leituras e o
+  motivo da última recusa, com uma linha só no log de arranque.
+- **Contador por stub**: vida, armadura e captura provam que o jogo chamou o
+  alvo (leitura crescente) em vez de depender de uma célula que nasceu com NaN.
+- **Mods de PvP do catálogo**: sprint e sneak usam `LocalPlayer::setSprinting`/`setSneaking` no tick; zoom usa `Player::setFieldOfViewModifier`; armadura mostra a contagem de efeitos lida do vetor `Mob+0xf38`; combo conta os ataques do hook; cooldown usa o instante do ataque. O HUD ganhou combo, barra/número de cooldown e cantos de mira, e cada um dos oito mods tem tela de ajuste com valores persistidos. Limitações desta build: hitbox é um contorno de tela (o jogo não expõe a caixa do alvo), freelook gira a câmera do jogador (a terceira pessoa é a do próprio jogo, em Configurações > Vídeo) e armadura ainda não lê durabilidade por peça.
+- **Mods estilo ModPE (P0)**: Rhino no processo do host, `initSafeStandardObjects`
+  + `ClassShutter` fechado, orçamento de 250 ms por callback e um contexto por
+  mod. Scripts em `/sdcard/armbat/mods/*.js`; `modTick()` a 20 Hz derivado do
+  contador real de `normalTick`, `ModPE.log`, `print` e
+  `Player.getHealth/getArmor`. Um mod com erro é recusado sem afetar os outros.
+  Verificado no SM-A576B: 20 ticks/s, `java.*` negado, loop infinito cortado e
+  jogo vivo. Eventos e classes seguintes em `mc128/docs/MODPE-PLAN.md`.
+
+### Mudado
+
+- **Sondas de vida e armadura ligadas por padrão**: sonda é o comportamento
+  normal; `hooks.probe=false`/`hooks.float=false` viram kill switch.
+- **Instalação com retentativa**: mapa, captura e sondas avançam em passos
+  separados, com backoff de 250 ms a 30 s, em vez de marcar `installed=true`
+  antes de saber se a captura armou.
+- **Versão real do APK**: o launcher passa o `versionName` do arquivo que está
+  rodando; a constante do mapa deixou de ser comparada consigo mesma.
+- **Patch com invalidação do JIT**: todo `WriteCode` chama
+  `A32Machine::InvalidateCacheRange`, e alvos alinhados em 8 bytes recebem o
+  desvio num único store de 64 bits.
+- **Custo ocioso do overlay**: o ticker dos mods caiu de 20 Hz para 10 Hz e só
+  existe enquanto um mod de estado está ligado; efeitos são lidos a 2 Hz e
+  sprint/sneak são reaplicados a 5 Hz. CPU, RAM e bateria só são amostrados
+  quando o widget correspondente está visível, e a temperatura é cacheada por
+  30 s. Sem script ModPE, o host não mantém mais um ticker de 50 ms.
+- **Suporte nativo independente do ModPE**: eventos de ataque e comandos de
+  ação agora são instalados pelo próprio runtime dos mods quando a captura já
+  existe, em vez de depender de um script `.js` carregado.
 
 ### Corrigido
 
-- Stub de captura empilhava cinco palavras e desempilhava quatro, vazando quatro
-  bytes por chamada e desalinhando a pilha.
-- O `blx` da sonda destruía o `lr` do chamador antes de reexecutar o prólogo, o
-  que mandava o retorno da função para um endereço inválido.
+- **Botão com o dedo já no jogo**: o popup recebia o gesto inteiro, mas a
+  decisão usava sempre o dedo 0 (`ev.x/ev.y`); um segundo dedo num botão era
+  testado na posição do primeiro e ia para o jogo. O gesto agora é dividido por
+  *pointer id*: os dedos que acertam um botão vão para os botões, o resto
+  continua no fluxo do jogo, com eventos próprios e coerentes para cada lado.
+- **Crash ao tocar com dois dedos**: o evento do segundo dedo ia como
+  `ACTION_POINTER_DOWN` com um ponteiro só e índice 1; o `ViewGroup` do jogo
+  chamava `getPointerId(1)` e derrubava o processo com
+  `IllegalArgumentException: invalid pointerIndex 1`. O evento agora leva todos
+  os ponteiros do jogo, e um índice fora da lista é recusado antes de sair.
+- **Freelook pulando para o norte**: apertar o botão antes de o `LocalPlayer`
+  ser capturado começava em yaw 0 e o primeiro arrasto jogava a câmera para o
+  norte. A leitura inicial é tentada de novo no primeiro arrasto e, sem ela,
+  nada é escrito.
+- **Travamento ao gerar o mundo**: a captura de `Options` desviava
+  `Options::getGamma`, um getter chamado no meio da carga; a thread do jogo
+  ficava presa em "Gerando mundo". O gancho foi removido do arranque.
+- **Crash ao entrar no mundo**: `InstallGameEvent` arma o stub *e chama a
+  função de novo*; armado no meio de um getter, o `this` (Options+4) não era um
+  objeto e o guest caía. Nenhum evento é armado fora da entrada da função.
+- **Troca de perspectiva**: sem um `Options*` seguro, `ModSetPerspective`
+  devolve 0 e nunca posta comando. O freelook fica só com a rotação de câmera e
+  a tela de ajuste não promete mais terceira pessoa automática.
+- **Painel com `NullPointerException`**: `clearFocus()` antes de
+  `removeAllViews()` no `buildContent`, quando um campo tinha o foco.
+- Logs de diagnóstico (`fprintf(stderr, "comando: ...")` e as linhas
+  `freelook:` do JNI) saíram do caminho de produção.
+- **Mods sem script**: o suporte nativo saía cedo quando `LenixScripts` não
+  tinha nenhum mod, deixando combo e sprint sem evento/comando. O runtime agora
+  garante a instalação e reinicia o estado quando o guest é liberado.
+- **Ticker após fechar o painel**: `LenixOverlay.stop()` não removia o ticker
+  de 100 ms; ele continuava acordando a thread principal com o overlay fechado.
+- **Temperatura no primeiro sample**: o cache de 30 s deixava o primeiro valor
+  em 0 quando o aparelho tinha menos de 30 s de uptime.
+- Stub Thumb usava `push {r0-r7, lr}` (36 bytes) e `pop {r0-r7, pc}`: a pilha
+  ficava em 4 mod 8 e o `pop` **retornava ao chamador antes do prólogo copiado**,
+  então a função desviada nunca executava o corpo. Agora é
+  `push.w/pop.w {r0-r12, lr}` (56 bytes), com o LR restaurado sem PC; salvar
+  r9-r12 é necessário porque as getters rodam antes do prólogo do alvo.
+- Stub ARM de sonda empilhava 5 palavras (20 bytes) e chamava o jogo com SP
+  desalinhado; passou a empilhar 6 (24 bytes).
+- **Cadeia de stubs reexecutava o prólogo**: cada sonda copiava `push {r4-r10,lr}`
+  + `vpush {d8-d9}` e a função desviada empilhava uma moldura por stub. Com três
+  stubs a volta acontecia com SP 96 bytes abaixo, e o jogo morria em
+  `Entity::_playMovementSound` (`NoExecuteFault` em `0x1e`, `lr=+0x190cb8b`).
+  Só o primeiro stub da cadeia executa o prólogo; os encadeados saltam direto
+  para o anterior (`ldr.w pc, [pc, #0]`, `0xF8DFF000`, no Thumb).
+- Saltos ARM usavam `ldr pc,[pc,#0]`, que lê duas palavras à frente e caía na
+  célula errada; agora é `ldr pc,[pc,#-4]` (`0xE51FF004`), com o destino logo
+  após a instrução.
+- `Mob::getHealth` devolve `int` em `r0`, não `float` em `s0`; a sonda de vida
+  passou a guardar `r0` e o Kotlin converte para `Float`.
+- Encadeamento ARM de duas sondas voltava sempre para `alvo+8`, pulando o stub
+  anterior; agora volta para o topo da cadeia, como no caminho Thumb.
+- `installed` travava depois de uma falha transitória e não havia restauração no
+  encerramento; `ClearGameCaptures` agora devolve os prólogos, solta as páginas
+  e é chamado ao fechar o guest.
+- O patch legado `PatchGameHook`/`UnpatchGameHook` (sem invalidação do JIT e sem
+  uso) foi removido; só `game_capture.cpp` escreve nos alvos.
 - `WriteCode` deixava a página do jogo sem execução entre dois `mprotect`.
 - Duas comparações de relocação eram tautológicas e nunca disparavam.
 
 ### Conhecido
 
-- A sonda que **chama** função do jogo (`getHealth`/`getArmorValue`) ainda
-  derruba o app em alguns casos; a captura de `this` sozinha roda estável por
-  70 s. `hooks.probe` fica desligado por padrão até isso fechar.
+- O patch de 8 bytes só é atômico em alvo alinhado em 8; em 4 mod 8 são dois
+  stores de 32 bits. A suspensão de threads do fallback ainda não existe.
+- Falta o autoteste de ABI (stub falso, float/int, `lr`/`sp`). No aparelho, a
+  cadeia foi confirmada em jogo (7 stubs, 2 sondas, `sonda_ok`, posição do
+  jogador lida a cada tick) e o mundo carregou sem travar.
 
 ## [0.2.0] - 2026-12-08
 

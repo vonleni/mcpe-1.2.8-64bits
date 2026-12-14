@@ -20,19 +20,11 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import java.io.File
 
 /**
  * An activity that carries one archive and nothing else.
@@ -54,15 +46,12 @@ class GuestActivity : ComponentActivity() {
 
     private lateinit var guest: GuestLauncher
 
-    /** The stage the boot screen shows while the archive is prepared. */
-    private var stage by mutableStateOf(LaunchStage.PREPARE)
-
     /** Where the archive is, taken from the intent that started this activity. */
     private var archive: String? = null
 
-    /** The archive's name and icon, so the boot screen shows the app, not us. */
-    private var label by mutableStateOf<String?>(null)
-    private var iconPath by mutableStateOf<String?>(null)
+    /** The archive's name and icon, for the task description. */
+    private var label: String? = null
+    private var iconPath: String? = null
 
     private var launching = false
     private var asking = false
@@ -96,7 +85,6 @@ class GuestActivity : ComponentActivity() {
         // was built never gets here: destroying it ends the process (see
         // GuestLauncher.destroy).
         guest.onFinished = { finish() }
-        guest.onStage = { value -> stage = value }
         // Back belongs to the archive while it runs, exactly as in the
         // launcher: the gesture arrives as a back invocation, not as a key.
         onBackPressedDispatcher.addCallback(
@@ -165,9 +153,10 @@ class GuestActivity : ComponentActivity() {
             finish()
             return
         }
-        describeArchive()
         applyIdentity()
-        setContent { Boot() }
+        // Sem tela de boot: o guest pinta o primeiro frame no SurfaceView e o
+        // fundo da janela fica preto até ele chegar. Nenhuma composição, nenhum
+        // "iniciando" e nenhuma leitura do archive antes do jogo.
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -189,51 +178,7 @@ class GuestActivity : ComponentActivity() {
         archive = intent.getStringExtra(EXTRA_ARCHIVE) ?: return
         label = intent.getStringExtra(EXTRA_LABEL)
         iconPath = intent.getStringExtra(EXTRA_ICON)
-        describeArchive()
         begin()
-    }
-
-    @Composable
-    private fun Boot() {
-        LaunchScreen(
-            label = label,
-            iconPath = iconPath,
-            stage = stage,
-            modifier = Modifier.fillMaxSize(),
-        )
-    }
-
-    /**
-     * Reads the archive's own name and icon when the intent did not carry them.
-     *
-     * The library sends both, so this is the fallback for an intent that lost
-     * its extras (a task restored after a process death, a start from an old
-     * caller). The archive is read directly: the guest process must not scan
-     * the whole library to name one window.
-     */
-    private fun describeArchive() {
-        val path = archive ?: return
-        val icon = iconPath
-        if (label != null && icon != null && File(icon).isFile) {
-            return
-        }
-        Thread({
-            val info = runCatching { Library(applicationContext).describe(path) }
-                .getOrNull() ?: return@Thread
-            runOnUiThread {
-                if (archive != path) {
-                    return@runOnUiThread
-                }
-                if (label == null) {
-                    label = info.label
-                }
-                val described = info.iconPath
-                if (described != null && File(described).isFile) {
-                    iconPath = described
-                }
-                applyIdentity()
-            }
-        }, "armbat-describe").apply { isDaemon = true }.start()
     }
 
     /**
@@ -305,9 +250,9 @@ class GuestActivity : ComponentActivity() {
     /**
      * Replaces whatever is on screen with the reason the archive did not start.
      *
-     * The boot screen is a Compose view, and a failed start may already have put
-     * the guest's frame into the window: a plain view is the one thing that
-     * always reaches the user, whatever the session left behind.
+     * A failed start may already have put the guest's frame into the window: a
+     * plain view is the one thing that always reaches the user, whatever the
+     * session left behind.
      */
     private fun showError(message: String) {
         ArmbatLog.e(TAG, "standalone launch failed: $message")
@@ -390,6 +335,20 @@ class GuestActivity : ComponentActivity() {
                 backKeyDelivered = false
                 return true
             }
+        }
+        // Atalho do cliente: a tecla de um mod alterna o mod e não segue para o
+        // jogo. Antes disso, a captura de um atalho novo come a próxima tecla —
+        // teclado, botão de gamepad, gatilho — para a tela de ajuste.
+        if (LenixBinds.captureEvent(this, event)) {
+            return true
+        }
+        // Com o painel aberto, a tecla é do painel (a busca é um EditText): o
+        // atalho só vale no jogo, que é onde ele serve para alguma coisa.
+        val local = guest.lenix()
+        if (local != null && !local.isPanelOpen &&
+            LenixBinds.handle(this, event) { id -> local.toggleMod(id) }
+        ) {
+            return true
         }
         // A keyboard or a gamepad button: the archive reads its keys through
         // its own input queue, exactly as the platform hands them to a native
@@ -512,6 +471,21 @@ class GuestActivity : ComponentActivity() {
             return
         }
         super.startActivityFromChild(child, intent, requestCode, options)
+    }
+
+    /**
+     * O resultado de uma tela que saiu do container (seletor de arquivo,
+     * câmera, compartilhamento) volta para a atividade do jogo que pediu.
+     *
+     * O host abriu a tela com um código próprio; o que não é nosso segue para
+     * o caminho normal, que é o das permissões registradas pelo androidx.
+     */
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (guest.deliverGuestResult(requestCode, resultCode, data)) {
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     /** The archive draws into the whole window; the bars slide in on a swipe. */

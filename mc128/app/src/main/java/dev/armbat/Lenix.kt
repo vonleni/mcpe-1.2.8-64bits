@@ -54,8 +54,8 @@ object Lenix {
         val buttonY: Float = 0.18f,
         // HUD
         val hud: Boolean = true,
-        val hudFps: Boolean = true,
-        val hudFrame: Boolean = true,
+        val hudFps: Boolean = false,
+        val hudFrame: Boolean = false,
         val hudRam: Boolean = false,
         val hudBattery: Boolean = false,
         val hudCorner: Int = 0,
@@ -77,7 +77,7 @@ object Lenix {
         // Layout dos elementos do HUD; vazio = montar a partir dos campos acima.
         val hudLayout: String = "",
         // Keystrokes: the keys the keyboard is holding, drawn over the game.
-        val keys: Boolean = false,
+        val keys: Boolean = true,
         val keysX: Float = -1f,
         val keysY: Float = -1f,
         val keysScale: Float = 1f,
@@ -92,6 +92,14 @@ object Lenix {
         val keysActive: Int = 0,
         /** Cor da tecla solta; 0 usa o padrão do tema. */
         val keysIdle: Int = 0,
+        /** Texto "SPRINT" no HUD, como os clientes Java. */
+        val sprintText: Boolean = false,
+        /** Mostra o rótulo fixo "Latência (on)". */
+        val latency: Boolean = false,
+        // Botões de toque dos mods (zoom, sprint...): diâmetro em dp e opacidade
+        // do fundo. O botão em si é por mod, em LenixBinds.
+        val touchSize: Float = 52f,
+        val touchOpacity: Float = 0.85f,
         // Panel interface: side of the screen, how opaque it is and whether the
         // rows keep the roomy spacing or the compact one.
         val panelSide: Int = 0,
@@ -209,6 +217,10 @@ object Lenix {
             keysRadius = prefs.getFloat("keys_radius", defaults.keysRadius),
             keysActive = prefs.getInt("keys_active", defaults.keysActive),
             keysIdle = prefs.getInt("keys_idle", defaults.keysIdle),
+            sprintText = prefs.getBoolean("sprint_text", defaults.sprintText),
+            latency = prefs.getBoolean("latency", defaults.latency),
+            touchSize = prefs.getFloat("touch_size", defaults.touchSize),
+            touchOpacity = prefs.getFloat("touch_opacity", defaults.touchOpacity),
             panelSide = prefs.getInt("panel_side", defaults.panelSide),
             panelOpacity = prefs.getFloat("panel_opacity", defaults.panelOpacity),
             panelCompact = prefs.getBoolean("panel_compact", defaults.panelCompact),
@@ -283,6 +295,10 @@ object Lenix {
             putFloat("keys_radius", config.keysRadius)
             putInt("keys_active", config.keysActive)
             putInt("keys_idle", config.keysIdle)
+            putBoolean("sprint_text", config.sprintText)
+            putBoolean("latency", config.latency)
+            putFloat("touch_size", config.touchSize)
+            putFloat("touch_opacity", config.touchOpacity)
             putInt("panel_side", config.panelSide)
             putFloat("panel_opacity", config.panelOpacity)
             putBoolean("panel_compact", config.panelCompact)
@@ -327,13 +343,17 @@ object Lenix {
         }
     }
 
-    /** The guest screen a launch should get, from the client's own choice. */
-    fun resolutionHint(config: Config, panel: Pair<Int, Int>): Pair<Int, Int>? = when (config.resolution) {
-        1 -> panel
-        2 -> 1080 to 1920
-        3 -> 720 to 1280
-        else -> null
-    }
+    /**
+     * A resolução que o guest recebe: a escolha do painel do Lenix vence a do
+     * launcher, e "automática" (0) deixa o launcher decidir.
+     */
+    fun resolutionFor(config: Config, guest: GuestScreen.Resolution): GuestScreen.Resolution =
+        when (config.resolution) {
+            1 -> GuestScreen.Resolution.NATIVE
+            2 -> GuestScreen.Resolution.P1080
+            3 -> GuestScreen.Resolution.P720
+            else -> guest
+        }
 }
 
 /**
@@ -417,8 +437,20 @@ class LenixStats {
 
     private var lastCpuTicks = 0L
     private var lastCpuAt = 0L
+    private var lastTempAt = 0L
+    private var lastTempC = 0f
 
-    fun sample(context: Context? = null) {
+    /**
+     * `cpu`, `ram` e `temp` evitam ler `/proc` e registrar o receptor de
+     * bateria quando o widget correspondente está desligado. O FPS continua
+     * sempre, porque é só a diferença de um contador que o container já tem.
+     */
+    fun sample(
+        context: Context? = null,
+        cpu: Boolean = true,
+        ram: Boolean = true,
+        temp: Boolean = true,
+    ) {
         val swaps = runCatching { GuestNatives.swaps() }.getOrDefault(0L)
         val now = SystemClock.elapsedRealtime()
         if (lastSwaps >= 0 && now > lastAt) {
@@ -429,10 +461,20 @@ class LenixStats {
         }
         lastSwaps = swaps
         lastAt = now
-        ramMb = residentMegabytes()
-        cpuPercent = processCpuPercent(now)
-        if (context != null) {
-            batteryTempC = batteryTemperature(context)
+        if (ram) {
+            ramMb = residentMegabytes()
+        }
+        if (cpu) {
+            cpuPercent = processCpuPercent(now)
+        }
+        if (temp && context != null) {
+            // Registrar ACTION_BATTERY_CHANGED a cada 500 ms era caro; a
+            // temperatura não muda de forma útil nessa escala.
+            if (lastTempAt == 0L || now - lastTempAt >= 30_000L) {
+                lastTempC = batteryTemperature(context)
+                lastTempAt = now
+            }
+            batteryTempC = lastTempC
         }
     }
 

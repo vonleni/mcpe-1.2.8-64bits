@@ -1,6 +1,8 @@
 package dev.armbat
 
 import android.content.Context
+import android.os.SystemClock
+import kotlin.math.max
 
 /**
  * O catálogo de mods do cliente.
@@ -39,45 +41,24 @@ object LenixMods {
         val source: Source,
         val default: Boolean = false,
     ) {
-        val ready: Boolean get() = source != Source.HOOKS
+        // Estes já têm hook ou leitura própria nesta build. O `source` continua
+        // dizendo de onde vem o dado; `ready` é o que libera o interruptor.
+        val ready: Boolean get() = source != Source.HOOKS || id in IMPLEMENTED
     }
+
+    private val IMPLEMENTED = setOf(
+        "sprint", "zoom", "freelook", "fps", "keys", "sprint_text", "latency",
+    )
 
     /** O catálogo, na ordem em que o painel mostra. */
     val ALL: List<Mod> = listOf(
-        // --- PvP HUD e leitura -------------------------------------------------
-        Mod("hud", "HUD", "Medidores sobre o jogo", "Leitura", Source.OVERLAY, true),
-        Mod("fps", "FPS", "Quadros por segundo", "Leitura", Source.EVENTS, true),
-        Mod("frame", "Tempo de quadro", "Milissegundos por quadro", "Leitura", Source.EVENTS, true),
-        Mod("cpu", "CPU do processo", "Tempo de CPU do jogo", "Leitura", Source.EVENTS),
-        Mod("ram", "Memória", "Memória residente", "Leitura", Source.EVENTS),
-        Mod("temp", "Temperatura", "Temperatura da bateria", "Leitura", Source.EVENTS),
-        Mod("graph", "Gráfico de frame time", "Histórico recente", "Leitura", Source.EVENTS),
+        Mod("fps", "FPS", "Contador de quadros", "Leitura", Source.EVENTS),
         Mod("keys", "Keystrokes", "W A S D, Shift e Espaço", "Leitura", Source.EVENTS),
-        Mod("cps", "CPS", "Cliques por segundo", "Leitura", Source.EVENTS),
-        Mod("stopwatch", "Cronômetro", "Tempo desde o início da sessão", "Leitura", Source.EVENTS),
-
-        // --- Visual ------------------------------------------------------------
-        Mod("crosshair", "Mira", "Editor de mira: tamanho, vão, espessura e cor", "Visual", Source.OVERLAY),
-        Mod("theme", "Tema", "Cores e estilo do cliente", "Visual", Source.OVERLAY, true),
-        Mod("motion_blur", "Motion blur", "Rastro entre quadros", "Visual", Source.HOOKS),
-        Mod("menu_blur", "Menu blur", "Desfoque atrás dos menus", "Visual", Source.HOOKS),
-
-        // --- PvP com estado do jogo --------------------------------------------
-        Mod("armour", "Armadura e poções", "Durabilidade e efeitos", "PvP", Source.HOOKS),
-        Mod("cooldown", "Cooldown", "Recarga do ataque", "PvP", Source.HOOKS),
-        Mod("combo", "Combo", "Contador de acertos", "PvP", Source.HOOKS),
-        Mod("hitbox", "Caixa de acerto", "Contorno do alvo", "PvP", Source.HOOKS),
-        Mod("hit_particles", "Partículas de acerto", "Efeito no golpe", "PvP", Source.HOOKS),
-        Mod("kill_sounds", "Sons de abate", "Aviso sonoro", "PvP", Source.HOOKS),
-        Mod("sprint", "Sprint", "Correr com uma tecla", "PvP", Source.HOOKS),
-        Mod("sneak", "Sneak", "Agachar com uma tecla", "PvP", Source.HOOKS),
+        Mod("sprint_text", "Texto Sprint", "Mostra SPRINT na tela", "Leitura", Source.EVENTS),
+        Mod("latency", "Latência", "Mostra Latência (on)", "Leitura", Source.EVENTS),
+        Mod("sprint", "Sprint", "Mantém o sprint ligado", "PvP", Source.HOOKS),
         Mod("zoom", "Zoom", "Aproximação da câmera", "PvP", Source.HOOKS),
-        Mod("freelook", "Freelook", "Olhar sem virar o corpo", "PvP", Source.HOOKS),
-
-        // --- Mundo -------------------------------------------------------------
-        Mod("waypoints", "Waypoints", "Marcadores no mundo", "Mundo", Source.HOOKS),
-        Mod("nick", "Nick", "Nome nas mensagens", "Mundo", Source.HOOKS),
-        Mod("stopwatch_world", "Cronômetro de mundo", "Tempo de sessão no mundo", "Mundo", Source.EVENTS),
+        Mod("freelook", "Freelook", "Terceira pessoa com a câmera livre no botão", "PvP", Source.HOOKS),
     )
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -92,9 +73,406 @@ object LenixMods {
         prefs(context).edit().putBoolean(id, on).apply()
     }
 
+    // Ajustes dos mods que já rodam. Ficam no mesmo arquivo do catálogo, com
+    // chave por mod, para a tela e o runtime lerem exatamente o mesmo valor.
+    fun bool(context: Context, key: String, fallback: Boolean = false): Boolean =
+        prefs(context).getBoolean("set.$key", fallback)
+
+    fun setBool(context: Context, key: String, value: Boolean) {
+        prefs(context).edit().putBoolean("set.$key", value).apply()
+    }
+
+    fun int(context: Context, key: String, fallback: Int): Int =
+        prefs(context).getInt("set.$key", fallback)
+
+    fun setInt(context: Context, key: String, value: Int) {
+        prefs(context).edit().putInt("set.$key", value).apply()
+    }
+
     /** Quantos mods já rodam de verdade e quantos esperam o mapa de símbolos. */
     fun summary(): String {
         val ready = ALL.count { it.ready }
-        return "${ALL.size} mods no catálogo · $ready sem hook · ${ALL.size - ready} esperam o mapa"
+        return "${ALL.size} mods no catálogo · $ready ativos/sem hook · ${ALL.size - ready} esperam o mapa"
+    }
+}
+
+/**
+ * Estado de execução dos mods que dependem do jogo.
+ *
+ * Roda num ticker curto (50 ms), não no ticker lento do HUD: sprint e sneak
+ * precisam ser reaplicados enquanto o mod está ligado, e o combo tem de contar
+ * cada ataque sem esperar o próximo desenho do painel. Nada aqui bloqueia: as
+ * escritas usam `modPlayerAction`, que descarta o pedido quando o tick anterior
+ * ainda não foi consumido.
+ */
+object LenixModRuntime {
+
+    private var lastAttack = 0L
+    private var lastAttackMs = 0L
+    private var combo = 0
+    private var maxCombo = 0
+    private var sprintOn = false
+    private var sneakOn = false
+    private var zoomOn = false
+
+    /**
+     * O FOV que o jogo está usando por nosso pedido; 1 é o padrão.
+     *
+     * Começa em 1, e não em NaN: desligar um mod que nunca foi ligado não
+     * pode virar um pedido de reset pendente que nunca termina.
+     */
+    private var appliedZoom = 1f
+
+    /** O botão de freelook está pressionado agora (modo segurar). */
+    private var freelookHeld = false
+
+    /** Rotação de antes do botão, para voltar exatamente ao normal ao soltar. */
+    private var freelookSaved: FloatArray? = null
+    private var freelookYaw = 0f
+    private var freelookPitch = 0f
+
+    /**
+     * A rotação de partida foi lida do jogador.
+     *
+     * Sem isto, apertar o botão antes de o `LocalPlayer` ser capturado (menu,
+     * carregando) começava em yaw 0 e o primeiro arrasto jogava a câmera para o
+     * norte -- o "freelook bugado" de quem aperta o botão cedo.
+     */
+    private var freelookReady = false
+
+    /**
+     * A câmera livre (stub em `setupCamera`) está instalada e ligada.
+     *
+     * Quando está, a rotação do jogador NÃO é escrita: o stub troca a rotação
+     * só durante o cálculo da câmera, então o corpo fica parado e andar segue a
+     * cabeça. Sem o stub, o caminho antigo (escrever yaw/pitch) continua.
+     */
+    private var freelookCamera = false
+
+    /** O jogo já está na terceira pessoa por nosso pedido. */
+    private var perspectiveOn = false
+
+    private var effects = -1
+    private var lastSprintPost = 0L
+    private var lastSneakPost = 0L
+    private var lastEffectsAt = 0L
+    private var trackingAttacks = false
+    private var supportAt = 0L
+    private var supportReady = false
+
+    private val TICKED = arrayOf("combo", "cooldown", "armour", "sprint", "sneak", "zoom", "freelook")
+
+    fun anyEnabled(context: Context): Boolean =
+        freelookHeld || TICKED.any { LenixMods.enabled(context, it) }
+
+    /**
+     * O botão de freelook é de segurar: enquanto o dedo está nele, arrastar
+     * gira a câmera; ao soltar, a rotação exata de antes volta.
+     *
+     * A rotação é lida do próprio jogador (`modPlayerLook`) para o retorno ser
+     * fiel, e escrita no mesmo campo que o `Entity::setRot` do jogo grava --
+     * yaw em +0xb8, pitch em +0xbc. É o campo que a câmera lê, então girar aqui
+     * gira a câmera sem passar pelo toque do jogo.
+     *
+     * A perspectiva é trocada uma vez no toque inicial. Repetir a troca a
+     * cada arrasto fazia a câmera piscar entre primeira e terceira pessoa.
+     */
+    fun setFreelookHeld(on: Boolean) {
+        if (on == freelookHeld) {
+            return
+        }
+        freelookHeld = on
+        if (on) {
+            val look = runCatching { GuestNatives.modPlayerLook() }.getOrNull()
+            freelookSaved = look
+            freelookReady = look != null
+            freelookYaw = look?.getOrNull(0) ?: 0f
+            freelookPitch = (look?.getOrNull(1) ?: 0f).coerceIn(-89f, 89f)
+            perspectiveOn = runCatching { GuestNatives.modSetPerspective(1) }
+                .getOrDefault(0) == 1
+            freelookCamera = runCatching {
+                GuestNatives.modFreelookCamera(true, freelookYaw, freelookPitch)
+            }.getOrDefault(0) == 1
+        } else {
+            if (freelookCamera) {
+                runCatching { GuestNatives.modFreelookCamera(false, 0f, 0f) }
+            }
+            // Sempre devolve o olhar salvo, inclusive quando o stub nativo
+            // estava ativo: a câmera não pode ficar presa em um ângulo.
+            freelookSaved?.let { saved ->
+                runCatching { GuestNatives.modSetLook(saved[0], saved[1]) }
+            }
+            if (perspectiveOn) {
+                runCatching { GuestNatives.modSetPerspective(0) }
+            }
+            freelookCamera = false
+            perspectiveOn = false
+            freelookSaved = null
+        }
+    }
+
+    /**
+     * Arrasto do botão de freelook, como um analógico: cada pixel do dedo vira
+     * um tanto fixo de graus (a sensibilidade), então o mesmo gesto gira o
+     * mesmo tanto em qualquer tela.
+     *
+     * O yaw é o do jogador, então na primeira pessoa o corpo gira junto -- é a
+     * mesma coisa que arrastar na tela do jogo. Na terceira pessoa ligada pelo
+     * menu do próprio jogo, a câmera orbita o modelo.
+     */
+    fun freelookDrag(context: Context, dx: Float, dy: Float) {
+        if (!freelookHeld) {
+            return
+        }
+        // A perspectiva é tentada só no toque inicial. Repetir a chamada a
+        // cada pixel do arrasto reabria a troca de câmera e fazia o visor
+        // piscar entre primeira e terceira pessoa.
+        if (!freelookReady) {
+            // A captura pode ter chegado depois do toque: tenta de novo antes de
+            // escrever, em vez de girar a partir de zero.
+            val look = runCatching { GuestNatives.modPlayerLook() }.getOrNull() ?: return
+            freelookSaved = look
+            freelookYaw = look.getOrNull(0) ?: return
+            freelookPitch = (look.getOrNull(1) ?: 0f).coerceIn(-89f, 89f)
+            freelookReady = true
+        }
+        val sensitivity = LenixMods.int(context, "freelook.sensitivity", 18) / 100f
+        // O eixo do dedo é o oposto do eixo da câmera nesta build: arrastar
+        // para a direita precisa somar yaw, e para baixo precisa diminuir o
+        // pitch. Os dois sinais eram invertidos em relação ao deslize.
+        var yaw = freelookYaw + dx * sensitivity
+        // Normaliza em -180..180 para o valor não crescer sem limite num gesto
+        // longo, o que o dump do jogo mostraria como yaw absurdo.
+        yaw %= 360f
+        if (yaw > 180f) yaw -= 360f
+        if (yaw < -180f) yaw += 360f
+        freelookYaw = yaw
+        // O eixo vertical do arrasto é oposto ao pitch da câmera nesta build:
+        // arrastar para baixo precisa aumentar o pitch para o visor descer.
+        freelookPitch = (freelookPitch + dy * sensitivity).coerceIn(-89f, 89f)
+        if (freelookCamera) {
+            runCatching { GuestNatives.modFreelookCamera(true, freelookYaw, freelookPitch) }
+        } else {
+            runCatching { GuestNatives.modSetLook(freelookYaw, freelookPitch) }
+        }
+    }
+
+    /**
+     * Devolve true quando ainda há trabalho de mods de jogo. O ticker da
+     * sobreposição usa isso para parar de acordar a thread principal quando
+     * nenhum mod de estado está ligado -- o caso comum.
+     */
+    fun tick(context: Context): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        val comboOn = LenixMods.enabled(context, "combo")
+        val cooldownOn = LenixMods.enabled(context, "cooldown")
+        var active = comboOn || cooldownOn
+        if (active) {
+            if (!trackingAttacks) {
+                // Ao ligar, o contador antigo não pode virar um combo falso;
+                // começa do valor atual do evento.
+                lastAttack = runCatching { GuestNatives.modEventCount("attack") }.getOrDefault(0L)
+                lastAttackMs = 0L
+                combo = 0
+                maxCombo = 0
+                trackingAttacks = true
+            }
+            countAttacks(context, now, comboOn)
+        } else {
+            trackingAttacks = false
+            combo = 0
+            maxCombo = 0
+            lastAttackMs = 0L
+        }
+        if (applySprint(context, now)) active = true
+        if (applySneak(context, now)) active = true
+        if (applyZoom(context)) active = true
+        if (LenixMods.enabled(context, "armour")) {
+            active = true
+            // O vetor de efeitos muda no máximo a cada tick do jogo; ler a
+            // memória duas vezes por segundo já basta para o HUD. Com a
+            // contagem desligada nem essa leitura acontece.
+            if (LenixMods.bool(context, "armour.effects", true)) {
+                if (now - lastEffectsAt >= 500L) {
+                    effects = runCatching { GuestNatives.modPlayerAction(4, 0) }.getOrDefault(-1)
+                    lastEffectsAt = now
+                }
+            } else {
+                effects = 0
+            }
+        } else {
+            effects = 0
+        }
+        // Armadura lê a memória direto e não precisa dos comandos de ação;
+        // não vale instalar evento/comando só por causa dela.
+        if (active && (comboOn || cooldownOn || sprintOn || sneakOn || zoomOn)) {
+            ensureSupport()
+        }
+        return active
+    }
+
+    /**
+     * Os eventos/comandos nativos só eram instalados pelo host ModPE, que sai
+     * cedo quando não há script nenhum. Sem isso, combo e sprint ficavam mudos
+     * justamente para quem usa só os mods do catálogo.
+     */
+    private fun ensureSupport() {
+        if (supportReady) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - supportAt < 2_000L) return
+        supportAt = now
+        val status = runCatching { LenixHooks.status() }.getOrNull() ?: return
+        if (status.captures <= 0) return
+        val mask = runCatching { GuestNatives.installModSupport() }.getOrDefault(0)
+        // 0x10 é o comando de ação (sprint/sneak/FOV); o evento de ataque é
+        // 0x04. Sem o comando não há como aplicar o mod, então tenta de novo.
+        supportReady = (mask and 0x10) != 0
+    }
+
+    private fun countAttacks(context: Context, now: Long, comboOn: Boolean) {
+        val count = runCatching { GuestNatives.modEventCount("attack") }.getOrDefault(0L)
+        val delta = count - lastAttack
+        lastAttack = count
+        if (delta > 0) {
+            // O cooldown usa o mesmo instante do ataque, mesmo com o combo
+            // desligado; por isso o carimbo vem antes do return abaixo.
+            lastAttackMs = now
+        }
+        if (!comboOn) {
+            // Acompanha o contador mesmo desligado, mas zera o placar para o
+            // mod não abrir com ataques que aconteceram antes de ele ligar.
+            combo = 0
+            maxCombo = 0
+            return
+        }
+        if (delta > 0) {
+            combo += delta.toInt().coerceAtMost(8)
+            maxCombo = max(maxCombo, combo)
+        }
+        val window = LenixMods.int(context, "combo.window", 2000).toLong()
+        if (combo > 0 && now - lastAttackMs > window) {
+            combo = 0
+        }
+    }
+
+    private fun applySprint(context: Context, now: Long): Boolean {
+        val on = LenixMods.enabled(context, "sprint") &&
+            LenixMods.bool(context, "sprint.apply", true)
+        if (on) {
+            if (now - lastSprintPost >= 200L || !sprintOn) {
+                val posted = runCatching { GuestNatives.modPlayerAction(1, 1) == 1 }
+                    .getOrDefault(false)
+                if (posted) {
+                    lastSprintPost = now
+                    sprintOn = true
+                }
+            }
+            return true
+        }
+        // Desligar solta o sprint no jogo. Se o comando ainda não entrou, o
+        // ticker continua acordando até entrar -- senão o jogador ficava
+        // correndo para sempre depois de desligar o mod.
+        if (sprintOn) {
+            val posted = runCatching { GuestNatives.modPlayerAction(1, 0) == 1 }
+                .getOrDefault(false)
+            if (posted) {
+                sprintOn = false
+            }
+        }
+        return sprintOn
+    }
+
+    private fun applySneak(context: Context, now: Long): Boolean {
+        val on = LenixMods.enabled(context, "sneak") &&
+            LenixMods.bool(context, "sneak.apply", true)
+        if (on) {
+            if (now - lastSneakPost >= 200L || !sneakOn) {
+                val posted = runCatching { GuestNatives.modPlayerAction(2, 1) == 1 }
+                    .getOrDefault(false)
+                if (posted) {
+                    lastSneakPost = now
+                    sneakOn = true
+                }
+            }
+            return true
+        }
+        if (sneakOn) {
+            val posted = runCatching { GuestNatives.modPlayerAction(2, 0) == 1 }
+                .getOrDefault(false)
+            if (posted) {
+                sneakOn = false
+            }
+        }
+        return sneakOn
+    }
+
+    private fun applyZoom(context: Context): Boolean {
+        val zoom = LenixMods.enabled(context, "zoom")
+        val on = zoom
+        val factor = if (zoom) {
+            LenixMods.int(context, "zoom.percent", 50).coerceIn(20, 100) / 100f
+        } else {
+            1f
+        }
+        if (on != zoomOn || factor != appliedZoom) {
+            // `setFieldOfViewModifier(float)` recebe os bits do float em r1
+            // nesta build; por isso o argumento vai como Int. Só marca como
+            // aplicado quando o pedido entrou; se o comando ainda não estava
+            // instalado, o próximo tick tenta de novo -- inclusive no
+            // desligamento, para o FOV voltar mesmo ao padrão.
+            val posted = runCatching {
+                GuestNatives.modPlayerAction(3, java.lang.Float.floatToRawIntBits(factor)) == 1
+            }.getOrDefault(false)
+            if (posted) {
+                zoomOn = on
+                appliedZoom = factor
+            }
+        }
+        // Enquanto o FOV não voltou ao padrão, o ticker continua acordando.
+        return on || appliedZoom != 1f
+    }
+
+    fun combo(context: Context): Int = if (LenixMods.enabled(context, "combo")) combo else 0
+
+    fun maxCombo(context: Context): Int = if (LenixMods.enabled(context, "combo")) maxCombo else 0
+
+    /** Segundos restantes do cooldown local (o jogo não expõe o timer do ataque). */
+    fun cooldown(context: Context): Float {
+        if (!LenixMods.enabled(context, "cooldown") || lastAttackMs == 0L) {
+            return 0f
+        }
+        val total = LenixMods.int(context, "cooldown.ms", 600).coerceIn(200, 2000)
+        val left = total - (SystemClock.elapsedRealtime() - lastAttackMs)
+        return (left.coerceAtLeast(0L) / 1000f)
+    }
+
+    fun effects(): Int = effects.coerceAtLeast(0)
+
+    fun resetCombo() {
+        combo = 0
+        maxCombo = 0
+        lastAttackMs = 0L
+        lastAttack = 0L
+        trackingAttacks = false
+    }
+
+    /** O guest foi reiniciado: comandos e eventos precisam ser instalados de novo. */
+    fun resetSupport() {
+        supportReady = false
+        supportAt = 0L
+        resetCombo()
+        sprintOn = false
+        sneakOn = false
+        zoomOn = false
+        appliedZoom = 1f
+        freelookHeld = false
+        freelookReady = false
+        freelookCamera = false
+        perspectiveOn = false
+        freelookSaved = null
+        effects = 0
+        lastSprintPost = 0L
+        lastSneakPost = 0L
+        lastEffectsAt = 0L
     }
 }

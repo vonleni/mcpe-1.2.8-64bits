@@ -55,24 +55,11 @@ class MainActivity : Activity() {
         if (isDestroyed || isFinishing) {
             return
         }
-        // O nome e o ícone são do archive, não do container: é o que o recents,
-        // a troca de apps e a notificação mostram (ver GuestActivity).
-        Thread({
-            val info = runCatching { Library(applicationContext).describe(archive.absolutePath) }
-                .getOrNull()
-            runOnUiThread {
-                if (isDestroyed || isFinishing) {
-                    return@runOnUiThread
-                }
-                GuestActivity.start(
-                    this,
-                    archive.absolutePath,
-                    info?.label ?: LABEL,
-                    info?.iconPath,
-                )
-                finish()
-            }
-        }, "armbat-identity").start()
+        // O rótulo fixo basta para a tarefa e para o recents. Ler o archive
+        // inteiro só para achar nome e ícone atrasava a abertura do jogo sem
+        // mudar nada na tela: o guest desenha o próprio frame.
+        GuestActivity.start(this, archive.absolutePath, LABEL, null)
+        finish()
     }
 
     private fun showError(message: String) {

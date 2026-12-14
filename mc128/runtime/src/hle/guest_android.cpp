@@ -40,6 +40,7 @@
 #include "armbat/guest_memory.h"
 #include "armbat/guest_properties.h"
 #include "armbat/guest_modules.h"
+#include "armbat/guest_properties.h"
 #include "armbat/handles.h"
 #include "armbat/hle.h"
 #include "armbat/stats.h"
@@ -1015,6 +1016,83 @@ std::size_t FindBitmapLock(JNIEnv* env, jobject bitmap) {
     return g_bitmap_locks.size();
 }
 
+// The guest's AConfiguration handles, each backed by a host AConfiguration.
+// Every entry point holds the lock across its host call, so a delete on another
+// thread cannot free a configuration in use.
+ARMBAT_LOCKABLE(std::mutex, g_configuration_mutex);
+std::unordered_map<std::uint32_t, AConfiguration*> g_configurations;
+
+// Caller holds g_configuration_mutex. Null for a handle the table does not hold.
+AConfiguration* ConfigurationOf(std::uint32_t cell) {
+    const auto found = g_configurations.find(cell);
+    return found != g_configurations.end() ? found->second : nullptr;
+}
+
+// One argument of a forwarded call, read from its guest register. A guest
+// AConfiguration* is a handle and becomes the host configuration behind it. A
+// language or country code stays in guest memory and the host reads or writes
+// its two bytes in place. `known` drops to false for a handle the table does
+// not hold or a code that is not mapped.
+template <typename T>
+T ConfigurationArgument(HleCall& call, std::size_t index, bool& known) {
+    const std::uint32_t word = call.Arg(index);
+    if constexpr (std::is_same_v<T, AConfiguration*>) {
+        AConfiguration* const config = ConfigurationOf(word);
+        known = known && config != nullptr;
+        return config;
+    } else if constexpr (std::is_same_v<T, char*> || std::is_same_v<T, const char*>) {
+        const T code = reinterpret_cast<T>(call.Mapped(word, 2));
+        known = known && code != nullptr;
+        return code;
+    } else {
+        static_assert(std::is_same_v<T, std::int32_t>);
+        return static_cast<std::int32_t>(word);
+    }
+}
+
+// Calls the host's own function with the guest's arguments. An argument that
+// cannot be translated never reaches the host: the call answers zero, as a
+// fresh configuration reads.
+template <typename R, typename... A>
+void ForwardConfiguration(R (*function)(A...), HleCall& call) {
+    const std::lock_guard lock(g_configuration_mutex);
+    bool known = true;
+    const auto arguments = [&]<std::size_t... I>(std::index_sequence<I...>) {
+        return std::tuple<A...>{ConfigurationArgument<A>(call, I, known)...};
+    }(std::index_sequence_for<A...>{});
+    if constexpr (std::is_void_v<R>) {
+        if (known) {
+            std::apply(function, arguments);
+        }
+    } else {
+        call.Return(known ? static_cast<std::uint32_t>(std::apply(function, arguments)) : 0);
+    }
+}
+
+// The HLE handler for one host function.
+template <auto Function>
+void ConfigurationProxy(HleCall& call) {
+    ForwardConfiguration(Function, call);
+}
+
+// AConfiguration_diff cut to the bits API 24 reports, ACONFIGURATION_MCC
+// through ACONFIGURATION_SCREEN_ROUND. This host adds colour mode and
+// grammatical gender, which a guest of that level cannot name.
+std::int32_t GuestDiff(AConfiguration* first, AConfiguration* second) {
+    return AConfiguration_diff(first, second) & 0xffff;
+}
+
+// The API level the guest is told it runs on. A configuration the host fills
+// names this phone's level instead, contradicting ro.build.version.sdk.
+std::int32_t GuestSdkVersion() {
+    static const std::int32_t sdk = [] {
+        std::string value;
+        ResolveGuestProperty("ro.build.version.sdk", &value);
+        return static_cast<std::int32_t>(std::strtol(value.c_str(), nullptr, 10));
+    }();
+    return sdk;
+}
+
 }  // namespace
 
 void SetGuestHeap(GuestHeap* heap) { g_heap = heap; }
@@ -1071,88 +1149,28 @@ void DetachGuestLooperSource(std::uint32_t fd) {
     }
 }
 
-
-// ---- AConfiguration --------------------------------------------------------
-//
-// The guest's configurations are the host's own. Every field the platform can
-// store, compare and fill is therefore the platform's answer -- the fixed
-// "en"/"US" this replaced was wrong on any other phone, and a locale the engine
-// read from a dangling handle was worse.
-//
-// Every entry point holds the lock across its host call, so a delete on another
-// thread cannot free a configuration that is in use.
-ARMBAT_LOCKABLE(std::mutex, g_configuration_mutex);
-std::unordered_map<std::uint32_t, AConfiguration*> g_configurations;
-
-// Caller holds g_configuration_mutex. Null for a handle the table does not hold.
-AConfiguration* ConfigurationOf(std::uint32_t cell) {
-    const auto found = g_configurations.find(cell);
-    return found != g_configurations.end() ? found->second : nullptr;
-}
-
-// One argument of a forwarded call, read from its guest register. A guest
-// AConfiguration* is a handle and becomes the host configuration behind it. A
-// language or country code stays in guest memory and the host reads or writes
-// its two bytes in place. `known` drops to false for a handle the table does not
-// hold or a code that is not mapped.
-template <typename T>
-T ConfigurationArgument(HleCall& call, std::size_t index, bool& known) {
-    const std::uint32_t word = call.Arg(index);
-    if constexpr (std::is_same_v<T, AConfiguration*>) {
-        AConfiguration* const config = ConfigurationOf(word);
-        known = known && config != nullptr;
-        return config;
-    } else if constexpr (std::is_same_v<T, char*> || std::is_same_v<T, const char*>) {
-        const T code = reinterpret_cast<T>(call.Mapped(word, 2));
-        known = known && code != nullptr;
-        return code;
-    } else {
-        static_assert(std::is_same_v<T, std::int32_t>);
-        return static_cast<std::int32_t>(word);
-    }
-}
-
-// Calls the host's own function with the guest's arguments. An argument that
-// cannot be translated never reaches the host: the call answers zero, as a fresh
-// configuration reads.
-template <typename R, typename... A>
-void ForwardConfiguration(R (*function)(A...), HleCall& call) {
-    const std::lock_guard lock(g_configuration_mutex);
-    bool known = true;
-    const auto arguments = [&]<std::size_t... I>(std::index_sequence<I...>) {
-        return std::tuple<A...>{ConfigurationArgument<A>(call, I, known)...};
-    }(std::index_sequence_for<A...>{});
-    if constexpr (std::is_void_v<R>) {
-        if (known) {
-            std::apply(function, arguments);
+std::uint32_t AdoptAssetManager(std::uint32_t object) {
+    if (object != 0) {
+        const std::lock_guard table(g_asset_mutex);
+        for (std::size_t i = 0; i < g_managers.size(); ++i) {
+            if (g_managers[i].guest_object == object) {
+                return static_cast<std::uint32_t>(i) + 1;
+            }
         }
-    } else {
-        call.Return(known ? static_cast<std::uint32_t>(std::apply(function, arguments)) : 0);
     }
-}
-
-// The HLE handler for one host function.
-template <auto Function>
-void ConfigurationProxy(HleCall& call) {
-    ForwardConfiguration(Function, call);
-}
-
-// AConfiguration_diff cut to the bits API 24 reports, ACONFIGURATION_MCC through
-// ACONFIGURATION_SCREEN_ROUND. This host adds colour mode and grammatical gender,
-// which a guest of that level cannot name.
-std::int32_t GuestDiff(AConfiguration* first, AConfiguration* second) {
-    return AConfiguration_diff(first, second) & 0xffff;
-}
-
-// The API level the guest is told it runs on. A configuration the host fills names
-// this phone's level instead, contradicting ro.build.version.sdk.
-std::int32_t GuestSdkVersion() {
-    static const std::int32_t sdk = [] {
-        std::string value;
-        ResolveGuestProperty("ro.build.version.sdk", &value);
-        return static_cast<std::int32_t>(std::strtol(value.c_str(), nullptr, 10));
-    }();
-    return sdk;
+    JniBridge* const bridge = CurrentJniBridge();
+    JNIEnv* const env = bridge != nullptr ? bridge->HostEnvironment() : nullptr;
+    jobject const java_manager = bridge != nullptr ? bridge->ResolveGuestObject(object) : nullptr;
+    AAssetManager* const manager = env != nullptr && java_manager != nullptr
+                                       ? AAssetManager_fromJava(env, java_manager)
+                                       : nullptr;
+    if (manager == nullptr) {
+        Log("asset: AAssetManager_fromJava failed");
+        return 0;
+    }
+    const std::lock_guard table(g_asset_mutex);
+    g_managers.push_back(ManagerEntry{object, manager});
+    return static_cast<std::uint32_t>(g_managers.size());
 }
 
 void RegisterAndroidFunctions(HleRegistry& registry) {
@@ -1162,33 +1180,8 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
     // object is the platform's: it was built with the archive's APK as an asset
     // path. Converting it through the platform is what makes the rest of this
     // section the framework's behaviour instead of a copy of it.
-    registry.Add("AAssetManager_fromJava", [](HleCall& call) {
-        const std::uint32_t object = call.Arg(1);
-        if (object != 0) {
-            const std::lock_guard table(g_asset_mutex);
-            for (std::size_t i = 0; i < g_managers.size(); ++i) {
-                if (g_managers[i].guest_object == object) {
-                    call.Return(static_cast<std::uint32_t>(i) + 1);
-                    return;
-                }
-            }
-        }
-        JniBridge* const bridge = CurrentJniBridge();
-        JNIEnv* const env = bridge != nullptr ? bridge->HostEnvironment() : nullptr;
-        jobject const java_manager =
-            bridge != nullptr ? bridge->ResolveGuestObject(object) : nullptr;
-        AAssetManager* const manager = env != nullptr && java_manager != nullptr
-                                           ? AAssetManager_fromJava(env, java_manager)
-                                           : nullptr;
-        if (manager == nullptr) {
-            Log("asset: AAssetManager_fromJava failed");
-            call.Return(0);
-            return;
-        }
-        const std::lock_guard table(g_asset_mutex);
-        g_managers.push_back(ManagerEntry{object, manager});
-        call.Return(static_cast<std::uint32_t>(g_managers.size()));
-    });
+    registry.Add("AAssetManager_fromJava",
+                 [](HleCall& call) { call.Return(AdoptAssetManager(call.Arg(1))); });
     registry.Add("AAssetManager_open", [](HleCall& call) {
         std::string name;
         if (!call.ReadCString(call.Arg(1), name, 4096)) {
@@ -1723,9 +1716,8 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
 
     // ---- AConfiguration ---------------------------------------------------
     // Each guest configuration is a host one, so the platform stores, compares
-    // and fills every field. The AssetManager the archive opened is configured
-    // for the guest's screen (ApkResources.kt): native code reads what its Java
-    // reads.
+    // and fills every field. The archive's AssetManager is configured for the
+    // guest's screen (ApkResources.kt): native code reads what its Java reads.
     registry.Add("AConfiguration_new", [&registry](HleCall& call) {
         AConfiguration* const config = AConfiguration_new();
         const std::uint32_t cell = config != nullptr ? registry.AllocateData(8) : 0;
@@ -2634,6 +2626,25 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
     registry.Add("eglQuerySurface", [](HleCall& call) {
         using Function = int (*)(void*, void*, int, int*);
         const auto function = reinterpret_cast<Function>(EglSymbol("eglQuerySurface"));
+        int value = 0;
+        const int result = function != nullptr
+                               ? function(LookupHostHandle(call.Arg(0)),
+                                          LookupHostHandle(call.Arg(1)),
+                                          static_cast<int>(call.Arg(2)), &value)
+                               : 0;
+        if (call.Arg(3) != 0) {
+            call.CopyOut(call.Arg(3), &value, sizeof(value));
+        }
+        call.Return(static_cast<std::uint32_t>(result));
+    });
+    // An engine asks for the context version right after making it current and
+    // decides from the answer whether its shader path can run at all. A missing
+    // handler answers EGL_FALSE and writes nothing, the engine tears the surface
+    // down and carries on with a renderer that was never activated -- the next
+    // createSprite() then returns null and the caller stores into it.
+    registry.Add("eglQueryContext", [](HleCall& call) {
+        using Function = int (*)(void*, void*, int, int*);
+        const auto function = reinterpret_cast<Function>(EglSymbol("eglQueryContext"));
         int value = 0;
         const int result = function != nullptr
                                ? function(LookupHostHandle(call.Arg(0)),

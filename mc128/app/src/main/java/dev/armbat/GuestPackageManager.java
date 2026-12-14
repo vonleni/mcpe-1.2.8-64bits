@@ -44,14 +44,22 @@ final class GuestPackageManager extends PackageManager {
      * the archive's libraries were unpacked into.
      */
     private final String presentedNativeLibraryDir;
-    private volatile java.util.Map<String, android.content.pm.ActivityInfo> archiveActivities;
     private volatile android.content.pm.Signature[] archiveSignatureCache;
+    /**
+     * The permissions the archive's manifest defines. They exist wherever the
+     * archive is installed; the platform knows only the container's.
+     */
+    private final android.content.pm.PermissionInfo[] declaredPermissions;
+    private volatile ArchiveComponents archiveComponents;
+    /** Whether this archive is shown the phone's Google Services Framework. */
+    private final boolean servicesFrameworkShown;
 
     @SuppressWarnings("deprecation")
     GuestPackageManager(PackageManager base, ApplicationInfo archive, String archivePath,
                         android.content.res.Resources archiveResources, String nativeLibraryDir,
-                        String hostPackage) {
+                        String hostPackage, boolean servicesFrameworkShown) {
         this.base = base;
+        this.servicesFrameworkShown = servicesFrameworkShown;
         this.archive = archive;
         this.archivePath = archivePath;
         this.archiveResources = archiveResources;
@@ -63,12 +71,14 @@ final class GuestPackageManager extends PackageManager {
         // package, however, has to see the manifest it was built with, or an SDK
         // takes a path for a permission the application never asked for.
         String[] permissions = null;
+        android.content.pm.PermissionInfo[] declared = null;
         String presentedLibraryDir = nativeLibraryDir;
         try {
-            PackageInfo archived =
-                    base.getPackageArchiveInfo(archivePath, PackageManager.GET_PERMISSIONS);
+            PackageInfo archived = base.getPackageArchiveInfo(archivePath,
+                    PackageManager.GET_PERMISSIONS | PackageManager.GET_META_DATA);
             if (archived != null) {
                 permissions = archived.requestedPermissions;
+                declared = archived.permissions;
                 if (archived.packageName != null) {
                     String installed = "/data/app/" + archived.packageName + "-"
                             + archived.versionCode;
@@ -79,6 +89,7 @@ final class GuestPackageManager extends PackageManager {
             // An archive the platform cannot parse keeps the container's answer.
         }
         this.requestedPermissions = permissions;
+        this.declaredPermissions = declared;
         this.presentedNativeLibraryDir = presentedLibraryDir;
     }
 
@@ -152,7 +163,11 @@ final class GuestPackageManager extends PackageManager {
             "com.google.android.gsf.login",
     };
 
-    static boolean isAbsentPackage(String packageName) {
+    boolean isAbsentPackage(String packageName) {
+        // The one exception is the user's, per archive: see GuestServicesFramework.
+        if (servicesFrameworkShown && GuestServicesFramework.PACKAGE.equals(packageName)) {
+            return false;
+        }
         for (String absent : ABSENT_PACKAGES) {
             if (absent.equals(packageName)) {
                 return true;
@@ -167,7 +182,8 @@ final class GuestPackageManager extends PackageManager {
             return null;
         }
         android.content.ComponentName component = intent.getComponent();
-        return component != null ? archiveActivity(component, flags) : null;
+        return component != null ? components().find(components().getActivities(), component, flags)
+                : null;
     }
 
     /**
@@ -181,53 +197,64 @@ final class GuestPackageManager extends PackageManager {
     }
 
     /**
-     * An activity the archive's manifest declares.
+     * The components the archive's manifest declares, read once.
      *
      * A library asks the platform whether the host application declared the
      * component it needs -- AdMob refuses to show an ad until it finds its own
      * {@code com.google.ads.AdActivity} and checks its configChanges. The
      * archive is not installed, so the platform only knows the container's
-     * activities; the answer has to come from the archive's manifest, under the
+     * components; the answer has to come from the archive's manifest, under the
      * package name the guest believes it has.
      */
-    private android.content.pm.ActivityInfo archiveActivity(android.content.ComponentName component,
-                                                            int flags) {
-        if (archive == null || archivePath == null || component == null
-                || !guestPackage().equals(component.getPackageName())) {
-            return null;
-        }
-        java.util.Map<String, android.content.pm.ActivityInfo> activities = archiveActivities;
-        if (activities == null) {
+    private ArchiveComponents components() {
+        ArchiveComponents components = archiveComponents;
+        if (components == null) {
             synchronized (this) {
-                activities = archiveActivities;
-                if (activities == null) {
-                    activities = new java.util.HashMap<>();
-                    try {
-                        @SuppressWarnings("deprecation")
-                        PackageInfo archived = base.getPackageArchiveInfo(
-                                archivePath,
-                                PackageManager.GET_ACTIVITIES | PackageManager.GET_META_DATA);
-                        if (archived != null && archived.activities != null) {
-                            for (android.content.pm.ActivityInfo activity : archived.activities) {
-                                activities.put(activity.name, activity);
-                            }
-                        }
-                    } catch (RuntimeException ignored) {
-                        // An archive the platform cannot parse declares nothing.
-                    }
-                    archiveActivities = activities;
+                components = archiveComponents;
+                if (components == null) {
+                    components = new ArchiveComponents(base, archive != null ? archivePath : null,
+                            archiveResources, guestPackage(), this::componentApplication);
+                    archiveComponents = components;
                 }
             }
         }
-        android.content.pm.ActivityInfo found = activities.get(component.getClassName());
-        if (found == null) {
-            return null;
+        return components;
+    }
+
+    /**
+     * Whether a query goes to the archive: an intent that names its package,
+     * by component or by package. An intent that names another package is the
+     * platform's alone.
+     */
+    private boolean targetsArchive(android.content.Intent intent) {
+        android.content.ComponentName component = intent.getComponent();
+        return isArchivePackage(component != null ? component.getPackageName() : intent.getPackage());
+    }
+
+    /** Whether an intent names no package, so every package's components answer it. */
+    private static boolean namesNoPackage(android.content.Intent intent) {
+        return intent.getComponent() == null && intent.getPackage() == null;
+    }
+
+    /**
+     * The platform's answer to an intent that names no package, with the
+     * archive's own components added, in the order the platform gives a
+     * resolution. Without an archive match the platform's answer is returned
+     * as it is.
+     */
+    private static java.util.List<android.content.pm.ResolveInfo> withArchive(
+            java.util.List<android.content.pm.ResolveInfo> platform,
+            java.util.List<android.content.pm.ResolveInfo> archived) {
+        if (archived.isEmpty()) {
+            return platform;
         }
-        android.content.pm.ActivityInfo copy = new android.content.pm.ActivityInfo(found);
-        copy.packageName = guestPackage();
-        copy.applicationInfo =
-                merged(found.applicationInfo != null ? found.applicationInfo : archive, flags);
-        return copy;
+        java.util.List<android.content.pm.ResolveInfo> found = new java.util.ArrayList<>();
+        if (platform != null) {
+            found.addAll(platform);
+        }
+        found.addAll(archived);
+        found.sort(ArchiveComponents.ORDER);
+        return found;
     }
 
     /**
@@ -258,6 +285,31 @@ final class GuestPackageManager extends PackageManager {
         if (presentedNativeLibraryDir != null) {
             copy.nativeLibraryDir = presentedNativeLibraryDir;
         }
+        if ((flags & PackageManager.GET_META_DATA) == 0) {
+            copy.metaData = null;
+        }
+        return copy;
+    }
+
+    /**
+     * The application an archive's own component belongs to: the one
+     * getApplicationInfo answers. A parsed component carries uid -1 and a data
+     * directory that does not exist, and on a device a component's uid is its
+     * process's. Only the container's own package is looked up, which is
+     * always installed; the parsed archive is the fallback.
+     */
+    private ApplicationInfo componentApplication(int flags) {
+        try {
+            return archiveApplicationInfo(flags & PackageManager.GET_META_DATA);
+        } catch (NameNotFoundException unreachable) {
+            return merged(archive, flags);
+        }
+    }
+
+    /** A permission the archive declares, as the platform answers one: a copy, metaData on request. */
+    private static android.content.pm.PermissionInfo permissionInfo(
+            android.content.pm.PermissionInfo declared, int flags) {
+        android.content.pm.PermissionInfo copy = new android.content.pm.PermissionInfo(declared);
         if ((flags & PackageManager.GET_META_DATA) == 0) {
             copy.metaData = null;
         }
@@ -325,6 +377,19 @@ final class GuestPackageManager extends PackageManager {
                 }
                 if ((flags & PackageManager.GET_PROVIDERS) != 0) {
                     info.providers = archived.providers;
+                }
+                if ((flags & PackageManager.GET_PERMISSIONS) != 0) {
+                    info.permissions = archived.permissions;
+                }
+                // Parsed, each component carries an application with uid -1; on
+                // a device they share the one this answer describes.
+                for (android.content.pm.ComponentInfo[] components : new android.content.pm.ComponentInfo[][] {
+                        info.activities, info.receivers, info.services, info.providers}) {
+                    if (components != null) {
+                        for (android.content.pm.ComponentInfo component : components) {
+                            component.applicationInfo = info.applicationInfo;
+                        }
+                    }
                 }
             }
             if (requestedPermissions != null) {
@@ -589,7 +654,8 @@ final class GuestPackageManager extends PackageManager {
 
     @Override
     public android.content.pm.ActivityInfo getActivityInfo(android.content.ComponentName arg0, int arg1) throws android.content.pm.PackageManager.NameNotFoundException {
-        android.content.pm.ActivityInfo declared = archiveActivity(arg0, arg1);
+        android.content.pm.ActivityInfo declared =
+                components().find(components().getActivities(), arg0, arg1);
         if (declared != null) {
             return declared;
         }
@@ -768,7 +834,20 @@ final class GuestPackageManager extends PackageManager {
 
     @Override
     public android.content.pm.PermissionInfo getPermissionInfo(java.lang.String arg0, int arg1) throws android.content.pm.PackageManager.NameNotFoundException {
-        return base.getPermissionInfo(arg0, arg1);
+        try {
+            return base.getPermissionInfo(arg0, arg1);
+        } catch (NameNotFoundException missing) {
+            // The platform's answer stands; only a name it does not know can be
+            // one the archive defines.
+            if (declaredPermissions != null) {
+                for (android.content.pm.PermissionInfo declared : declaredPermissions) {
+                    if (declared.name.equals(arg0)) {
+                        return permissionInfo(declared, arg1);
+                    }
+                }
+            }
+            throw missing;
+        }
     }
 
     @Override
@@ -783,11 +862,21 @@ final class GuestPackageManager extends PackageManager {
 
     @Override
     public android.content.pm.ProviderInfo getProviderInfo(android.content.ComponentName arg0, int arg1) throws android.content.pm.PackageManager.NameNotFoundException {
+        android.content.pm.ProviderInfo declared =
+                components().find(components().getProviders(), arg0, arg1);
+        if (declared != null) {
+            return declared;
+        }
         return base.getProviderInfo(arg0, arg1);
     }
 
     @Override
     public android.content.pm.ActivityInfo getReceiverInfo(android.content.ComponentName arg0, int arg1) throws android.content.pm.PackageManager.NameNotFoundException {
+        android.content.pm.ActivityInfo declared =
+                components().find(components().getReceivers(), arg0, arg1);
+        if (declared != null) {
+            return declared;
+        }
         return base.getReceiverInfo(arg0, arg1);
     }
 
@@ -827,6 +916,11 @@ final class GuestPackageManager extends PackageManager {
 
     @Override
     public android.content.pm.ServiceInfo getServiceInfo(android.content.ComponentName arg0, int arg1) throws android.content.pm.PackageManager.NameNotFoundException {
+        android.content.pm.ServiceInfo declared =
+                components().find(components().getServices(), arg0, arg1);
+        if (declared != null) {
+            return declared;
+        }
         return base.getServiceInfo(arg0, arg1);
     }
 
@@ -902,12 +996,36 @@ final class GuestPackageManager extends PackageManager {
 
     @Override
     public java.util.List<android.content.pm.ResolveInfo> queryBroadcastReceivers(android.content.Intent arg0, int arg1) {
-        return base.queryBroadcastReceivers(arg0, arg1);
+        // Nothing delivers a broadcast to these receivers; getPackageInfo has
+        // always listed them, and the queries agree with it.
+        if (targetsArchive(arg0)) {
+            return components().query(components().getReceivers(), arg0, arg1);
+        }
+        java.util.List<android.content.pm.ResolveInfo> platform =
+                base.queryBroadcastReceivers(arg0, arg1);
+        return namesNoPackage(arg0)
+                ? withArchive(platform, components().query(components().getReceivers(), arg0, arg1))
+                : platform;
     }
 
     @Override
     public java.util.List<android.content.pm.ProviderInfo> queryContentProviders(java.lang.String arg0, int arg1, int arg2) {
-        return base.queryContentProviders(arg0, arg1, arg2);
+        java.util.List<android.content.pm.ProviderInfo> platform = base.queryContentProviders(arg0, arg1, arg2);
+        // The uid counts only next to a process name; null asks for every provider.
+        if (arg0 != null && arg1 != android.os.Process.myUid()) {
+            return platform;
+        }
+        java.util.List<android.content.pm.ProviderInfo> archived = components().providers(arg0, arg2);
+        if (archived.isEmpty()) {
+            return platform;
+        }
+        java.util.List<android.content.pm.ProviderInfo> found = new java.util.ArrayList<>();
+        if (platform != null) {
+            found.addAll(platform);
+        }
+        found.addAll(archived);
+        found.sort(ArchiveComponents.INIT_ORDER);
+        return found;
     }
 
     @Override
@@ -917,6 +1035,12 @@ final class GuestPackageManager extends PackageManager {
 
     @Override
     public java.util.List<android.content.pm.ResolveInfo> queryIntentActivities(android.content.Intent arg0, int arg1) {
+        // Only an intent that names the archive's package: the container hosts
+        // those (GuestLauncher.startGuestActivity), and one that names no
+        // package goes to the platform, which does not know the archive.
+        if (targetsArchive(arg0)) {
+            return components().query(components().getActivities(), arg0, arg1);
+        }
         return base.queryIntentActivities(arg0, arg1);
     }
 
@@ -927,17 +1051,56 @@ final class GuestPackageManager extends PackageManager {
 
     @Override
     public java.util.List<android.content.pm.ResolveInfo> queryIntentContentProviders(android.content.Intent arg0, int arg1) {
-        return base.queryIntentContentProviders(arg0, arg1);
+        if (targetsArchive(arg0)) {
+            return components().query(components().getProviders(), arg0, arg1);
+        }
+        java.util.List<android.content.pm.ResolveInfo> platform =
+                base.queryIntentContentProviders(arg0, arg1);
+        return namesNoPackage(arg0)
+                ? withArchive(platform, components().query(components().getProviders(), arg0, arg1))
+                : platform;
     }
 
     @Override
     public java.util.List<android.content.pm.ResolveInfo> queryIntentServices(android.content.Intent arg0, int arg1) {
-        return base.queryIntentServices(arg0, arg1);
+        // The container starts no service of the archive's (see GuestLauncher's
+        // refuseService); getPackageInfo has always listed them all the same.
+        if (targetsArchive(arg0)) {
+            return components().query(components().getServices(), arg0, arg1);
+        }
+        java.util.List<android.content.pm.ResolveInfo> platform = base.queryIntentServices(arg0, arg1);
+        return namesNoPackage(arg0)
+                ? withArchive(platform, components().query(components().getServices(), arg0, arg1))
+                : platform;
     }
 
     @Override
     public java.util.List<android.content.pm.PermissionInfo> queryPermissionsByGroup(java.lang.String arg0, int arg1) throws android.content.pm.PackageManager.NameNotFoundException {
-        return base.queryPermissionsByGroup(arg0, arg1);
+        // The platform's permissions in the group, and the archive's own that it
+        // does not know; a group only the archive uses is not unknown.
+        java.util.List<android.content.pm.PermissionInfo> found = new java.util.ArrayList<>();
+        NameNotFoundException unknown = null;
+        try {
+            java.util.List<android.content.pm.PermissionInfo> platform =
+                    base.queryPermissionsByGroup(arg0, arg1);
+            if (platform != null) {
+                found.addAll(platform);
+            }
+        } catch (NameNotFoundException missing) {
+            unknown = missing;
+        }
+        if (declaredPermissions != null) {
+            for (android.content.pm.PermissionInfo declared : declaredPermissions) {
+                if (java.util.Objects.equals(declared.group, arg0)
+                        && found.stream().noneMatch(known -> known.name.equals(declared.name))) {
+                    found.add(permissionInfo(declared, arg1));
+                }
+            }
+        }
+        if (unknown != null && found.isEmpty()) {
+            throw unknown;
+        }
+        return found;
     }
 
     @Override
@@ -959,16 +1122,44 @@ final class GuestPackageManager extends PackageManager {
             info.isDefault = true;
             return info;
         }
+        if (targetsArchive(arg0)) {
+            // The platform picks the first match when it ranks above the next;
+            // a tie gets its chooser, which cannot list the archive's activities,
+            // so a tie answers as no match does.
+            java.util.List<android.content.pm.ResolveInfo> found = queryIntentActivities(arg0, arg1);
+            if (found.size() == 1 || (found.size() > 1
+                    && (found.get(0).priority != found.get(1).priority
+                    || found.get(0).isDefault != found.get(1).isDefault))) {
+                return found.get(0);
+            }
+            return null;
+        }
         return base.resolveActivity(arg0, arg1);
     }
 
     @Override
     public android.content.pm.ProviderInfo resolveContentProvider(java.lang.String arg0, int arg1) {
-        return base.resolveContentProvider(arg0, arg1);
+        // The archive's providers are hosted in this process (GuestContentProviders)
+        // and its resolver answers their authorities first; so does this.
+        android.content.pm.ProviderInfo declared = components().provider(arg0, arg1);
+        return declared != null ? declared : base.resolveContentProvider(arg0, arg1);
     }
 
     @Override
     public android.content.pm.ResolveInfo resolveService(android.content.Intent arg0, int arg1) {
+        // The platform answers the first service its query finds.
+        if (targetsArchive(arg0)) {
+            java.util.List<android.content.pm.ResolveInfo> found =
+                    components().query(components().getServices(), arg0, arg1);
+            return found.isEmpty() ? null : found.get(0);
+        }
+        if (namesNoPackage(arg0)) {
+            java.util.List<android.content.pm.ResolveInfo> archived =
+                    components().query(components().getServices(), arg0, arg1);
+            if (!archived.isEmpty()) {
+                return withArchive(base.queryIntentServices(arg0, arg1), archived).get(0);
+            }
+        }
         return base.resolveService(arg0, arg1);
     }
 

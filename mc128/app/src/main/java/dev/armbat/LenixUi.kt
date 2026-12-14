@@ -322,6 +322,14 @@ object LenixUi {
     /** O mesmo tom com outra transparência; substitui `Color.argb` no uso. */
     fun withAlpha(color: Int, alpha: Int): Int =
         Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+
+    /** O mesmo tom multiplicado por [factor], preservando o alfa. */
+    fun shade(color: Int, factor: Float): Int = Color.argb(
+        Color.alpha(color),
+        (Color.red(color) * factor).toInt().coerceIn(0, 255),
+        (Color.green(color) * factor).toInt().coerceIn(0, 255),
+        (Color.blue(color) * factor).toInt().coerceIn(0, 255),
+    )
 }
 
 /** Um conjunto de tons neutros e de texto. O destaque fica fora: é do jogador. */

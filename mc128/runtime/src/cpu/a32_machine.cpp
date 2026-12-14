@@ -944,6 +944,13 @@ struct A32Machine::Impl {
         // resumes somewhere that faults again; the report is worth more than
         // the answer it would eventually give.
         int delivered = 0;
+        // Uma falha que volta ao mesmo endereço sem que a página tenha mudado é
+        // um handler que não conserta nada: entregar 4096 sinais transforma um
+        // travamento em minutos de espera. A geração da arena muda em Map,
+        // Unmap e Protect, então um handler que mapeia a página zera a conta.
+        std::uint32_t repeated_address = 0;
+        std::uint64_t repeated_generation = 0;
+        int repeated = 0;
         for (;;) {
             std::uint64_t slice = kSliceTicks;
             if (budget != kNoBudget) {
@@ -956,9 +963,10 @@ struct A32Machine::Impl {
                 }
                 slice = std::min(slice, budget - used);
             }
-            for (auto& callbacks : callback_set) {
-                callbacks->SetTickBudget(slice);
-            }
+            // Só o Jit que vai rodar precisa do orçamento. Escrever no de todo
+            // mundo custava uma varredura por fatia e era uma corrida: outro
+            // thread pode estar no Run() do Jit dele, lendo o próprio campo.
+            source->SetTickBudget(slice);
             halt_reason = target.Run();
             if ((static_cast<std::uint32_t>(halt_reason) &
                  static_cast<std::uint32_t>(HaltReason::MemoryAbort)) != 0) {
@@ -975,6 +983,23 @@ struct A32Machine::Impl {
                 // one the guest would have seen.
                 if (owner != nullptr && fault.pending && delivered < 4096 &&
                     DeliverGuestFault(*owner, fault.address)) {
+                    const std::uint64_t generation = arena.Generation();
+                    if (fault.address == repeated_address && generation == repeated_generation) {
+                        ++repeated;
+                    } else {
+                        repeated_address = fault.address;
+                        repeated_generation = generation;
+                        repeated = 0;
+                    }
+                    if (repeated > 16) {
+                        fault.pending = false;
+                        char where[16];
+                        std::snprintf(where, sizeof(where), "0x%08x", fault.address);
+                        source->NoteError(std::string("guest keeps faulting at ") + where +
+                                          " without mapping the page");
+                        halt_reason = HaltReason{};
+                        break;
+                    }
                     fault.pending = false;
                     ++delivered;
                     continue;
@@ -1182,17 +1207,27 @@ static std::uint64_t HostCallStart() {
            static_cast<std::uint64_t>(now.tv_nsec);
 }
 
-void A32Machine::SetHleCall(const char* name) {
+void A32Machine::SetHleCall(const char* name, bool timed) {
     // The start time is written before the name, so a reader that sees a name
     // never sees the start of the previous call: a lost race costs one wrong
     // duration, never a wrong name.
     if (name != nullptr) {
-        impl_->hle_call_start.store(HostCallStart(), std::memory_order_relaxed);
+        // A graphics import runs hundreds of thousands of times per frame. It
+        // is never timed, and the start cell is already zero on that path; the
+        // load avoids a second atomic store per call. Only a call that follows
+        // a timed system call pays the clear.
+        if (timed) {
+            impl_->hle_call_start.store(HostCallStart(), std::memory_order_relaxed);
+        } else if (impl_->hle_call_start.load(std::memory_order_relaxed) != 0) {
+            impl_->hle_call_start.store(0, std::memory_order_relaxed);
+        }
         impl_->hle_call.store(name, std::memory_order_release);
         return;
     }
+    // HleCallMillis already answers zero for a null name, so the start cell does
+    // not need a second store here; the next timed call overwrites it and the
+    // next untimed one clears it.
     impl_->hle_call.store(nullptr, std::memory_order_release);
-    impl_->hle_call_start.store(0, std::memory_order_relaxed);
 }
 
 const char* A32Machine::HleCallName() const { return impl_->hle_call.load(); }

@@ -441,6 +441,86 @@ internal object GuestNatives {
 
     /** Último int da sonda, ou -1 antes da primeira chamada do jogo. */
     external fun capturedInt(name: String): Int
+
+    /** Versão que o mapa aceito declara; vazia quando nenhum mapa entrou. */
+    external fun hookMapVersion(): String
+
+    /** Por que o mapa foi recusado; vazio quando ele carregou. */
+    external fun hookMapError(): String
+
+    /** Por que o último patch/sonda foi recusado; vazio quando deu certo. */
+    external fun hookCaptureError(): String
+
+    /**
+     * Fatos do hook, sem inventar estado: stubs, sondas, capturados, leituras e
+     * milissegundos desde o último tick observado.
+     */
+    external fun hookCaptureCounts(): LongArray
+
+    /** Uma linha com mapa, contadores e erros, para o log de arranque. */
+    external fun hookReport(): String
+
+    /** Restaura os prólogos e solta as páginas dos stubs. */
+    external fun clearGameCaptures()
+
+    /**
+     * Instala eventos e comandos de bloco. Máscara: bit 0 selectItem, 1 useItem,
+     * 2 attack, 3 chat, 4 get/setBlock. Idempotente.
+     */
+    external fun installModSupport(): Int
+
+    /** Ticks reais do `normalTick`, sem misturar contadores de eventos. */
+    external fun modTickCount(): Long
+
+    /** Posição do jogador, ou null antes da primeira captura. */
+    external fun modPlayerPosition(): FloatArray?
+
+    /** Quantas vezes o evento disparou desde o arranque. */
+    external fun modEventCount(name: String): Long
+
+    /** Primeiro argumento cru do evento (Entity*, ItemInstance*, std::string*). */
+    external fun modEventArg(name: String): Int
+
+    /** Id numérico do ItemInstance do evento (0 quando a mão está vazia). */
+    external fun modEventItemId(name: String): Int
+
+    /** Metadado do ItemInstance; 0 quando não há item. */
+    external fun modEventItemMeta(name: String): Int
+
+    /** Texto do evento de chat. */
+    external fun modEventText(name: String): String
+
+    /** Bloco em x/y/z, ou -1 se o tick não respondeu em 250 ms. */
+    external fun modGetBlock(x: Int, y: Int, z: Int): Int
+
+    /** Troca o bloco; devolve 1 quando o jogo confirmou no tick. */
+    external fun modSetBlock(x: Int, y: Int, z: Int, id: Int, meta: Int): Int
+
+    /**
+     * Ações do jogador no tick: 1 = sprint, 2 = sneak, 3 = modificador de FOV
+     * (arg são os bits crus de um float), 4 = quantidade de efeitos ativos.
+     * Devolve 1 quando o guest aceitou o pedido, 0 quando não há tick e -1
+     * quando a leitura de efeitos ainda não tem jogador.
+     */
+    external fun modPlayerAction(action: Int, arg: Int): Int
+
+    /** Yaw e pitch atuais do jogador, ou null antes da captura. */
+    external fun modPlayerLook(): FloatArray?
+
+    /** Escreve a rotação do jogador (graus). Devolve 1 quando o campo existe. */
+    external fun modSetLook(yaw: Float, pitch: Float): Int
+
+    /** 0 = primeira pessoa, 1 = terceira por trás, 2 = terceira de frente. */
+    external fun modSetPerspective(perspective: Int): Int
+
+    /**
+     * Desvia `LevelRendererPlayer::setupCamera` para a câmera livre. Devolve 1
+     * quando o desvio foi instalado; chamar de novo é barato.
+     */
+    external fun installFreelookCamera(): Int
+
+    /** Liga/desliga a troca de rotação em volta do `setupCamera`. */
+    external fun modFreelookCamera(active: Boolean, yaw: Float, pitch: Float): Int
 }
 
 

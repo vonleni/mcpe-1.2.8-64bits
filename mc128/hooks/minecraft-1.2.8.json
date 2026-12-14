@@ -463,6 +463,7 @@
   "_ZN11PineFeatureC2EP6Entity": "0x1b52489",
   "_ZN11PlainsBiome8decorateEP11BlockSourceR6RandomRK8BlockPosbf": "0x1a7f581",
   "_ZN11PlayerModel6renderER13ScreenContextR6Entityffffff": "0x155b369",
+  "_ZN11PlayerModel9setupAnimEffffff": "0x155b83d",
   "_ZN11PlayerModel9renderGuiER13ScreenContextP6Entityfbff": "0x155b86d",
   "_ZN11PortalShape23updateNeighboringBlocksER11BlockSource4Vec3": "0x1affa7d",
   "_ZN11PortalShapeC1ER11BlockSource8BlockPosi": "0x1affb85",

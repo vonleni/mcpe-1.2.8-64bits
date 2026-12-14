@@ -181,7 +181,13 @@ public:
     // Name of the HLE handler currently running on this machine, null when the
     // guest itself is executing. Diagnostics only: a hang inside a host call
     // and a hang inside guest code look identical from the outside otherwise.
-    void SetHleCall(const char* name);
+    //
+    // `timed` reads the monotonic clock for the hang report's "how long has this
+    // call been running". That is worth a clock read for a call that can block
+    // on the platform (file, socket, Java), and not for the graphics imports
+    // that run hundreds of thousands of times per frame: the name alone still
+    // tells the dump which call owns the thread.
+    void SetHleCall(const char* name, bool timed = true);
     const char* HleCallName() const;
 
     // Milliseconds the host call named by HleCallName has been running, 0 when

@@ -157,6 +157,20 @@ object GuestScreen {
      * not whatever it is running at this second.
      */
     fun panelSize(context: Context): Pair<Int, Int> {
+        // O painel inteiro, com barras e notch. Os modos do display às vezes
+        // descrevem só a área que o sistema deixa para o app; usar o maior
+        // modo fazia "nativa" virar 16:9 e o jogo ficar com barras num
+        // celular 19,5:9. getRealSize responde o painel de verdade em todas
+        // as versões e OEMs.
+        val point = android.graphics.Point()
+        val real = runCatching {
+            @Suppress("DEPRECATION")
+            display(context)?.getRealSize(point)
+            point.x to point.y
+        }.getOrNull()
+        if (real != null && real.first > 0 && real.second > 0) {
+            return min(real.first, real.second) to max(real.first, real.second)
+        }
         val display = display(context)
         val mode = display?.supportedModes?.maxByOrNull {
             it.physicalWidth.toLong() * it.physicalHeight

@@ -84,28 +84,63 @@ enum class HudStyle(val label: String) {
 object LenixHudSpec {
 
     /** Os componentes do HUD, na ordem em que o editor lista. */
-    val IDS = arrayOf("fps", "frame", "graph", "vida", "armadura", "extras", "keystrokes")
+    val IDS = arrayOf("fps", "sprint", "latency", "keystrokes")
 
     fun label(id: String): String = when (id) {
         "fps" -> "FPS"
-        "frame" -> "Tempo de quadro"
-        "graph" -> "Gráfico"
-        "vida" -> "Vida"
-        "armadura" -> "Armadura"
+        "sprint" -> "Sprint"
+        "latency" -> "Latência"
         "keystrokes" -> "Keystroke"
         else -> "Extras"
     }
 
-    /** Lê o layout salvo ou monta um a partir da configuração antiga. */
+    /**
+     * Lê o layout salvo e garante os quatro leitores desta build.
+     *
+     * A visibilidade vem dos mods: um elemento que ficou no layout antigo não
+     * pode continuar desenhando depois de o mod ser desligado, e um elemento
+     * novo precisa entrar sem apagar a posição de quem já arrastou o HUD.
+     */
     fun load(config: Lenix.Config): List<HudElement> {
         val saved = parse(config.hudLayout)
-        val base = if (saved.isEmpty()) defaults(config) else saved
-        // Layouts antigos não tinham o teclado: ele entra como componente normal.
-        if (base.none { it.id == "keystrokes" }) {
-            return base + keystroke(config)
+        val base: MutableList<HudElement> =
+            if (saved.isEmpty()) defaults(config).toMutableList() else saved.toMutableList()
+        listOf(fps(config), sprint(config), latency(config), keystroke(config)).forEach { fresh ->
+            val index = base.indexOfFirst { it.id == fresh.id }
+            if (index < 0) {
+                base.add(fresh)
+            } else {
+                base[index].visible = fresh.visible
+            }
         }
         return base
     }
+
+    /** FPS dos swaps que o container já conta; nenhum /proc é lido. */
+    fun fps(config: Lenix.Config): HudElement = HudElement(
+        id = "fps",
+        x = 0.02f,
+        y = 0.03f,
+        visible = config.hudFps,
+    )
+
+    /** Texto fixo, no estilo do HUD de sprint dos clientes Java. */
+    fun sprint(config: Lenix.Config): HudElement = HudElement(
+        id = "sprint",
+        x = 0.02f,
+        y = 0.11f,
+        visible = config.sprintText,
+        background = false,
+    )
+
+    /** Rótulo fixo pedido: o cliente não tem um ping real para medir. */
+    fun latency(config: Lenix.Config): HudElement = HudElement(
+        id = "latency",
+        x = 0.02f,
+        y = 0.19f,
+        visible = config.latency,
+        background = false,
+    )
 
     /** O teclado como elemento de HUD, na posição antiga (centro) ou no canto. */
     fun keystroke(config: Lenix.Config): HudElement {
@@ -185,29 +220,8 @@ object LenixHudSpec {
         return parsed.filter { it.id in IDS }
     }
 
-    private fun defaults(config: Lenix.Config): List<HudElement> {
-        val onRight = config.hudCorner == 1 || config.hudCorner == 3
-        val onBottom = config.hudCorner == 2 || config.hudCorner == 3
-        val baseX = if (config.hudX >= 0f) config.hudX else if (onRight) 0.72f else 0.02f
-        val baseY = if (config.hudY >= 0f) config.hudY else if (onBottom) 0.68f else 0.03f
-        val extrasOn = config.hudRam || config.hudCpu || config.hudTemp ||
-            config.hudBattery || config.hudInfo || config.hudCompact
-        var y = baseY
-        fun next(step: Float): Float {
-            val value = y
-            y += step
-            return value
-        }
-        return listOf(
-            HudElement("fps", baseX, next(0.075f), visible = config.hudFps),
-            HudElement("frame", baseX, next(0.075f), visible = config.hudFrame),
-            HudElement("graph", baseX, next(0.13f), visible = config.hudGraph),
-            HudElement("vida", baseX, next(0.075f)),
-            HudElement("armadura", baseX, next(0.075f)),
-            HudElement("extras", baseX, next(0.075f), visible = extrasOn),
-            keystroke(config),
-        )
-    }
+    private fun defaults(config: Lenix.Config): List<HudElement> =
+        listOf(fps(config), sprint(config), latency(config), keystroke(config))
 }
 
 /** Desenha o HUD inteiro num passe e deixa arrastar elemento por elemento. */
@@ -233,6 +247,13 @@ class LenixHudView(context: Context) : View(context) {
         }
 
     var editMode: Boolean = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    /** Desliga só os widgets do layout; combo/cooldown/mira continuam. */
+    var showElements: Boolean = true
         set(value) {
             field = value
             invalidate()
@@ -350,6 +371,14 @@ class LenixHudView(context: Context) : View(context) {
     private var health = Float.NaN
     private var armor = -1
     private var extras: List<String> = emptyList()
+    private var potions = 0
+    private var combo = 0
+    private var comboMax = 0
+    private var cooldown = 0f
+    private var cooldownTotal = 0.6f
+    private var cooldownBar = false
+    private var hitbox = false
+    private var hitboxSize = 58f
 
     fun setValues(
         fps: Int? = null,
@@ -366,6 +395,28 @@ class LenixHudView(context: Context) : View(context) {
         invalidate()
     }
 
+    /** Estado dos mods que desenham fora do layout do HUD. */
+    fun setMods(
+        potions: Int = 0,
+        combo: Int = 0,
+        comboMax: Int = 0,
+        cooldown: Float = 0f,
+        cooldownTotal: Float = 0.6f,
+        cooldownBar: Boolean = false,
+        hitbox: Boolean = false,
+        hitboxSize: Float = 58f,
+    ) {
+        this.potions = potions.coerceAtLeast(0)
+        this.combo = combo.coerceAtLeast(0)
+        this.comboMax = comboMax.coerceAtLeast(0)
+        this.cooldown = cooldown.coerceAtLeast(0f)
+        this.cooldownTotal = cooldownTotal.coerceAtLeast(0.05f)
+        this.cooldownBar = cooldownBar
+        this.hitbox = hitbox
+        this.hitboxSize = hitboxSize.coerceIn(24f, 180f)
+        invalidate()
+    }
+
     fun pushFrame(milliseconds: Float) {
         samples.addLast(milliseconds.coerceIn(0f, 120f))
         while (samples.size > MAX_SAMPLES) {
@@ -376,6 +427,10 @@ class LenixHudView(context: Context) : View(context) {
 
     /** O texto de cada leitor, no formato escolhido para aquele componente. */
     private fun linesFor(element: HudElement): List<String> = when (element.id) {
+        "sprint" -> listOf("SPRINT")
+
+        "latency" -> listOf("Latência (on)")
+
         "fps" -> listOfNotNull(
             fps?.let {
                 when (element.variant) {
@@ -413,11 +468,12 @@ class LenixHudView(context: Context) : View(context) {
         "armadura" -> if (armor < 0) {
             emptyList()
         } else {
+            val suffix = if (potions > 0) " · $potions" else ""
             listOf(
                 when (element.variant) {
-                    1 -> "$armor"
-                    2 -> "$armor / 20"
-                    else -> "ARM $armor"
+                    1 -> "$armor$suffix"
+                    2 -> "$armor / 20$suffix"
+                    else -> "ARM $armor$suffix"
                 },
             )
         }
@@ -443,11 +499,7 @@ class LenixHudView(context: Context) : View(context) {
             else -> color
         }
         val v = element.brightness.coerceIn(0.3f, 1f)
-        return android.graphics.Color.rgb(
-            (android.graphics.Color.red(base) * v).toInt().coerceIn(0, 255),
-            (android.graphics.Color.green(base) * v).toInt().coerceIn(0, 255),
-            (android.graphics.Color.blue(base) * v).toInt().coerceIn(0, 255),
-        )
+        return LenixUi.shade(base, v)
     }
 
     /**
@@ -557,7 +609,9 @@ class LenixHudView(context: Context) : View(context) {
 
     /** Repinta sozinho enquanto houver arco-íris na tela. */
     private fun tickRainbow() {
-        if (elements.any { it.rainbow && it.visible }) {
+        // Com o HUD escondido só o overlay de combo/hitbox desenha; não há
+        // arco-íris para animar e o repaint a 25 Hz era desperdício.
+        if (showElements && elements.any { it.rainbow && it.visible }) {
             postInvalidateDelayed(40L)
         }
     }
@@ -571,19 +625,83 @@ class LenixHudView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         bounds.clear()
         tickRainbow()
-        elements.forEach { element ->
-            if (!element.visible) {
-                return@forEach
-            }
-            when (element.id) {
-                "graph" -> drawGraph(canvas, element)
-                "keystrokes" -> drawKeypad(canvas, element)
-                else -> drawReadout(canvas, element)
+        if (showElements) {
+            elements.forEach { element ->
+                if (!element.visible) {
+                    return@forEach
+                }
+                when (element.id) {
+                    "graph" -> drawGraph(canvas, element)
+                    "keystrokes" -> drawKeypad(canvas, element)
+                    else -> drawReadout(canvas, element)
+                }
             }
         }
+        drawModOverlay(canvas)
         if (editMode) {
             drawGuides(canvas)
         }
+    }
+
+    /**
+     * Combo, cooldown e mira ficam fora do layout: são estado de PvP, não
+     * widgets que o usuário arrasta. O hitbox é um par de cantos no centro da
+     * tela -- o jogo não expõe a caixa do alvo nesta build.
+     */
+    private fun drawModOverlay(canvas: Canvas) {
+        val cx = width / 2f
+        val size = 11.5f * density * scale
+        val tint = if (color != 0) color else accent
+        text.textAlign = Paint.Align.CENTER
+        text.textSize = size
+        text.color = LenixUi.withAlpha(tint, 240)
+        text.setShadowLayer(2f, 0f, 1f, LenixUi.shadowSolid)
+        var line = height * 0.14f
+        if (combo > 0) {
+            val suffix = if (comboMax > combo) "  MAX $comboMax" else ""
+            canvas.drawText("COMBO $combo$suffix", cx, line, text)
+            line += size * 1.3f
+        }
+        if (cooldown > 0.01f) {
+            if (cooldownBar) {
+                val barWidth = 120f * density * scale
+                val barHeight = 5f * density * scale
+                val left = cx - barWidth / 2f
+                val top = line
+                paint.style = Paint.Style.FILL
+                paint.color = LenixUi.withAlpha(LenixUi.shadowSolid, 170)
+                canvas.drawRoundRect(RectF(left, top, left + barWidth, top + barHeight), 3f, 3f, paint)
+                paint.color = LenixUi.withAlpha(accent, 230)
+                canvas.drawRoundRect(
+                    RectF(left, top, left + barWidth * (cooldown / cooldownTotal).coerceIn(0f, 1f), top + barHeight),
+                    3f, 3f, paint,
+                )
+            } else {
+                canvas.drawText(String.format("CD %.1f", cooldown), cx, line + size, text)
+            }
+        }
+        if (hitbox) {
+            val half = hitboxSize * density * scale / 2f
+            val arm = (half * 0.34f).coerceAtLeast(4f * density)
+            val left = cx - half
+            val right = cx + half
+            val top = height / 2f - half
+            val bottom = height / 2f + half
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2f * density
+            paint.color = LenixUi.withAlpha(tint, 220)
+            canvas.drawLine(left, top, left + arm, top, paint)
+            canvas.drawLine(left, top, left, top + arm, paint)
+            canvas.drawLine(right, top, right - arm, top, paint)
+            canvas.drawLine(right, top, right, top + arm, paint)
+            canvas.drawLine(left, bottom, left + arm, bottom, paint)
+            canvas.drawLine(left, bottom, left, bottom - arm, paint)
+            canvas.drawLine(right, bottom, right - arm, bottom, paint)
+            canvas.drawLine(right, bottom, right, bottom - arm, paint)
+            paint.style = Paint.Style.FILL
+        }
+        text.textAlign = Paint.Align.LEFT
+        text.clearShadowLayer()
     }
 
     /** Um leitor: caixa (opcional) e as linhas de texto. */

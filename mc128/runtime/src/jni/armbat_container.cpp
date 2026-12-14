@@ -158,6 +158,9 @@ Java_dev_armbat_GuestNatives_loadArchive(JNIEnv* env, jobject /*self*/, jstring 
     }
 
     InstallLogSink();
+    // Before the libraries are mapped: an initializer may find the VM through
+    // JNI_GetCreatedJavaVMs and make env calls while its library is loaded.
+    armbat::UseHostVm(env);
 
     const std::lock_guard lock(g_mutex);
     g_archive = apk;
@@ -1812,6 +1815,9 @@ Java_dev_armbat_GuestNatives_captureThis(JNIEnv* env, jclass, jstring name, jstr
     }
 
     armbat::GuestArena& arena = g_container->Arena();
+    // O patch invalida o bloco traduzido na máquina do guest: sem a máquina, o
+    // Dynarmic pode continuar rodando o prólogo antigo que já estava em cache.
+    armbat::SetGameCaptureMachine(&g_container->Machine());
     const std::uint32_t target = armbat::GameHookAddress(symbol_name);
     if (target == 0) {
         ARMBAT_LOG_INFO("Armbat", "capture: %s não está no mapa", symbol_name.c_str());
@@ -1865,6 +1871,7 @@ Java_dev_armbat_GuestNatives_probeValue(JNIEnv* env, jclass, jstring name, jstri
         return 0;
     }
     armbat::GuestArena& arena = g_container->Arena();
+    armbat::SetGameCaptureMachine(&g_container->Machine());
     const armbat::GameProbeResult result =
         armbat::InstallValueProbe(arena, arena.Base(), tick, function, probe_name,
                                   float_result == JNI_TRUE);
@@ -1897,4 +1904,427 @@ Java_dev_armbat_GuestNatives_capturedFloat(JNIEnv* env, jclass, jstring name) {
     std::string probe_name = chars == nullptr ? std::string() : chars;
     if (chars != nullptr) { env->ReleaseStringUTFChars(name, chars); }
     return static_cast<jfloat>(armbat::CapturedFloat(probe_name));
+}
+
+// --- Status do hook ---------------------------------------------------------
+//
+// O Kotlin monta o estado a partir destes fatos, não de um "int" mascarado:
+// sem o motivo da recusa, um hook que não armou é indistinguível de um que
+// armou e ainda não recebeu tick.
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_armbat_GuestNatives_hookMapVersion(JNIEnv* env, jclass) {
+    const std::string version = armbat::GameHooksMapVersion();
+    return env->NewStringUTF(version.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_armbat_GuestNatives_hookMapError(JNIEnv* env, jclass) {
+    const std::string error = armbat::GameHooksLastError();
+    return env->NewStringUTF(error.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_armbat_GuestNatives_hookCaptureError(JNIEnv* env, jclass) {
+    const std::string error = armbat::QueryGameCaptureStatus().last_error;
+    return env->NewStringUTF(error.c_str());
+}
+
+// stubs, sondas, capturados, leituras e milissegundos desde o último tick.
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_dev_armbat_GuestNatives_hookCaptureCounts(JNIEnv* env, jclass) {
+    const armbat::GameCaptureStatus status = armbat::QueryGameCaptureStatus();
+    const jlong values[5] = {
+        static_cast<jlong>(status.stubs), static_cast<jlong>(status.probes),
+        static_cast<jlong>(status.captured), static_cast<jlong>(status.reads),
+        static_cast<jlong>(status.since_last_tick_ms),
+    };
+    jlongArray array = env->NewLongArray(5);
+    if (array != nullptr) {
+        env->SetLongArrayRegion(array, 0, 5, values);
+    }
+    return array;
+}
+
+// Uma linha só para o log de arranque: o arquivo responde "por que não armou"
+// sem precisar de ADB nem de uma tela de diagnóstico.
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_armbat_GuestNatives_hookReport(JNIEnv* env, jclass) {
+    const armbat::GameCaptureStatus status = armbat::QueryGameCaptureStatus();
+    char buffer[512];
+    std::snprintf(buffer, sizeof buffer,
+                  "mapa=%s;stubs=%zu;sondas=%zu;capturados=%zu;leituras=%llu;"
+                  "sem_tick_ms=%llu;erro_mapa=%s;erro_captura=%s",
+                  armbat::GameHooksMapVersion().c_str(), status.stubs, status.probes,
+                  status.captured, static_cast<unsigned long long>(status.reads),
+                  static_cast<unsigned long long>(status.since_last_tick_ms),
+                  armbat::GameHooksLastError().c_str(), status.last_error.c_str());
+    return env->NewStringUTF(buffer);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_armbat_GuestNatives_clearGameCaptures(JNIEnv*, jclass) {
+    armbat::ClearGameCaptures();
+}
+
+// --- P1: eventos, posição e comandos de bloco --------------------------------
+
+namespace {
+
+std::string TakeString(JNIEnv* env, jstring text) {
+    if (text == nullptr) {
+        return {};
+    }
+    const char* chars = env->GetStringUTFChars(text, nullptr);
+    std::string out = chars == nullptr ? std::string() : chars;
+    if (chars != nullptr) {
+        env->ReleaseStringUTFChars(text, chars);
+    }
+    return out;
+}
+
+std::uint32_t ReadGuest32(armbat::GuestArena& arena, std::uint32_t address) {
+    if (!arena.IsMapped(address, sizeof(std::uint32_t))) {
+        return 0;
+    }
+    std::uint32_t value = 0;
+    std::memcpy(&value, arena.Base() + address, sizeof value);
+    return value;
+}
+
+std::uint8_t ReadGuest8(armbat::GuestArena& arena, std::uint32_t address) {
+    if (!arena.IsMapped(address, 1)) {
+        return 0;
+    }
+    return *reinterpret_cast<const std::uint8_t*>(arena.Base() + address);
+}
+
+bool Printable(const char* data, std::size_t size) {
+    for (std::size_t index = 0; index < size; ++index) {
+        const auto byte = static_cast<unsigned char>(data[index]);
+        if (byte == 0) {
+            return index != 0;
+        }
+        if (byte < 0x20 && byte != '\t') {
+            return false;
+        }
+        if (byte > 0x7E && byte < 0xC0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string GuestCString(armbat::GuestArena& arena, std::uint32_t address, std::size_t max) {
+    if (address == 0 || !arena.IsMapped(address, 1)) {
+        return {};
+    }
+    const auto* data = reinterpret_cast<const char*>(arena.Base() + address);
+    std::size_t size = 0;
+    while (size < max && arena.IsMapped(address + static_cast<std::uint32_t>(size), 1) &&
+           data[size] != 0) {
+        ++size;
+    }
+    if (size == max || !Printable(data, size)) {
+        return {};
+    }
+    return std::string(data, size);
+}
+
+// O guest é C++ da NDK antiga (libstdc++ COW) ou libc++ com SSO; o chat entrega
+// `const std::string&` e o layout não está no mapa de símbolos. Tenta o ponteiro
+// COW, o layout longo do libc++ e a string curta inline, nessa ordem.
+std::string ReadGuestString(armbat::GuestArena& arena, std::uint32_t ref) {
+    if (ref == 0 || !arena.IsMapped(ref, 24)) {
+        return {};
+    }
+    const std::uint32_t first = ReadGuest32(arena, ref);
+    if (const std::string text = GuestCString(arena, first, 512); !text.empty()) {
+        return text;
+    }
+    const std::uint32_t size = ReadGuest32(arena, ref + 8);
+    if ((first & 1u) != 0 && size < 512 && size != 0) {
+        const std::uint32_t data = ReadGuest32(arena, ref + 16);
+        if (const std::string text = GuestCString(arena, data, size); text.size() == size) {
+            return text;
+        }
+    }
+    const std::uint8_t short_size = ReadGuest8(arena, ref);
+    if (short_size > 0 && short_size < 24 && arena.IsMapped(ref + 1, short_size)) {
+        const auto* data = reinterpret_cast<const char*>(arena.Base() + ref + 1);
+        if (Printable(data, short_size)) {
+            return std::string(data, short_size);
+        }
+    }
+    // Último recurso: alguns builds guardam o ponteiro em +8.
+    return GuestCString(arena, ReadGuest32(arena, ref + 8), 512);
+}
+
+}  // namespace
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_armbat_GuestNatives_installModSupport(JNIEnv*, jclass) {
+    if (g_container == nullptr || !g_container->Started()) {
+        return 0;
+    }
+    armbat::GuestArena& arena = g_container->Arena();
+    armbat::SetGameCaptureMachine(&g_container->Machine());
+    // Alguns símbolos não servem no começo: `setSelectedItem` é um thunk para
+    // PLT, `useItem` monta um literal PC-relativo no prólogo e `attack` começa
+    // com `vpush` que cruza o patch de 8 bytes. Os alvos abaixo são o ponto em
+    // que o argumento já está estável e o prólogo é copiável.
+    struct EventSpec {
+        const char* name;
+        const char* symbol;
+        std::uint32_t offset;
+        unsigned arg_register;
+    };
+    const EventSpec events[] = {
+        {"selectItem", "_ZN3Mob11setItemSlotE13EquipmentSlotRK12ItemInstance", 0, 1},
+        {"useItem", "_ZNK6Player7useItemER12ItemInstance", 0x14, 4},
+        {"attack", "_ZN6Player6attackER6Entity", 0xC, 1},
+        {"chat", "_ZN11LocalPlayer20displayClientMessageERKSs", 0, 1},
+    };
+    // O Options* não entra na máscara: o bit 4 já é dos comandos de bloco. Ele é
+    // capturado à parte, para o freelook trocar a perspectiva.
+    // Sem gancho em `Options`: a captura em `getGamma` travava a geração do
+    // mundo (o getter é chamado no meio da carga, e o stub desviava o fluxo
+    // dessa thread). A troca de perspectiva fica desligada até existir um
+    // caminho que não mexa no código do jogo durante a carga.
+    int mask = 0;
+    for (std::size_t index = 0; index < sizeof(events) / sizeof(events[0]); ++index) {
+        const std::uint32_t symbol = armbat::GameHookAddress(events[index].symbol);
+        if (symbol == 0) {
+            ARMBAT_LOG_INFO("Armbat", "evento %s: símbolo fora do mapa", events[index].name);
+            continue;
+        }
+        const std::uint32_t target = (symbol & ~1u) + events[index].offset;
+        const armbat::GameEventResult result =
+            armbat::InstallGameEvent(arena, arena.Base(), target, events[index].name,
+                                     events[index].arg_register);
+        if (result.ok) {
+            mask |= 1 << index;
+        } else {
+            ARMBAT_LOG_INFO("Armbat", "evento %s recusado: %s", events[index].name,
+                            result.reason);
+        }
+    }
+    const std::uint32_t get_block =
+        armbat::GameHookAddress("_ZNK11BlockSource10getBlockIDERK8BlockPos");
+    const std::uint32_t get_data =
+        armbat::GameHookAddress("_ZNK11BlockSource7getDataERK8BlockPos");
+    const std::uint32_t set_block =
+        armbat::GameHookAddress("_ZN11BlockSource15setBlockAndDataERK8BlockPos9FullBlockiP6Entity");
+    if (get_block != 0 && get_data != 0 && set_block != 0 &&
+        armbat::InstallModCommands(arena, arena.Base(), get_block, get_data, set_block)) {
+        mask |= 0x10;
+    } else {
+        ARMBAT_LOG_INFO("Armbat", "comandos de bloco não instalados (get=%08x data=%08x set=%08x)",
+                        get_block, get_data, set_block);
+    }
+    ARMBAT_LOG_INFO("Armbat", "suporte ModPE: máscara 0x%02x", mask);
+    return mask;
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_dev_armbat_GuestNatives_modTickCount(JNIEnv*, jclass) {
+    return static_cast<jlong>(armbat::GameCaptureTicks());
+}
+
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_dev_armbat_GuestNatives_modPlayerPosition(JNIEnv* env, jclass) {
+    float position[3] = {};
+    if (!armbat::PlayerPosition(position)) {
+        return nullptr;
+    }
+    jfloatArray array = env->NewFloatArray(3);
+    if (array != nullptr) {
+        env->SetFloatArrayRegion(array, 0, 3, position);
+    }
+    return array;
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_dev_armbat_GuestNatives_modEventCount(JNIEnv* env, jclass, jstring name) {
+    if (g_container == nullptr) {
+        return 0;
+    }
+    std::uint64_t count = 0;
+    if (!armbat::ReadGameEvent(TakeString(env, name), nullptr, nullptr, &count)) {
+        return 0;
+    }
+    return static_cast<jlong>(count);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_armbat_GuestNatives_modEventArg(JNIEnv* env, jclass, jstring name) {
+    if (g_container == nullptr) {
+        return 0;
+    }
+    std::uint32_t arg = 0;
+    if (!armbat::ReadGameEvent(TakeString(env, name), nullptr, &arg, nullptr)) {
+        return 0;
+    }
+    return static_cast<jint>(arg);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_armbat_GuestNatives_modEventItemId(JNIEnv* env, jclass, jstring name) {
+    if (g_container == nullptr) {
+        return 0;
+    }
+    const std::string event = TakeString(env, name);
+    std::uint32_t arg = 0;
+    std::uint32_t arg2 = 0;
+    if (!armbat::ReadGameEvent(event, nullptr, &arg, nullptr, &arg2)) {
+        return 0;
+    }
+    // selectItem é `Mob::setItemSlot(slot, item)`: o ItemInstance está em r2.
+    if (event == "selectItem") {
+        arg = arg2;
+    }
+    if (arg == 0) {
+        return 0;
+    }
+    auto& arena = g_container->Arena();
+    if (!arena.IsMapped(arg, 24)) {
+        return 0;
+    }
+    const std::uint32_t item = ReadGuest32(arena, arg);
+    if (item == 0 || !arena.IsMapped(item + 0x12, 2)) {
+        return 0;
+    }
+    std::int16_t id = 0;
+    std::memcpy(&id, arena.Base() + item + 0x12, sizeof id);
+    return static_cast<jint>(id);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_armbat_GuestNatives_modEventItemMeta(JNIEnv* env, jclass, jstring name) {
+    if (g_container == nullptr) {
+        return 0;
+    }
+    const std::string event = TakeString(env, name);
+    std::uint32_t arg = 0;
+    std::uint32_t arg2 = 0;
+    if (!armbat::ReadGameEvent(event, nullptr, &arg, nullptr, &arg2)) {
+        return 0;
+    }
+    if (event == "selectItem") {
+        arg = arg2;
+    }
+    if (arg == 0) {
+        return 0;
+    }
+    auto& arena = g_container->Arena();
+    return static_cast<jint>(ReadGuest8(arena, arg + 0xC));
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_armbat_GuestNatives_modEventText(JNIEnv* env, jclass, jstring name) {
+    if (g_container == nullptr) {
+        return env->NewStringUTF("");
+    }
+    std::uint32_t arg = 0;
+    if (!armbat::ReadGameEvent(TakeString(env, name), nullptr, &arg, nullptr) || arg == 0) {
+        return env->NewStringUTF("");
+    }
+    const std::string text = ReadGuestString(g_container->Arena(), arg);
+    return env->NewStringUTF(text.c_str());
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_armbat_GuestNatives_modGetBlock(JNIEnv*, jclass, jint x, jint y, jint z) {
+    int value = -1;
+    if (!armbat::ModGetBlock(x, y, z, &value)) {
+        return -1;
+    }
+    return value;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_armbat_GuestNatives_modSetBlock(JNIEnv*, jclass, jint x, jint y, jint z, jint id,
+                                         jint meta) {
+    return armbat::ModSetBlock(x, y, z, id, meta) ? 1 : 0;
+}
+
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_dev_armbat_GuestNatives_modPlayerLook(JNIEnv* env, jclass) {
+    float look[2] = {};
+    if (!armbat::PlayerLook(&look[0], &look[1])) {
+        return nullptr;
+    }
+    jfloatArray array = env->NewFloatArray(2);
+    if (array != nullptr) {
+        env->SetFloatArrayRegion(array, 0, 2, look);
+    }
+    return array;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_armbat_GuestNatives_modSetLook(JNIEnv*, jclass, jfloat yaw, jfloat pitch) {
+    return armbat::ModSetPlayerLook(yaw, pitch) ? 1 : 0;
+}
+
+// Câmera livre: desvia `LevelRendererPlayer::setupCamera` depois que a captura
+// do jogador existe (a célula dele é o que o stub lê a cada quadro).
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_armbat_GuestNatives_installFreelookCamera(JNIEnv*, jclass) {
+    if (g_container == nullptr || !g_container->Started()) {
+        return 0;
+    }
+    const std::uint32_t setup_camera =
+        armbat::GameHookAddress("_ZN19LevelRendererPlayer11setupCameraERN3mce6CameraEf");
+    const std::uint32_t player_cell = armbat::CapturedCell("LocalPlayer");
+    if (setup_camera == 0 || player_cell == 0) {
+        return 0;
+    }
+    armbat::SetGameCaptureMachine(&g_container->Machine());
+    return armbat::InstallFreelookCamera(g_container->Arena(), g_container->Arena().Base(),
+                                         setup_camera, player_cell)
+               ? 1
+               : 0;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_armbat_GuestNatives_modFreelookCamera(JNIEnv*, jclass, jboolean active, jfloat yaw,
+                                               jfloat pitch) {
+    return armbat::SetFreelookCamera(active == JNI_TRUE, yaw, pitch) ? 1 : 0;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_armbat_GuestNatives_modSetPerspective(JNIEnv*, jclass, jint perspective) {
+    return armbat::ModSetPerspective(perspective) ? 1 : 0;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_armbat_GuestNatives_modPlayerAction(JNIEnv*, jclass, jint action, jint argument) {
+    if (g_container == nullptr) {
+        return 0;
+    }
+    if (action == 4) {
+        // Contagem de efeitos: leitura direta do vetor, sem entrar no guest.
+        int count = 0;
+        return armbat::PlayerEffectCount(&count) ? count : -1;
+    }
+    const char* symbol = nullptr;
+    switch (action) {
+        case 1:
+            symbol = "_ZN11LocalPlayer12setSprintingEb";
+            break;
+        case 2:
+            symbol = "_ZN11LocalPlayer11setSneakingEb";
+            break;
+        case 3:
+            // `setFieldOfViewModifier(float)` recebe o float em r1 neste build
+            // (o prólogo faz `str r1, [r0, #0x12f8]`).
+            symbol = "_ZN6Player22setFieldOfViewModifierEf";
+            break;
+        default:
+            return 0;
+    }
+    const std::uint32_t function = armbat::GameHookAddress(symbol);
+    if (function == 0) {
+        return 0;
+    }
+    return armbat::ModPostPlayerAction(function | 1u, argument) ? 1 : 0;
 }

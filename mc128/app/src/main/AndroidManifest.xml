@@ -32,11 +32,38 @@
         and asks for; the container answers it from the all-files grant (see
         GuestLauncher.STORAGE_FROM_ALL_FILES), so they are kept for the guest's
         own permission checks, not because the platform still grants them.
+
+        A title that drives a Bluetooth accessory scans for it right after the
+        enable prompt. Since Android 12 the scan and the advertise call are
+        runtime permissions of their own; the guest's archive declares them but
+        the container declares what it can carry, and a name missing here is
+        never asked for. The scan then throws SecurityException on the guest's
+        scanner thread, and an uncaught exception there takes the whole process
+        down.
+
+        Location is what the map and advertising SDKs of that era ask for first;
+        without it getLastKnownLocation raises SecurityException inside a
+        half-built SDK constructor, the SDK swallows it, and the object it left
+        null crashes the process a few seconds later.
+    -->
+    <uses-permission android:name="android.permission.BLUETOOTH" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.GET_ACCOUNTS" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <!--
         The library, a game's data and its expansion files live under one folder
         on the shared storage, so they can be filled and copied out with a file
@@ -53,6 +80,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!--
+        The updater hands the downloaded APK to the platform installer; that
+        screen is the only thing this permission opens.
+    -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:name=".ArmbatApp"
@@ -95,7 +127,7 @@
         -->
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.files"
+            android:authorities="${applicationId}.internal.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data

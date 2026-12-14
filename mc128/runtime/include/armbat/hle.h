@@ -168,6 +168,13 @@ public:
     // here.
     std::string CallSummary() const;
 
+    // One function's call count, or 0 when it never ran or was never
+    // registered. A watchdog that samples this for a group of related calls can
+    // tell "the guest is idle" from "the guest is drawing but stuck waiting for
+    // something that never arrived", which is the shape of every silent
+    // platform-capability failure.
+    std::uint32_t CallCount(const char* name) const;
+
 private:
     struct RecentCall;
     bool Dispatch(std::uint32_t svc, A32Machine& machine);
@@ -210,6 +217,10 @@ private:
     // buffer swap. Reading a byte beats re-testing the name in front of every
     // draw.
     std::vector<std::uint8_t> kinds_;
+    // Whether this import keeps a call count. Only the handful the texture/draw
+    // watchdog reads are counted; a per-call atomic on every GL entry costs CPU
+    // and answers nothing anyone uses.
+    std::vector<std::uint8_t> census_;
     std::unordered_map<std::string, std::uint32_t> by_name_;
     std::unordered_map<std::string, std::uint32_t> data_by_name_;
     struct DataBlock {
@@ -290,6 +301,11 @@ void SetGuestMemory(GuestMemory* memory);
 // The guest kernel owns the descriptors returned by AAsset_openFileDescriptor.
 void SetGuestKernel(GuestKernel* kernel);
 
+// The asset-table handle for the Java AssetManager behind a guest object handle,
+// converted once per handle; 0 if it cannot be converted. AAssetManager_fromJava
+// answers with it, and so does ANativeActivity.assetManager.
+std::uint32_t AdoptAssetManager(std::uint32_t object);
+
 void RegisterAndroidFunctions(HleRegistry& registry);
 
 // GLES 2.0 entry points, reached through eglGetProcAddress.
@@ -355,6 +371,11 @@ bool LogAllowed(const char* category, unsigned limit);
 // Counts of the graphics calls that build a shader and issue a draw, as one
 // compact line: whether a program was ever created and a frame ever drawn.
 std::string GraphicsCallSummary();
+
+// The count of one platform call by name, 0 when it never ran. The watchdog
+// samples it to separate a guest that is idle from one that keeps drawing but
+// stopped getting resources.
+std::uint32_t GraphicCallCount(const char* name);
 
 // The registry a fault report reads: a guest that dies deep inside a library is
 // usually explained by the platform calls that led there, and those are only

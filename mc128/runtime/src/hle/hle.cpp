@@ -59,6 +59,16 @@ std::uint8_t KindOf(const std::string& name) {
     return kKindSystem;
 }
 
+// The only graphics calls whose counts someone reads: the watchdog in
+// GuestContainer that tells "drawing but no new texture" from "not drawing".
+// Everything else on the frame path skips the counter entirely.
+bool CensusWanted(const std::string& name) {
+    return name == "eglSwapBuffers" || name == "glTexImage2D" ||
+           name == "glCompressedTexImage2D" || name == "glTexSubImage2D" ||
+           name == "glCompressedTexSubImage2D" || name == "glDrawElements" ||
+           name == "glDrawArrays";
+}
+
 // Phase 0 of docs/PLAN-NATIVE-RENDER.md, off by default: a clock read in front of
 // every platform call costs more than the cheap calls themselves, so the timing
 // is sampled and only armed by the property.
@@ -332,11 +342,13 @@ HleRegistry::HleRegistry(A32Machine& machine, GuestArena& arena, std::uint32_t s
 
 void HleRegistry::Add(std::string name, HleFunction function) {
     const std::uint8_t kind = KindOf(name);
+    const bool census = CensusWanted(name);
     const auto existing = by_name_.find(name);
     if (existing != by_name_.end()) {
         functions_[existing->second] = std::move(function);
         names_[existing->second] = std::move(name);
         kinds_[existing->second] = kind;
+        census_[existing->second] = census ? 1 : 0;
         fast_[existing->second] = nullptr;
         return;
     }
@@ -344,6 +356,7 @@ void HleRegistry::Add(std::string name, HleFunction function) {
     names_.push_back(std::move(name));
     functions_.push_back(std::move(function));
     kinds_.push_back(kind);
+    census_.push_back(census ? 1 : 0);
     fast_.push_back(nullptr);
     if (profiling_ && profile_size_ < functions_.size()) {
         GrowProfileTable();
@@ -352,6 +365,7 @@ void HleRegistry::Add(std::string name, HleFunction function) {
 
 void HleRegistry::AddFast(std::string name, HlePlainFunction function) {
     const std::uint8_t kind = KindOf(name);
+    const bool census = CensusWanted(name);
     const auto existing = by_name_.find(name);
     if (existing != by_name_.end()) {
         const std::size_t index = existing->second;
@@ -360,6 +374,7 @@ void HleRegistry::AddFast(std::string name, HlePlainFunction function) {
         functions_[index] = HleFunction{};
         names_[index] = std::move(name);
         kinds_[index] = kind;
+        census_[index] = census ? 1 : 0;
         fast_[index] = function;
         return;
     }
@@ -367,6 +382,7 @@ void HleRegistry::AddFast(std::string name, HlePlainFunction function) {
     names_.push_back(std::move(name));
     functions_.emplace_back();
     kinds_.push_back(kind);
+    census_.push_back(census ? 1 : 0);
     fast_.push_back(function);
     if (profiling_ && profile_size_ < functions_.size()) {
         GrowProfileTable();
@@ -668,6 +684,11 @@ std::string GraphicsCallSummary() {
     return registry != nullptr ? registry->CallSummary() : std::string();
 }
 
+std::uint32_t GraphicCallCount(const char* name) {
+    HleRegistry* const registry = g_diagnostics_registry.load(std::memory_order_acquire);
+    return registry != nullptr ? registry->CallCount(name) : 0;
+}
+
 std::vector<std::string> RecentCallsOfThread(std::int32_t thread, std::size_t count) {
     HleRegistry* const registry = g_diagnostics_registry.load(std::memory_order_acquire);
     if (registry == nullptr) {
@@ -763,11 +784,17 @@ bool HleRegistry::DispatchIndex(std::uint32_t index, A32Machine& machine) {
     }
 #endif
     HleCall call(machine, arena_);
-    last_index_.store(index, std::memory_order_relaxed);
-    for (std::size_t i = 0; i < 4; ++i) {
-        last_args_[i].store(call.Arg(i), std::memory_order_relaxed);
-    }
     const std::uint8_t kind = kinds_[index];
+    last_index_.store(index, std::memory_order_relaxed);
+    // The four argument stores exist for the hang report, and graphics calls
+    // dominate the frame by orders of magnitude. Keeping the last index is
+    // enough to name the call; its arguments are not recorded, so a draw does
+    // not pay four atomic stores on every platform call.
+    if (kind == kKindSystem) {
+        for (std::size_t i = 0; i < 4; ++i) {
+            last_args_[i].store(call.Arg(i), std::memory_order_relaxed);
+        }
+    }
     // The recent-call ring is what a fault or hang report reads. The frame path
     // issues thousands of graphics calls between two frames, which would flush
     // every other import out of it, so those are left out: the last one is still
@@ -775,9 +802,13 @@ bool HleRegistry::DispatchIndex(std::uint32_t index, A32Machine& machine) {
     if (kind == kKindSystem) {
         Record(index, machine.Reg(14), false);
     }
-    machine.SetHleCall(names_[index].c_str());
+    // Só as chamadas de sistema pagam a leitura de relógio do relatório de
+    // travamento: os imports gráficos rodam às centenas de milhares por frame.
+    machine.SetHleCall(names_[index].c_str(), kind == kKindSystem);
     if (kind != kKindSystem) {
-        CensusCall(index);
+        if (census_[index]) {
+            CensusCall(index);
+        }
         // The graphics imports belong to the thread that owns the context once
         // the handoff happened; this call waits for it there. The caller is
         // blocked meanwhile, so the machine registers the handler writes are
@@ -1268,7 +1299,13 @@ std::string HleRegistry::CallSummary() const {
         "glCreateProgram", "glCreateShader", "glShaderSource", "glCompileShader",
         "glAttachShader", "glLinkProgram", "glUseProgram", "glDeleteProgram",
         "glDeleteShader", "glGetProgramiv", "glGetShaderiv", "glGetActiveUniform",
-        "glGetUniformLocation", "glDrawElements", "glDrawArrays", "eglSwapBuffers"};
+        "glGetUniformLocation", "glDrawElements", "glDrawArrays", "eglSwapBuffers",
+        // Textures: an engine that renders a frame but never creates a texture
+        // is waiting on artwork it never got, and the counters are the only
+        // evidence a silent skip leaves behind.
+        "glGenTextures", "glTexImage2D", "glTexSubImage2D", "glCompressedTexImage2D",
+        "glCompressedTexSubImage2D",
+        "glBindTexture", "glDeleteTextures"};
     std::string out;
     for (const char* name : kInteresting) {
         const auto it = by_name_.find(name);
@@ -1289,6 +1326,14 @@ std::string HleRegistry::CallSummary() const {
     return out;
 }
 
+std::uint32_t HleRegistry::CallCount(const char* name) const {
+    const auto it = by_name_.find(name);
+    if (it == by_name_.end() || counts_ == nullptr || it->second >= counts_size_) {
+        return 0;
+    }
+    return counts_[it->second].load(std::memory_order_relaxed);
+}
+
 std::string HleRegistry::LastFunctionName() const {
     const std::uint32_t index = last_index_.load(std::memory_order_relaxed);
     if (index >= names_.size()) {
@@ -1299,6 +1344,13 @@ std::string HleRegistry::LastFunctionName() const {
 
 std::array<std::uint32_t, 4> HleRegistry::LastFunctionArgs() const {
     std::array<std::uint32_t, 4> args{};
+    const std::uint32_t index = last_index_.load(std::memory_order_relaxed);
+    // Graphics calls no longer record arguments (see DispatchIndex); answering
+    // with zeros is better than handing the report the arguments of an older
+    // system call.
+    if (index >= kinds_.size() || kinds_[index] != kKindSystem) {
+        return args;
+    }
     for (std::size_t i = 0; i < args.size(); ++i) {
         args[i] = last_args_[i].load(std::memory_order_relaxed);
     }

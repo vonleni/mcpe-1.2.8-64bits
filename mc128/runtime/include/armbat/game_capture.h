@@ -5,7 +5,13 @@
 
 namespace armbat {
 
+class A32Machine;
 class GuestArena;
+
+// A máquina cujo cache de tradução precisa esquecer o trecho quando um alvo é
+// reescrito. Sem isto o patch só vale para blocos ainda não traduzidos: o
+// Dynarmic pode continuar executando o prólogo antigo já em cache.
+void SetGameCaptureMachine(A32Machine* machine);
 
 // Captura do `this` de um método do jogo.
 //
@@ -22,20 +28,26 @@ class GuestArena;
 // lê quando quer -- o custo por chamada são três instruções, sem lock e sem
 // syscall.
 //
-// Layout do bloco (48 bytes, 16 alinhado):
+// Layout ARM do bloco de captura (56 bytes, 16 alinhado):
 //
-//   +0   e92d400f   push {r0-r3, lr}
-//   +4   e59f1014   ldr  r1, [pc, #20]    ; literal em +32
+//   +0   e92d400f   push {r0-r3, lr}       ; 16 bytes: SP 8 alinhado
+//   +4   e59f1024   ldr  r1, [pc, #36]    ; literal em +48
 //   +8   e5810000   str  r0, [r1]         ; a captura
-//   +12  e8bd400f   pop  {r0-r3, lr}
-//   +16  <instrução 1 do alvo>
-//   +20  <instrução 2 do alvo>
-//   +24  ea......   b    alvo + 8         ; segue a função no terceiro comando
-//   +28  e1a00000   nop
-//   +32  <endereço da célula>
+//   +12  e59f1020   ldr  r1, [pc, #32]    ; literal em +52
+//   +16  e5912000   ldr  r2, [r1]
+//   +20  e2822001   add  r2, r2, #1       ; contador de chamadas
+//   +24  e5812000   str  r2, [r1]
+//   +28  e8bd400f   pop  {r0-r3, lr}
+//   +32  <instrução 1 do alvo>
+//   +36  <instrução 2 do alvo>
+//   +40  e59ff000   ldr  pc, [pc, #0]     ; salto absoluto de volta
+//   +44  <alvo + 8>
+//   +48  <endereço da célula do this>
+//   +52  <endereço do contador>
 //
 // As duas instruções copiadas são as mesmas que o patch sobrescreve: sem elas o
 // prólogo do alvo roda a menos e a função começa com um registrador errado.
+// No caminho Thumb o bloco é montado por StubBuilder, relocando o que lê o PC.
 
 struct GameCaptureResult {
     bool ok = false;
@@ -53,7 +65,7 @@ bool PrepareGameCaptures(GuestArena& arena);
 
 // Desvia `target` (endereço de guest, já resolvido pelo mapa) para um stub que
 // guarda r0 e continua no prólogo original. `image_base` é o ponteiro de host da
-// imagem, o mesmo que PatchGameHook recebe.
+// imagem.
 GameCaptureResult InstallGameCapture(GuestArena& arena, void* image_base,
                                      std::uint32_t target, const std::string& name);
 
@@ -92,6 +104,88 @@ GameProbeResult InstallValueProbe(GuestArena& arena, void* image_base,
                                   std::uint32_t tick_target, std::uint32_t function_target,
                                   const std::string& name, bool float_result = true);
 
+// Evento: desvia uma função só para guardar `this` (r0), o primeiro argumento
+// (r1) e um contador. O host lê e chama o script no próximo tick; o guest não
+// espera pelo JavaScript.
+struct GameEventResult {
+    bool ok = false;
+    std::uint32_t stub = 0;
+    std::uint32_t this_cell = 0;
+    std::uint32_t arg_cell = 0;
+    const char* reason = "";
+};
+
+// `arg_register` é o registrador que leva o argumento do evento (1 na maioria;
+// 4 quando o alvo é um trecho no meio de `useItem`, onde o item já está em r4).
+GameEventResult InstallGameEvent(GuestArena& arena, void* image_base, std::uint32_t target,
+                                 const std::string& name, unsigned arg_register = 1);
+
+// Lê a última chamada do evento. `count` é o contador bruto do stub (começa em
+// 0 e só cresce). `arg2` é o r2 do momento da chamada. Devolve false quando o
+// evento não está instalado.
+bool ReadGameEvent(const std::string& name, std::uint32_t* self, std::uint32_t* arg,
+                   std::uint64_t* count, std::uint32_t* arg2 = nullptr);
+
+// Contador de ticks do stub de captura do jogador (uma chamada de
+// `LocalPlayer::normalTick` por tick), separado dos eventos.
+std::uint64_t GameCaptureTicks();
+
+// Ponte para o script: posição do jogador, `this+0x88` (Entity::getPos é
+// `adds r0,#0x88; bx lr` em 1.2.8). Devolve false antes da primeira captura.
+bool PlayerPosition(float out[3]);
+
+// Comandos de bloco: são executados dentro do stub do `normalTick`, na thread
+// do guest. O host escreve os argumentos, levanta a bandeira e espera a resposta
+// (um tick, no máximo). O JS chama isso de forma síncrona.
+bool InstallModCommands(GuestArena& arena, void* image_base, std::uint32_t get_block_id,
+                        std::uint32_t get_data, std::uint32_t set_block);
+bool ModGetBlock(int x, int y, int z, int* value);
+bool ModSetBlock(int x, int y, int z, int id, int meta);
+
+// Ações do jogador executadas no mesmo ponto seguro do `normalTick`: o host
+// escolhe a função (já resolvida no mapa), passa um inteiro e o guest chama com
+// o `this` do jogador. Serve para sprint/sneak (`bool` em r1) e para o
+// modificador de FOV (`float` passado em r1 neste build, não em s0).
+//
+// `ModPostPlayerAction` não espera: se o tick anterior ainda não consumiu, a
+// chamada é descartada e o chamador tenta de novo no próximo quadro.
+bool ModPostPlayerAction(std::uint32_t function, int argument, std::uint32_t this_value = 0);
+
+// Rotação do jogador, lida e escrita nos campos que `Entity::setRot` grava
+// (`this+0xb8` yaw, `this+0xbc` pitch, vistos no desmonte do 1.2.8). É a mesma
+// rotação que a câmera usa: escrever aqui vira a câmera sem chamar o guest, e
+// Rotação do jogador: `Vec2` (x=pitch em +0xb8, y=yaw em +0xbc). Dois stores
+// alinhados de 32 bits são tudo o que o freelook precisa no caminho
+// do toque. Devolve false antes da captura do LocalPlayer.
+bool PlayerLook(float* yaw, float* pitch);
+bool ModSetPlayerLook(float yaw, float pitch);
+
+// Terceira pessoa do freelook: usa o Options* capturado pelo evento "options" e
+// chama `Options::setPlayerViewPerspective` no tick do jogador.
+bool ModSetPerspective(int perspective);
+
+// Câmera livre do freelook: desvia `LevelRendererPlayer::setupCamera` e, só
+// enquanto `active`, troca a rotação do jogador pela de (yaw, pitch) durante o
+// cálculo da câmera. O corpo não gira e andar segue a cabeça.
+bool InstallFreelookCamera(GuestArena& arena, void* image_base, std::uint32_t setup_camera,
+                           std::uint32_t player_cell);
+bool SetFreelookCamera(bool active, float yaw, float pitch);
+
+// Troca a perspectiva do jogo pelo Options achado em `LevelRendererPlayer+0xb4c`,
+// validado com o getter antes de chamar o setter.
+bool ModSetFreelookPerspective(int perspective);
+
+// Endereço da célula onde o stub de captura guarda o `this` (0 se não existe).
+std::uint32_t CapturedCell(const std::string& name);
+
+// Variante síncrona, para leituras pontuais (contagem de efeitos). Devolve
+// false se o tick não respondeu em 250 ms.
+bool ModCallPlayer(std::uint32_t function, int argument, int* result);
+
+// Quantidade de efeitos ativos lida direto do vetor `Mob+0xf38` (16 bytes por
+// efeito). Não chama o guest: é leitura de memória, segura no ticker do HUD.
+bool PlayerEffectCount(int* count);
+
 // O float da última chamada, ou NaN enquanto o jogo não chamou.
 float CapturedFloat(const std::string& name);
 bool HasCapturedFloat(const std::string& name);
@@ -103,6 +197,25 @@ int CapturedInt(const std::string& name);
 // abertura do painel, não por frame).
 std::string GameCaptureReport();
 
+// O que o HUD e o diagnóstico enxergam. `reads` soma os contadores que os
+// próprios stubs incrementam no guest -- é o que prova que o jogo está
+// chamando o alvo, e não que a célula nasceu com um valor. `since_last_tick_ms`
+// é há quanto tempo nenhum contador muda; um valor grande significa "sem tick",
+// não "vida zero".
+struct GameCaptureStatus {
+    std::size_t stubs = 0;
+    std::size_t probes = 0;
+    std::size_t captured = 0;
+    std::uint64_t reads = 0;
+    std::uint64_t since_last_tick_ms = 0;
+    std::string last_error;
+};
+
+GameCaptureStatus QueryGameCaptureStatus();
+
+// Devolve todo alvo ao prólogo original, solta o código/células e esquece o
+// estado. Chamar duas vezes é seguro: não sobra patch órfão para o próximo
+// ciclo do jogo no mesmo processo.
 void ClearGameCaptures();
 
 }  // namespace armbat

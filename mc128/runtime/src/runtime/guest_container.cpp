@@ -552,6 +552,13 @@ struct GuestContainer::Impl {
                 if (!progressed && ticks % 12 != 0) {
                     continue;
                 }
+                // The per-thread dumps are dozens of lines and, on a guest that
+                // is clearly working, they say nothing new every five seconds.
+                // They also cost logd budget: the container logs from the guest
+                // process, so the guest app's own log lines get dropped once the
+                // per-process quota is hit. Keep the full dump for quiet ticks
+                // and for the once-a-minute tick.
+                const bool verbose = !progressed || ticks % 12 == 0;
                 ARMBAT_LOG_INFO("Armbat", "guest: calls=%llu syscall=%llu imports: %s",
                                     dispatches,
                                     static_cast<unsigned long long>(kernel->LastNumber()),
@@ -570,8 +577,50 @@ struct GuestContainer::Impl {
                     ARMBAT_LOG_INFO("Armbat", "gfx counts: %s",
                                         graphics.c_str());
                 }
-                for (const std::string& tail : hle->ThreadTails(6)) {
-                    ARMBAT_LOG_INFO("Armbat", "thread %s", tail.c_str());
+                // Frames without a new texture are worth one line: an engine
+                // that draws and never uploads is usually waiting for content
+                // the platform never delivered, and nothing else reports it.
+                {
+                    static std::uint32_t last_uploads = 0;
+                    static std::uint32_t last_draws = 0;
+                    static int quiet_ticks = 0;
+                    static int reported_at = -1000;
+                    const std::uint32_t uploads =
+                        GraphicCallCount("glTexImage2D") +
+                        GraphicCallCount("glCompressedTexImage2D") +
+                        GraphicCallCount("glTexSubImage2D") +
+                        GraphicCallCount("glCompressedTexSubImage2D");
+                    const std::uint32_t draws = GraphicCallCount("glDrawElements") +
+                                                GraphicCallCount("glDrawArrays");
+                    // No "uploads != 0" guard: zero uploads for the whole life of
+                    // the process is the worst case, not an exempt one.
+                    if (uploads == last_uploads && draws != last_draws) {
+                        ++quiet_ticks;
+                    } else {
+                        quiet_ticks = 0;
+                    }
+                    last_uploads = uploads;
+                    last_draws = draws;
+                    // Repeat at most once a minute: a screen that genuinely
+                    // waits for a server would otherwise fill the log.
+                    if (quiet_ticks >= 4 && quiet_ticks - reported_at >= 12) {
+                        reported_at = quiet_ticks;
+                        ARMBAT_LOG_WARN(
+                            "Armbat",
+                            "guest draws (draws=%u) with no new texture for %d s: "
+                            "either it waits on content the platform never delivered "
+                            "or it draws a scene it already has",
+                            draws, quiet_ticks * 5);
+                    }
+                }
+                // A guest that opens sockets and never reads them is invisible
+                // from the syscall counters: the connections stay open and the
+                // close line never comes.
+                kernel->NetTraceSummary();
+                if (verbose) {
+                    for (const std::string& tail : hle->ThreadTails(6)) {
+                        ARMBAT_LOG_INFO("Armbat", "thread %s", tail.c_str());
+                    }
                 }
                 const char* main_hle = machine->HleCallName();
                 // Same duration rule as the per-thread dump: a host call that is
@@ -608,8 +657,10 @@ struct GuestContainer::Impl {
                     ARMBAT_LOG_INFO("Armbat", "main frames:%s",
                                         frames.c_str());
                 }
-                for (const std::string& location : GuestThreadLocations()) {
-                    ARMBAT_LOG_INFO("Armbat", "guest %s", location.c_str());
+                if (verbose) {
+                    for (const std::string& location : GuestThreadLocations()) {
+                        ARMBAT_LOG_INFO("Armbat", "guest %s", location.c_str());
+                    }
                 }
                 RequestGuestSample();
                 machine->SampleNow();
@@ -1235,8 +1286,11 @@ struct GuestContainer::Impl {
         const std::string guest_shared_root = shared_root;
         const std::string host_shared_dir =
             guest_shared_root.empty() ? std::string() : guest_shared_root + "/";
-        kernel->SetPathMapper([this, host_data_dir, data_alias, cache_dir, cpu_info_path,
-                               proc_stat_path, cpu_topology_path, guest_package,
+        // <data dir>/lib in both spellings, built once: the mapper runs for
+        // every path the guest names.
+        const std::array<std::string, 2> lib_links{host_data_dir + "lib", data_alias + "lib"};
+        kernel->SetPathMapper([this, host_data_dir, data_alias, lib_links, cache_dir,
+                               cpu_info_path, proc_stat_path, cpu_topology_path, guest_package,
                                guest_obb_root, guest_shared_root,
                                host_shared_dir](const std::string& path) -> std::string {
             // A library name resolved through the guest's class loader lands in
@@ -1249,6 +1303,18 @@ struct GuestContainer::Impl {
                 const std::size_t slash = rest.find('/');
                 return app_lib_dir + "/" +
                        (slash == std::string::npos ? rest : rest.substr(slash + 1));
+            }
+            // The platform links lib in a 32-bit application's data directory
+            // to its native libraries, and older Unity players load libmono and
+            // libunity from ApplicationInfo.dataDir + "/lib". Every guest is a
+            // 32-bit application, but the data directory it is handed is the
+            // container's, which has no such link because the container is
+            // 64-bit. In either spelling, that lib is the archive's libraries.
+            for (const std::string& link : lib_links) {
+                if (path.compare(0, link.size(), link) == 0 &&
+                    (path.size() == link.size() || path[link.size()] == '/')) {
+                    return app_lib_dir + path.substr(link.size());
+                }
             }
             if (path.compare(0, host_data_dir.size(), host_data_dir) == 0) {
                 return path;
@@ -1552,13 +1618,7 @@ struct GuestContainer::Impl {
     // The AInputQueue the archive was handed; the container's own object, only
     // ever passed back to it.
     std::uint32_t native_input_queue = 0;
-    // Whether the queue was already announced with a window. A device hands an
-    // activity its input channel once; the stand-in's SurfaceView is detached and
-    // attached again whenever another activity takes the host's content, and the
-    // surface it creates on its return is a new window for the *same* activity.
-    // Announced again there, the glue detaches the queue it holds -- which ends
-    // that queue -- and attaches a new one on whichever looper the callback runs
-    // on.
+    // Whether the queue already rode along with a window (see SetNativeWindow).
     bool native_input_queue_with_window = false;
     // Handles the guest's own linker returned for the archive's libraries. The
     // HLE loader is empty on this path, so anything that has to look a symbol up
@@ -1746,27 +1806,28 @@ std::string GuestContainer::SetNativeWindow(void* window) {
     }
 
     impl_->native_window = RegisterHostHandle(window);
-    std::string report;
-    // The queue goes first, in the order the platform uses. Its NativeActivity is
-    // the window's InputQueue.Callback (takeInputQueue in onCreate) and is told
-    // about the queue when the window is added to the window manager -- before
-    // that window has a surface, which is what onNativeWindowCreated reports. In
-    // android_native_app_glue the two become APP_CMD_INPUT_CHANGED and
-    // APP_CMD_INIT_WINDOW in that order, and the glue reads app->inputQueue while
-    // handling the window: an archive that keeps the queue it finds there only
-    // gets one because it arrived first.
+    std::string report = NotifyNative(7, impl_->native_window, true);   // created
+    report += NotifyNative(8, impl_->native_window, true);              // resized
+    report += NotifyNative(9, impl_->native_window, true);              // redraw needed
+    // The input queue belongs to the window that was just accepted: the platform
+    // hands the activity its input channel with the surface, again for every new
+    // window, and the activity answers it with a command of its own. That
+    // command is the last one in the queue for a launch, and it is what tells an
+    // engine whose window handling only stores the window that the window is
+    // ready -- an engine that creates its game from the *next* command stays
+    // parked in the poll it entered after handling the window without it.
     //
-    // Only the first window brings it: the queue belongs to the activity, not to
-    // the surface, so a window that replaces an earlier one must not repeat it.
+    // Only the first window brings it, though. The stand-in's SurfaceView is
+    // detached and attached again whenever another activity takes the host's
+    // content, and the surface it creates on its return is a new window for
+    // the same activity: a device hands such an activity a new surface but
+    // keeps its input channel, and never repeats onInputQueueCreated for it.
+    // Repeated, the glue detaches the queue it holds -- which ends that queue
+    // -- and attaches a new one on whichever looper the callback runs on.
     if (!impl_->native_input_queue_with_window) {
         impl_->native_input_queue_with_window = true;
         report += SetNativeInputQueue();
     }
-    // The window callbacks that follow are the commands the activity's own loop
-    // picks up after the queue.
-    report += NotifyNative(7, impl_->native_window, true);   // created
-    report += NotifyNative(8, impl_->native_window, true);   // resized
-    report += NotifyNative(9, impl_->native_window, true);   // redraw needed
     return report;
 }
 
@@ -1871,6 +1932,33 @@ std::string GuestContainer::StartNativeActivity(const std::string& data_path) {
     const std::string obb = !impl_->obb_root.empty() ? impl_->obb_root : root + "/obb";
     const std::uint32_t obb_path = write_string(obb);
 
+    // android.app.NativeActivity hands native code the AssetManager of its own
+    // context, and the archive's activity answers getAssets with the archive's.
+    std::uint32_t assets = 0;
+    JNIEnv* const env = impl_->jni->HostEnvironment();
+    jobject const context = impl_->jni->ResolveGuestObject(impl_->activity_object);
+    if (env != nullptr && context != nullptr) {
+        jclass const type = env->GetObjectClass(context);
+        const jmethodID get_assets =
+            env->GetMethodID(type, "getAssets", "()Landroid/content/res/AssetManager;");
+        jobject const java_assets =
+            get_assets != nullptr ? env->CallObjectMethod(context, get_assets) : nullptr;
+        if (env->ExceptionCheck()) {
+            env->ExceptionDescribe();
+            env->ExceptionClear();
+        }
+        if (java_assets != nullptr) {
+            assets = AdoptAssetManager(impl_->jni->KeepObject(env, java_assets));
+            env->DeleteLocalRef(java_assets);
+        }
+        env->DeleteLocalRef(type);
+    }
+    // The platform never starts a native activity without one. The guest still
+    // starts, but every asset it opens through the activity will fail.
+    if (assets == 0) {
+        ARMBAT_LOG_ERROR("Armbat", "native activity: no asset manager from getAssets");
+    }
+
     write_word(activity + 0, callbacks);
     write_word(activity + 4, impl_->jni->GuestVm());
     write_word(activity + 8, impl_->jni->GuestEnv());
@@ -1879,28 +1967,14 @@ std::string GuestContainer::StartNativeActivity(const std::string& data_path) {
     write_word(activity + 20, external_path);
     write_word(activity + 24, 24);  // sdkVersion
     write_word(activity + 28, 0);   // instance
-    // The platform converts the activity's own AssetManager with
-    // AAssetManager_fromJava before onCreate and stores the pointer here; an
-    // archive reads it back for every AAsset* call and never converts the Java
-    // object itself. The handle comes from RegisterAssetManager, called by the
-    // stand-in activity before create(); 0 only when the archive named no
-    // manager, in which case every asset open answers null, as it would for an
-    // activity whose assets do not exist.
-    const std::uint32_t asset_manager =
-        impl_->asset_manager != 0 ? impl_->asset_manager : DefaultAssetManagerHandle();
-    write_word(activity + 32, asset_manager);
-    if (asset_manager == 0) {
-        ARMBAT_LOG_WARN("Armbat",
-                        "native activity: no AssetManager registered for the archive; "
-                        "every AAsset* call will fail");
-    }
+    write_word(activity + 32, assets);
     write_word(activity + 36, obb_path);
 
     ARMBAT_LOG_INFO("Armbat",
                         "native activity struct: callbacks=0x%08x vm=0x%08x env=0x%08x clazz=0x%08x "
                         "sdk=%d instance=0x%08x assets=0x%08x",
                         callbacks, impl_->jni->GuestVm(), impl_->jni->GuestEnv(),
-                        impl_->activity_object, 24, 0, asset_manager);
+                        impl_->activity_object, 24, 0, assets);
 
     impl_->native_activity = activity;
     impl_->native_callbacks = callbacks;

@@ -185,6 +185,9 @@ dependencies {
     // see GuestDex for why a byte patch is not enough.
     implementation("com.android.tools.smali:smali-dexlib2:3.0.3")
     implementation("com.google.guava:guava:32.0.1-android")
+    // Mods no estilo ModPE: o mesmo motor (Rhino) que o BlockLauncher usava.
+    // Roda no host, nunca na thread do guest; ver docs/MODPE-PLAN.md.
+    implementation("org.mozilla:rhino:1.7.15")
     testImplementation("junit:junit:4.13.2")
 }
 

@@ -39,18 +39,18 @@ std::uint32_t GameHookAddress(const std::string& name);
 // Uma linha com o que foi carregado, para o log de início.
 std::string GameHooksReport();
 
-// As duas primeiras instruções de um alvo viram um salto para o stub:
-//   ldr pc, [pc, #-4]   ; 0xE51FF004
-//   .word <stub>
-// As oito bytes originais ficam guardadas, porque desligar um mod tem de
-// devolver o jogo ao estado de fábrica. `image_base` é o ponteiro de host da
-// imagem (arena de 4 GB + endereço), não o endereço do guest: quem escreve é o
-// host, e um ponteiro de guest aqui seria um endereço virtual qualquer.
-bool PatchGameHook(void* image_base, std::uint32_t target, std::uint32_t stub);
+// Versão que o mapa declara (vazia quando nenhum mapa foi aceito).
+std::string GameHooksMapVersion();
 
-// Devolve as oito bytes originais ao alvo.
-bool UnpatchGameHook(void* image_base, std::uint32_t target);
+// Motivo da última recusa de carga, pronto para o log; vazio quando o mapa
+// entrou. A recusa é o que o painel mostra quando o hook não arma, e sem ela
+// todo diagnóstico vira leitura de logcat.
+std::string GameHooksLastError();
 
+// O patch vive em game_capture.cpp: os stubs, as células e a restauração são
+// uma coisa só. O par PatchGameHook/UnpatchGameHook daqui era uma segunda
+// implementação, sem tratamento de erro e sem invalidação do JIT, e ninguém a
+// chamava -- ficou para trás para não haver dois donos dos mesmos oito bytes.
 void ClearGameHooks();
 
 }  // namespace armbat
