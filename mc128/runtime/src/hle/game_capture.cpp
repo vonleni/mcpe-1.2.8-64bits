@@ -107,6 +107,10 @@ struct CameraSwap {
     // `this` do `setupCamera`, guardado a cada chamada: é dele que sai o
     // objeto em +0xb4c usado para chegar ao Options (probe de perspectiva).
     std::uint32_t lrp = 0;
+    // Alvo e prólogo originais para a limpeza restaurar o desvio antes de
+    // desmapear a página do stub.
+    std::uint32_t target = 0;
+    std::uint32_t original[2] = {0, 0};
     // A rotação interpolada do corpo: `getInterpolatedRotation` mistura o
     // valor atual com o anterior. Trocar só o atual no setupCamera fazia a
     // câmera piscar entre a rotação livre e a antiga; este segundo stub
@@ -1798,6 +1802,9 @@ bool InstallFreelookCamera(GuestArena& arena, void* image_base, std::uint32_t se
         return false;
     }
     const std::uint32_t originals[4] = {halfwords[0], halfwords[1], halfwords[2], halfwords[3]};
+    g_camera.target = at;
+    g_camera.original[0] = originals[0] | (originals[1] << 16);
+    g_camera.original[1] = originals[2] | (originals[3] << 16);
     g_camera.stub = code + 0x40u;
     g_camera.trampoline = code + 0x100u;
     g_camera.active = cells;
@@ -2092,6 +2099,12 @@ void ClearGameCaptures() {
     }
     g_entries.clear();
     g_top.clear();
+    // A câmera não está em g_entries. Restaurar o setupCamera antes de
+    // desmapear a página evita o salto para uma página liberada.
+    if (g_camera.ready && g_image != nullptr && g_camera.target != 0) {
+        WriteCode(g_image, g_camera.target, g_camera.original, 2);
+    }
+    g_camera = CameraSwap{};
     if (g_arena != nullptr) {
         for (const auto& [base, size] : g_pages) {
             g_arena->Unmap(base, size);

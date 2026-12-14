@@ -154,13 +154,13 @@ object LenixHooks {
             Float.NaN
         }
 
-    /** Pontos de armadura; -1 enquanto a sonda não estiver armada. */
-    fun armor(): Int =
-        if (probesArmed) {
-            runCatching { GuestNatives.capturedInt(ARMOR) }.getOrDefault(-1)
-        } else {
-            -1
-        }
+    /**
+     * Pontos de armadura; -1 quando não há sonda.
+     *
+     * A sonda antiga chamava Mob::getArmorValue com um `this` inválido e
+     * derrubava o mundo; sem ela o HUD mostra o valor padrão.
+     */
+    fun armor(): Int = -1
 
     /**
      * Avança a instalação o quanto der. Idempotente: chamar de novo só tenta o
@@ -289,9 +289,9 @@ object LenixHooks {
             return
         }
         val floatProbe = prefs.getBoolean("hooks.float", true)
-        val armorCell = runCatching {
-            GuestNatives.probeValue(ARMOR, NORMAL_TICK, GET_ARMOR, false)
-        }.getOrDefault(0)
+        // A sonda de armadura chama Mob::getArmorValue com o `this` do
+        // normalTick e derruba o guest em Mob::getArmorValue+0x8 durante a
+        // entrada no mundo. Ela fica desligada; a de vida continua.
         val healthCell = if (floatProbe) {
             runCatching {
                 GuestNatives.probeValue(HEALTH, NORMAL_TICK, GET_HEALTH, false)
@@ -299,21 +299,18 @@ object LenixHooks {
         } else {
             0
         }
-        val armorOk = armorCell != 0
         val healthOk = !floatProbe || healthCell != 0
-        if (!armorOk || !healthOk) {
-            val which = when {
-                !armorOk && !healthOk -> "vida e armadura"
-                !armorOk -> "armadura"
-                else -> "vida"
-            }
-            fail(CAPTURE_OK, captureError("sonda de $which recusada"))
+        if (!healthOk) {
+            fail(CAPTURE_OK, captureError("sonda de vida recusada"))
             return
         }
         probesArmed = true
         attempts = 0
         retryDelayMs = RETRY_MIN_MS
-        current = current.copy(state = PROBES_OK, lastError = "")
+        current = current.copy(
+            state = PROBES_OK,
+            lastError = "sonda de armadura desligada",
+        )
     }
 
     private fun captureError(fallback: String): String {

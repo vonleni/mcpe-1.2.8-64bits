@@ -358,7 +358,9 @@ object LenixModRuntime {
         if (now - supportAt < 2_000L) return
         supportAt = now
         val status = runCatching { LenixHooks.status() }.getOrNull() ?: return
-        if (status.captures <= 0) return
+        // `captures` conta stubs de sonda/câmera; com a sonda de armadura
+        // desligada ele pode ser 0 mesmo com a captura do jogador ativa.
+        if (status.target == 0) return
         val mask = runCatching { GuestNatives.installModSupport() }.getOrDefault(0)
         // 0x10 é o comando de ação (sprint/sneak/FOV); o evento de ataque é
         // 0x04. Sem o comando não há como aplicar o mod, então tenta de novo.
