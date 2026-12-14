@@ -104,7 +104,7 @@ object LenixBinds {
      * procura no meio da partida, e sem botão não há como acioná-la no celular.
      */
     fun button(context: Context, id: String): Boolean =
-        prefs(context).getBoolean("button.$id", id == "zoom")
+        prefs(context).getBoolean("button.$id", id == "zoom" || id == "thirdfront")
 
     fun setButton(context: Context, id: String, on: Boolean) {
         prefs(context).edit().putBoolean("button.$id", on).apply()

@@ -3043,24 +3043,17 @@ class GuestLauncher(private val host: Activity) {
     }
 
     /**
-     * The platform's back action, delivered where the archive actually reads it.
+     * The platform's back action, delivered through the Android contract.
      *
-     * A native activity never sees a key in Java: the platform's NativeActivity
-     * takes its window's input queue, and every key reaches the archive's own
-     * loop as an AINPUT_EVENT_TYPE_KEY event. That is where Minecraft answers
-     * back -- its Java dispatchKeyEvent deliberately lets the key up go
-     * unanswered and its onBackPressed is empty, so the pause screen is opened
-     * natively from AKEYCODE_BACK. The queue is the same one touches go
-     * through, so back is queued there first.
+     * A hosted activity that does not own the system's input queue receives
+     * keys in `Activity.dispatchKeyEvent`. That method is the platform entry
+     * point: the activity's own `onKeyDown`/`onKeyUp` and its native key
+     * handler run from it. `onBackPressed` is only the fallback that Android
+     * calls when the key chain returns false -- some builds leave it empty.
      *
-     * An archive that never took the queue is an ordinary Java window, and the
-     * key goes through its own key handling instead: a game answering in
-     * dispatchKeyEvent or onKeyDown gets it, and the default chain ends the
-     * archive's activity -- the archive leaving the screen, not the container
-     * closing under it.
-     *
-     * Both halves of the press go to the same side: a game that acts on the key
-     * up never sees it otherwise.
+     * Both halves are delivered because a game that acts on the key up never
+     * sees it otherwise. The events go to the archive's activity, not to the
+     * container's own window, so the guest gets the same shape a device sends.
      *
      * Returns false when no archive is on screen, so the container keeps its
      * own back behaviour.
@@ -3070,17 +3063,20 @@ class GuestLauncher(private val host: Activity) {
         val time = android.os.SystemClock.uptimeMillis()
         val down = backKey(time, KeyEvent.ACTION_DOWN)
         val up = backKey(time, KeyEvent.ACTION_UP)
-        if (isNativeActivity(hosted.activity) && GuestNatives.key(down)) {
-            GuestNatives.key(up)
-            ArmbatLog.i(TAG, "back: ${hosted.info.name} queued")
-            return true
-        }
         val handled = runCatching {
             val downHandled = hosted.activity.dispatchKeyEvent(down)
             val upHandled = hosted.activity.dispatchKeyEvent(up)
+            // Android only calls onBackPressed after the key chain says the
+            // key was not consumed. Mirror that order here; calling it first
+            // skipped dispatchKeyEvent, which is where the guest reads keys.
+            if (!downHandled && !upHandled) {
+                hosted.activity.onBackPressed()
+            }
             downHandled || upHandled
-        }.onFailure { ArmbatLog.w(TAG, "back: ${hosted.info.name}: $it") }.getOrDefault(false)
-        ArmbatLog.i(TAG, "back: ${hosted.info.name} handled=$handled")
+        }.onFailure {
+            ArmbatLog.w(TAG, "back: ${hosted.info.name}: $it")
+        }.getOrDefault(false)
+        ArmbatLog.i(TAG, "back: ${hosted.info.name} dispatch=$handled")
         return true
     }
 

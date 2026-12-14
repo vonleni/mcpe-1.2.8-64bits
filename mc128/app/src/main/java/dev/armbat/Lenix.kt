@@ -92,8 +92,6 @@ object Lenix {
         val keysActive: Int = 0,
         /** Cor da tecla solta; 0 usa o padrão do tema. */
         val keysIdle: Int = 0,
-        /** Texto "SPRINT" no HUD, como os clientes Java. */
-        val sprintText: Boolean = false,
         /** Mostra o rótulo fixo "Latência (on)". */
         val latency: Boolean = false,
         // Botões de toque dos mods (zoom, sprint...): diâmetro em dp e opacidade
@@ -217,7 +215,6 @@ object Lenix {
             keysRadius = prefs.getFloat("keys_radius", defaults.keysRadius),
             keysActive = prefs.getInt("keys_active", defaults.keysActive),
             keysIdle = prefs.getInt("keys_idle", defaults.keysIdle),
-            sprintText = prefs.getBoolean("sprint_text", defaults.sprintText),
             latency = prefs.getBoolean("latency", defaults.latency),
             touchSize = prefs.getFloat("touch_size", defaults.touchSize),
             touchOpacity = prefs.getFloat("touch_opacity", defaults.touchOpacity),
@@ -295,7 +292,6 @@ object Lenix {
             putFloat("keys_radius", config.keysRadius)
             putInt("keys_active", config.keysActive)
             putInt("keys_idle", config.keysIdle)
-            putBoolean("sprint_text", config.sprintText)
             putBoolean("latency", config.latency)
             putFloat("touch_size", config.touchSize)
             putFloat("touch_opacity", config.touchOpacity)

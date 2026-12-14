@@ -84,18 +84,17 @@ enum class HudStyle(val label: String) {
 object LenixHudSpec {
 
     /** Os componentes do HUD, na ordem em que o editor lista. */
-    val IDS = arrayOf("fps", "sprint", "latency", "keystrokes")
+    val IDS = arrayOf("fps", "latency", "keystrokes")
 
     fun label(id: String): String = when (id) {
         "fps" -> "FPS"
-        "sprint" -> "Sprint"
         "latency" -> "Latência"
         "keystrokes" -> "Keystroke"
         else -> "Extras"
     }
 
     /**
-     * Lê o layout salvo e garante os quatro leitores desta build.
+     * Lê o layout salvo e garante os três leitores desta build.
      *
      * A visibilidade vem dos mods: um elemento que ficou no layout antigo não
      * pode continuar desenhando depois de o mod ser desligado, e um elemento
@@ -105,7 +104,7 @@ object LenixHudSpec {
         val saved = parse(config.hudLayout)
         val base: MutableList<HudElement> =
             if (saved.isEmpty()) defaults(config).toMutableList() else saved.toMutableList()
-        listOf(fps(config), sprint(config), latency(config), keystroke(config)).forEach { fresh ->
+        listOf(fps(config), latency(config), keystroke(config)).forEach { fresh ->
             val index = base.indexOfFirst { it.id == fresh.id }
             if (index < 0) {
                 base.add(fresh)
@@ -122,15 +121,6 @@ object LenixHudSpec {
         x = 0.02f,
         y = 0.03f,
         visible = config.hudFps,
-    )
-
-    /** Texto fixo, no estilo do HUD de sprint dos clientes Java. */
-    fun sprint(config: Lenix.Config): HudElement = HudElement(
-        id = "sprint",
-        x = 0.02f,
-        y = 0.11f,
-        visible = config.sprintText,
-        background = false,
     )
 
     /** Rótulo fixo pedido: o cliente não tem um ping real para medir. */
@@ -221,7 +211,7 @@ object LenixHudSpec {
     }
 
     private fun defaults(config: Lenix.Config): List<HudElement> =
-        listOf(fps(config), sprint(config), latency(config), keystroke(config))
+        listOf(fps(config), latency(config), keystroke(config))
 }
 
 /** Desenha o HUD inteiro num passe e deixa arrastar elemento por elemento. */
@@ -427,8 +417,6 @@ class LenixHudView(context: Context) : View(context) {
 
     /** O texto de cada leitor, no formato escolhido para aquele componente. */
     private fun linesFor(element: HudElement): List<String> = when (element.id) {
-        "sprint" -> listOf("SPRINT")
-
         "latency" -> listOf("Latência (on)")
 
         "fps" -> listOfNotNull(

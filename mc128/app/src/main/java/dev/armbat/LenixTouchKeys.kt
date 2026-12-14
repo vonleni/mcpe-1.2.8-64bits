@@ -108,6 +108,7 @@ class LenixTouchKeys(context: Context) : View(context) {
         "hitbox" -> "HITBOX"
         "armour" -> "ARMAD."
         "freelook" -> "FREE"
+        "thirdfront" -> "FRENTE"
         else -> id.uppercase()
     }
 
@@ -164,8 +165,16 @@ class LenixTouchKeys(context: Context) : View(context) {
                 val perColumn = 3
                 val column = index / perColumn
                 val row = index % perColumn
-                key.cx = width - (r + 18f * density) - column * (2 * r + gap)
-                key.cy = height * 0.30f + row * (2 * r + gap)
+                if (key.id == "thirdfront") {
+                    // O botão novo não pode nascer em cima dos que o jogador
+                    // já arrastou para a direita; o canto superior esquerdo
+                    // está livre e longe do polegar de movimento.
+                    key.cx = r + 18f * density
+                    key.cy = height * 0.30f
+                } else {
+                    key.cx = width - (r + 18f * density) - column * (2 * r + gap)
+                    key.cy = height * 0.30f + row * (2 * r + gap)
+                }
             }
             key.cx = key.cx.coerceIn(r, width - r)
             key.cy = key.cy.coerceIn(r, height - r)

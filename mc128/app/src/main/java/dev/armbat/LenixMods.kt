@@ -47,18 +47,24 @@ object LenixMods {
     }
 
     private val IMPLEMENTED = setOf(
-        "sprint", "zoom", "freelook", "fps", "keys", "sprint_text", "latency",
+        "sprint", "zoom", "freelook", "thirdfront", "fps", "keys", "latency",
     )
 
     /** O catálogo, na ordem em que o painel mostra. */
     val ALL: List<Mod> = listOf(
         Mod("fps", "FPS", "Contador de quadros", "Leitura", Source.EVENTS),
         Mod("keys", "Keystrokes", "W A S D, Shift e Espaço", "Leitura", Source.EVENTS),
-        Mod("sprint_text", "Texto Sprint", "Mostra SPRINT na tela", "Leitura", Source.EVENTS),
         Mod("latency", "Latência", "Mostra Latência (on)", "Leitura", Source.EVENTS),
         Mod("sprint", "Sprint", "Mantém o sprint ligado", "PvP", Source.HOOKS),
         Mod("zoom", "Zoom", "Aproximação da câmera", "PvP", Source.HOOKS),
         Mod("freelook", "Freelook", "Terceira pessoa com a câmera livre no botão", "PvP", Source.HOOKS),
+        Mod(
+            "thirdfront",
+            "Terceira pessoa (frente)",
+            "Segure para ver o corpo de frente, sem girar a câmera",
+            "PvP",
+            Source.HOOKS,
+        ),
     )
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -126,6 +132,12 @@ object LenixModRuntime {
     /** O botão de freelook está pressionado agora (modo segurar). */
     private var freelookHeld = false
 
+    /** O botão de terceira pessoa (frente) está pressionado. */
+    private var thirdFrontHeld = false
+
+    /** O jogo aceitou a perspectiva de frente; usado para voltar ao soltar. */
+    private var thirdFrontApplied = false
+
     /** Rotação de antes do botão, para voltar exatamente ao normal ao soltar. */
     private var freelookSaved: FloatArray? = null
     private var freelookYaw = 0f
@@ -166,7 +178,11 @@ object LenixModRuntime {
     private val TICKED = arrayOf("combo", "cooldown", "armour", "sprint", "sneak", "zoom", "freelook")
 
     fun anyEnabled(context: Context): Boolean =
-        freelookHeld || freelookRequested || TICKED.any { LenixMods.enabled(context, it) }
+        freelookHeld || freelookRequested || thirdFrontHeld ||
+            TICKED.any { LenixMods.enabled(context, it) }
+
+    /** O botão FRENTE está segurando a terceira pessoa agora. */
+    fun thirdFrontHeld(): Boolean = thirdFrontHeld
 
     /**
      * O botão de freelook é de segurar: enquanto o dedo está nele, arrastar
@@ -196,6 +212,34 @@ object LenixModRuntime {
             }
             freelookCamera = false
             freelookSaved = null
+        }
+    }
+
+    fun setThirdFrontHeld(on: Boolean, source: String) {
+        if (on && source != "touch" && source != "shortcut" && source != "panel") {
+            return
+        }
+        if (on == thirdFrontHeld) {
+            return
+        }
+        thirdFrontHeld = on
+        if (on) {
+            // Só troca a perspectiva: não lê nem escreve yaw/pitch, então a
+            // câmera não se move. 2 é a terceira pessoa de frente no 1.2.8.
+            thirdFrontApplied = runCatching { GuestNatives.modSetPerspective(2) }
+                .getOrDefault(0) == 1
+        } else {
+            if (thirdFrontApplied) {
+                runCatching { GuestNatives.modSetPerspective(0) }
+            }
+            thirdFrontApplied = false
+        }
+    }
+
+    /** Sai do modo frente em qualquer borda (painel, pausa, perda de toque). */
+    fun releaseThirdFront() {
+        if (thirdFrontHeld) {
+            setThirdFrontHeld(false, "release")
         }
     }
 
@@ -293,6 +337,15 @@ object LenixModRuntime {
         val comboOn = LenixMods.enabled(context, "combo")
         val cooldownOn = LenixMods.enabled(context, "cooldown")
         var active = comboOn || cooldownOn
+        // O Options pode ser capturado depois do primeiro toque. Enquanto o
+        // botão estiver pressionado, tenta de novo até a troca entrar.
+        if (thirdFrontHeld) {
+            if (!thirdFrontApplied) {
+                thirdFrontApplied = runCatching { GuestNatives.modSetPerspective(2) }
+                    .getOrDefault(0) == 1
+            }
+            active = true
+        }
         // Nenhum estado automático pode deixar a câmera livre ligada. Se o
         // pedido explícito sumiu, o vigia desliga o desvio nativo.
         if (!freelookRequested && freelookCamera) {
@@ -509,6 +562,8 @@ object LenixModRuntime {
         freelookRequested = false
         perspectiveOn = false
         freelookSaved = null
+        thirdFrontHeld = false
+        thirdFrontApplied = false
         effects = 0
         lastSprintPost = 0L
         lastSneakPost = 0L

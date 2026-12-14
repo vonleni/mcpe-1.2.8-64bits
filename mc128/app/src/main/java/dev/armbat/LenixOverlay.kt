@@ -232,6 +232,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
 
     fun stop() {
         LenixModRuntime.releaseFreelook()
+        LenixModRuntime.releaseThirdFront()
         if (LenixKeys.listener === keyListener) {
             LenixKeys.listener = null
         }
@@ -268,6 +269,7 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
             // O painel é uma saída de emergência: nenhum toque pode continuar
             // segurando a câmera livre por trás dele.
             LenixModRuntime.releaseFreelook()
+            LenixModRuntime.releaseThirdFront()
         }
         isPanelOpen = open
         ArmbatLog.i("Armbat", "lenix: panel ${if (open) "open" else "closed"}")
@@ -374,10 +376,17 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         touchKeys.isOn = { id -> modEnabled(id) }
         touchKeys.onMoved = { id, x, y -> LenixBinds.setPosition(context, id, x, y) }
         // Freelook é de segurar: o dedo vira a câmera em terceira pessoa.
+        // FRENTE também é de segurar, mas só troca a perspectiva.
         touchKeys.onHold = { id, down ->
-            if (id == "freelook") {
-                LenixModRuntime.setFreelookHeld(down, "touch")
-                restartModTicker()
+            when (id) {
+                "freelook" -> {
+                    LenixModRuntime.setFreelookHeld(down, "touch")
+                    restartModTicker()
+                }
+                "thirdfront" -> {
+                    LenixModRuntime.setThirdFrontHeld(down, "touch")
+                    restartModTicker()
+                }
             }
         }
         touchKeys.onHoldDrag = { id, dx, dy ->
@@ -393,10 +402,11 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         touchKeys.accent = accent()
         touchKeys.size = config.touchSize
         touchKeys.opacity = config.touchOpacity
-        touchKeys.holdIds = if (LenixMods.bool(context, "freelook.hold", true)) {
-            setOf("freelook")
-        } else {
-            emptySet()
+        touchKeys.holdIds = buildSet {
+            add("thirdfront")
+            if (LenixMods.bool(context, "freelook.hold", true)) {
+                add("freelook")
+            }
         }
         touchKeys.refresh()
         val any = LenixMods.ALL.any { it.ready && LenixBinds.button(context, it.id) }
@@ -1435,15 +1445,21 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
         "temp" -> config.hudTemp
         "graph" -> config.hudGraph
         "keys" -> config.keys
-        "sprint_text" -> config.sprintText
         "latency" -> config.latency
         "crosshair" -> config.crosshair
+        "thirdfront" -> LenixModRuntime.thirdFrontHeld()
         "theme" -> true
         else -> LenixMods.enabled(context, id)
     }
 
     /** Liga/desliga; os que têm campo na configuração mudam de verdade o HUD. */
     private fun setMod(id: String, on: Boolean) {
+        if (id == "thirdfront") {
+            LenixModRuntime.setThirdFrontHeld(on, "panel")
+            refreshHud()
+            touchKeys.syncState()
+            return
+        }
         val mapped = when (id) {
             "hud" -> config.copy(hud = on)
             "fps" -> config.copy(hudFps = on)
@@ -1458,7 +1474,6 @@ class LenixOverlay(context: Context) : FrameLayout(context) {
                 list.firstOrNull { it.id == "keystrokes" }?.visible = on
                 config.copy(keys = on, hudLayout = LenixHudSpec.format(list))
             }
-            "sprint_text" -> config.copy(sprintText = on)
             "latency" -> config.copy(latency = on)
             "crosshair" -> config.copy(crosshair = on)
             else -> null
